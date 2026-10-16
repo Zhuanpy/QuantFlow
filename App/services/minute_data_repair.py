@@ -180,9 +180,11 @@ def _tdx_market_latest_date(api, codes, probe=5):
     用于跳过本地已到该日的股票（不必再逐只翻页下载）。返回 Timestamp(归一到日) 或 None。
     只要有一只在正常交易，就能拿到市场最新交易日；多探几只是为兜底停牌股。
     """
-    from App.codes.downloads.DlPytdx import get_market
+    from App.codes.downloads.DlPytdx import get_market, PROBE_STOCK
     latest = None
-    for code in codes[:probe]:
+    # 先探固定的活跃股：codes 常按「最落后优先」排，排头往往是停牌/退市股，
+    # 只探它们会拿不到市场最新日 → 整批退化成全量回溯、且不判「未补齐」
+    for code in [PROBE_STOCK[0]] + [c for c in codes[:probe] if c != PROBE_STOCK[0]]:
         try:
             data = api.get_security_bars(8, get_market(code), code, 0, 1)  # 8=1分钟，取最新1根
         except Exception:
