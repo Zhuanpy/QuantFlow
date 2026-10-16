@@ -148,7 +148,27 @@
                 style="padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
           清除区间
         </button>
+        <span style="color:#d1d5db;">|</span>
+        <button type="button" id="btn1mHealth" onclick="toggle1mHealth()"
+                title="检测 1 分钟历史数据：尾部缺失 / 中间断档 / 不足日 / 跨季度重复，并可一键修复"
+                style="position:relative;padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
+          🩺 1m 数据体检
+          <span id="h1mDot" style="display:none;position:absolute;top:-4px;right:-4px;width:9px;height:9px;border-radius:50%;background:#dc2626;"></span>
+        </button>
       </div>
+    </div>
+    <!-- 1m 数据体检面板（默认收起；页面加载时后台体检一次，有问题按钮亮红点） -->
+    <div id="h1mPanel" style="display:none;margin-bottom:.6rem;padding:.6rem .8rem;border:1px solid #e5e7eb;border-radius:6px;background:#f9fafb;font-size:.84rem;color:#374151;">
+      <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;">
+        <b>1m 数据体检</b>
+        <span id="h1mSummary" style="color:#6b7280;">检测中…</span>
+        <span style="margin-left:auto;display:flex;gap:.4rem;">
+          <button type="button" onclick="run1mHealth()" style="padding:.2rem .6rem;font-size:.78rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">↻ 重新检测</button>
+          <button type="button" id="h1mRepairBtn" onclick="start1mRepair()" style="padding:.2rem .7rem;font-size:.78rem;border:1px solid #dc2626;background:#dc2626;color:#fff;border-radius:6px;cursor:pointer;">一键修复</button>
+        </span>
+      </div>
+      <div id="h1mDetail" style="margin-top:.45rem;"></div>
+      <pre id="h1mLog" style="display:none;margin:.45rem 0 0;padding:.45rem .6rem;max-height:180px;overflow:auto;background:#fff;border:1px solid #e5e7eb;border-radius:4px;font-size:.76rem;white-space:pre-wrap;"></pre>
     </div>
     <!-- 复盘定位：直接跳到某一笔完整买卖周期 -->
     <div style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-bottom:.6rem;padding:.4rem .7rem;
@@ -1799,6 +1819,71 @@ if (VIEW_MODE === 'replay') {
     if (typeof loadCycles === 'function') loadCycles();
   };
 })();
+
+// ---------- 1m 数据体检 / 修复 ----------
+let _h1mTimer = null;
+function toggle1mHealth() {
+  const p = document.getElementById('h1mPanel');
+  p.style.display = p.style.display === 'none' ? '' : 'none';
+}
+function render1mHealth(h) {
+  const dot = document.getElementById('h1mDot');
+  const sum = document.getElementById('h1mSummary');
+  const det = document.getElementById('h1mDetail');
+  dot.style.display = h.ok ? 'none' : '';
+  if (!h.first) {
+    sum.innerHTML = '<span style="color:#dc2626;">本地没有任何 1m 数据</span>';
+    det.innerHTML = ''; return;
+  }
+  const cal = h.calendar === 'calendar' ? '' : '（交易日历不可用，按工作日估算，节假日会被误报）';
+  sum.innerHTML = `1m ${h.first} → <b>${h.last}</b>，应有 ${h.expected_days} 个交易日、实有 ${h.have_days}；`
+    + `15m 最新 ${h.last_15m ? h.last_15m.slice(0, 10) : '无'}；最近交易日 ${h.last_trading_day}${cal}`
+    + (h.ok ? ' <b style="color:#16a34a;">✓ 完整</b>' : '');
+  const rows = [];
+  const li = (color, label, body) => rows.push(
+    `<div style="margin:.15rem 0;"><span style="display:inline-block;min-width:88px;color:${color};font-weight:600;">${label}</span>${body}</div>`);
+  if (h.tail) li('#dc2626', '尾部缺失', `${h.tail.start} ~ ${h.tail.end}，${h.tail.days} 个交易日`);
+  if (h.gaps.length) li('#dc2626', '中间断档', h.gaps.map(g => `${g.start} ~ ${g.end}（${g.days} 天）`).join('；'));
+  if (h.short.length) li('#d97706', '不足日', `${h.short.length} 天：` + h.short.slice(0, 12).map(s => `${s.date}(${s.bars})`).join('、') + (h.short.length > 12 ? ' …' : ''));
+  if (h.misplaced.length) li('#d97706', '跨季度重复', h.misplaced.map(m => `${m.file} 文件混入 ${m.start} ~ ${m.end} 共 ${m.days} 天 / ${m.rows} 根`).join('；') + '（修复时自动归位去重）');
+  det.innerHTML = rows.join('');
+  document.getElementById('h1mRepairBtn').style.display = h.ok ? 'none' : '';
+}
+function render1mRepair(st) {
+  const logEl = document.getElementById('h1mLog');
+  const btn = document.getElementById('h1mRepairBtn');
+  if (st && (st.log || []).length) { logEl.style.display = ''; logEl.textContent = st.log.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+  btn.disabled = !!(st && st.running);
+  btn.textContent = st && st.running ? '修复中…' : '一键修复';
+  btn.style.opacity = btn.disabled ? '.6' : '1';
+}
+async function run1mHealth() {
+  document.getElementById('h1mSummary').textContent = '检测中…';
+  const j = await fetchJson(`${API}/1m/health`).catch(() => null);
+  if (!j || !j.success) { document.getElementById('h1mSummary').textContent = '检测失败：' + ((j && j.message) || '网络错误'); return; }
+  render1mHealth(j.data);
+  render1mRepair(j.repair);
+  if (j.repair && j.repair.running) poll1mRepair();   // 刷新页面时接上正在跑的修复
+}
+async function start1mRepair() {
+  const r = await fetch(`${API}/1m/repair`, { method: 'POST' }).then(r => r.json()).catch(() => null);
+  if (!r) { alert('启动修复失败：网络错误'); return; }
+  if (!r.success) { alert(r.message); return; }
+  render1mRepair(r.status);
+  poll1mRepair();
+}
+function poll1mRepair() {
+  clearTimeout(_h1mTimer);
+  _h1mTimer = setTimeout(async () => {
+    const j = await fetchJson(`${API}/1m/repair`).catch(() => null);
+    const st = j && j.status;
+    render1mRepair(st);
+    if (st && st.running) { poll1mRepair(); return; }
+    if (st && st.result) render1mHealth(st.result);
+    if (st && st.changed) { load15m(); loadDataTable(); loadDailySummary(); loadCycles(); }  // 数据变了，重画
+  }, 1500);
+}
+if (CODE && VIEW_MODE !== 'replay') run1mHealth();
 
 // 所有加载相互独立，互不阻塞（loadOverview 如果挂起也不应让 K 线/分布图卡死）
 loadOverview().catch(e => console.error('[loadOverview]', e));

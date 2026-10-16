@@ -77,21 +77,10 @@ def _connect_tdx(exclude=()):
     """连一个可用的 TDX 行情服务器，返回 (api, 'ip:port')；都连不上返回 (None, None)。
 
     exclude: 跳过这些 'ip:port'——某台服务器刚刚对某只股票返回空，再连它没有意义。
+    连上后会先取一根数据验证（见 DlPytdx.connect_tdx），连得上但没数据的服务器直接跳过。
     """
-    from App.codes.downloads.DlPytdx import AVAILABLE_SERVERS
-    from pytdx.hq import TdxHq_API
-    for ip, port in AVAILABLE_SERVERS:
-        addr = f'{ip}:{port}'
-        if addr in exclude:
-            continue
-        try:
-            a = TdxHq_API()
-            if a.connect(ip, port, time_out=5):
-                logger.info(f'[repair] TDX 已连接 {addr}')
-                return a, addr
-        except Exception:
-            continue
-    return None, None
+    from App.codes.downloads.DlPytdx import connect_tdx
+    return connect_tdx(exclude=exclude)
 
 
 def _tdx_recent_df(api, code: str, m1_cols, max_batches: int = 40, since=None, reconnect=None):

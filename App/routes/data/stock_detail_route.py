@@ -1901,6 +1901,32 @@ def api_1m_completeness(code):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+@stock_detail_bp.route('/api/<code>/1m/health', methods=['GET'])
+def api_1m_health(code):
+    """1m 历史数据体检：尾部缺失 / 中间断档 / 不足日 / 跨季度错放（按交易日历）。"""
+    if not StockData1m._validate_stock_code(code):
+        return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
+    from App.services.stock_1m_health import scan, get_status
+    try:
+        return jsonify({'success': True, 'data': scan(code), 'repair': get_status(code)})
+    except Exception as e:
+        logger.exception(f'{code} 1m 体检失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/1m/repair', methods=['POST', 'GET'])
+def api_1m_repair(code):
+    """POST 启动单只 1m 修复（后台）；GET 查进度。"""
+    if not StockData1m._validate_stock_code(code):
+        return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
+    from App.services.stock_1m_health import start_repair, get_status
+    if request.method == 'GET':
+        return jsonify({'success': True, 'status': get_status(code)})
+    from flask import current_app
+    ok, msg = start_repair(current_app._get_current_object(), code)
+    return jsonify({'success': ok, 'message': msg, 'status': get_status(code)}), (200 if ok else 409)
+
+
 def _list_param_months(code: str):
     """扫描 data/RnnData/<month>/json/<code>.json，返回有该股票参数的月份列表"""
     root = _project_root() / 'data' / 'RnnData'

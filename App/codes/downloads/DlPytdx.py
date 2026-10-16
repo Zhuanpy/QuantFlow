@@ -13,10 +13,15 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 # 已验证可用的服务器列表
+# 2026-10-15 实测：下面原先标「✓ 可用」的杭州三台能连上，但对任何股票的 1m/日K 都返回空
+# （连得上 ≠ 有数据）；104 台 pytdx 内置服务器里只有华泰西安 117.34.114.x 有数据，回溯约 29×800 根 1m。
 AVAILABLE_SERVERS = [
-    ('60.191.117.167', 7709),    # ✓ 可用
-    ('115.238.56.198', 7709),    # ✓ 可用
-    ('115.238.90.165', 7709),    # ✓ 可用
+    ('117.34.114.15', 7709),     # ✓ 有数据（华泰）
+    ('117.34.114.16', 7709),     # ✓ 有数据（华泰）
+    ('117.34.114.17', 7709),     # ✓ 有数据（华泰）
+    ('60.191.117.167', 7709),    # 2026-10 起连得上但无数据
+    ('115.238.56.198', 7709),    # 同上
+    ('115.238.90.165', 7709),    # 同上
     # 备用服务器
     ('218.108.98.244', 7709),
     ('218.108.47.69', 7709),
@@ -41,6 +46,49 @@ def get_market(stock_code):
         return 0
 
 
+# 取数探针：连上后取它最新 1 根 1m，取不到就当这台服务器不可用。
+# 必须验证取数——2026-10 杭州三台「连得上但对所有股票返回空」，只校验 connect 时
+# 全部下载/修复静默空转，1m 整片停更一个多月没人发现。
+PROBE_STOCK = ('000001', 0)   # (代码, 市场)：平安银行，几乎不停牌
+
+
+def tdx_has_data(api) -> bool:
+    """这条连接能不能真的取到数据。"""
+    code, market = PROBE_STOCK
+    try:
+        return bool(api.get_security_bars(8, market, code, 0, 1))
+    except Exception:
+        return False
+
+
+def connect_tdx(exclude=(), time_out=5):
+    """按 AVAILABLE_SERVERS 顺序连一台「连得上且取得到数据」的服务器。
+
+    exclude: 跳过这些 'ip:port'。返回 (api, 'ip:port')；都不行返回 (None, None)。
+    """
+    for ip, port in AVAILABLE_SERVERS:
+        addr = f'{ip}:{port}'
+        if addr in exclude:
+            continue
+        api = TdxHq_API()
+        try:
+            if not api.connect(ip, port, time_out=time_out):
+                continue
+        except Exception as e:
+            logging.debug(f"连接 {addr} 失败: {e}")
+            continue
+        if tdx_has_data(api):
+            logging.info(f"✓ TDX 已连接 {addr}（取数验证通过）")
+            return api, addr
+        logging.warning(f"TDX {addr} 连得上但取不到数据，跳过")
+        try:
+            api.disconnect()
+        except Exception:
+            pass
+    logging.error("❌ 没有可用的 TDX 服务器（全部连不上或取不到数据）")
+    return None, None
+
+
 class PytdxDownloader:
     """pytdx 数据下载器"""
     
@@ -49,20 +97,14 @@ class PytdxDownloader:
         self.current_server = None
     
     def connect(self):
-        """连接到可用的服务器"""
-        for server_ip, server_port in AVAILABLE_SERVERS:
-            try:
-                self.api = TdxHq_API()
-                if self.api.connect(server_ip, server_port, time_out=5):
-                    self.current_server = (server_ip, server_port)
-                    logging.info(f"✓ 成功连接到服务器: {server_ip}:{server_port}")
-                    return True
-            except Exception as e:
-                logging.debug(f"连接 {server_ip}:{server_port} 失败: {e}")
-                continue
-        
-        logging.error("❌ 无法连接到任何服务器")
-        return False
+        """连接到可用（且取得到数据）的服务器"""
+        api, addr = connect_tdx()
+        if api is None:
+            self.api, self.current_server = None, None
+            return False
+        ip, port = addr.rsplit(':', 1)
+        self.api, self.current_server = api, (ip, int(port))
+        return True
     
     def disconnect(self):
         """断开连接"""

@@ -1800,17 +1800,8 @@ def _tdx_caps(stock_codes):
     """TDX(pytdx) 兜底取市值：总市值=总股本×现价, 流通市值=流通股本×现价（单位 元）。
     返回 {code: (total_cap, circ_cap)}；连不上或全失败返回 {}。
     """
-    from App.codes.downloads.DlPytdx import AVAILABLE_SERVERS, get_market
-    from pytdx.hq import TdxHq_API
-    api = None
-    for ip, port in AVAILABLE_SERVERS:
-        try:
-            a = TdxHq_API()
-            if a.connect(ip, port, time_out=5):
-                api = a
-                break
-        except Exception:
-            continue
+    from App.codes.downloads.DlPytdx import connect_tdx, get_market
+    api, _addr = connect_tdx()
     if api is None:
         logger.info('刷市值：TDX 兜底也连不上服务器')
         return {}
