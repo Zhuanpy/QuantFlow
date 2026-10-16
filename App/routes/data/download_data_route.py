@@ -1510,20 +1510,28 @@ def get_download_statistics():
         ).count() if pool_ids else 0
         pending_nonpool = pending_count - pending_pool if scope != 'pool' else 0
 
-        # 落后分档（数据修复页专用）：按 end_date 距最新交易日的天数分轻/中/重，
-        # 并给出最落后日期。仅 stale_only 时计算，避免下载页多跑几条查询。
+        # 落后分档（数据修复页专用）：按 end_date 距最新交易日的天数分轻/中/重，并给出最落后日期。
+        # 仅 stale_only / with_lag 时计算，避免下载页多跑几条查询。
+        # 分档永远只统计「落后」记录（end_date < 最新交易日）——修复页取消「只看落后」后
+        # 列表会含已到最新的记录，但分档面板讲的是欠账，不能把已最新的算进"落后≤7天"。
         lag = None
-        if stale_only:
+        with_lag = request.args.get('with_lag', '', type=str).lower() in ('1', 'true', 'yes')
+        if stale_only or with_lag:
             latest_td, _is_td = get_latest_trading_date()
             d7 = latest_td - timedelta(days=7)
             d30 = latest_td - timedelta(days=30)
+
+            def _stale_query():
+                return _base_query().filter(dlr.end_date.isnot(None), dlr.end_date < latest_td)
+
             lag = {
-                "le7": _base_query().filter(dlr.end_date >= d7).count(),
-                "d8_30": _base_query().filter(dlr.end_date < d7, dlr.end_date >= d30).count(),
-                "gt30": _base_query().filter(dlr.end_date < d30).count(),
+                "le7": _stale_query().filter(dlr.end_date >= d7).count(),
+                "d8_30": _stale_query().filter(dlr.end_date < d7, dlr.end_date >= d30).count(),
+                "gt30": _stale_query().filter(dlr.end_date < d30).count(),
+                "stale_total": _stale_query().count(),   # 待修复条数（不含已到最新的）
                 "oldest": None,
             }
-            oldest = _base_query().with_entities(db.func.min(dlr.end_date)).scalar()
+            oldest = _stale_query().with_entities(db.func.min(dlr.end_date)).scalar()
             lag["oldest"] = oldest.strftime('%Y-%m-%d') if oldest else None
 
         return jsonify({
@@ -2334,7 +2342,30 @@ def api_get_download_records():
             'end_date': dlr.end_date, 'start_date': dlr.start_date,
             'record_date': dlr.record_date, 'updated_at': dlr.updated_at,
         }.get(sort_by, dlr.updated_at)
-        query = query.order_by(sort_col.asc() if order == 'asc' else sort_col.desc())
+        # 次序键 id：end_date 这类字段大量重复（几百只股票同一个结束日期），只按它排的话
+        # MySQL 对并列行不保证稳定顺序——翻页会重复/漏行，codes_only 取的清单也和页面显示的
+        # 不是同一个顺序。补一个 id 兜底，排序才是确定的。
+        query = query.order_by(sort_col.asc() if order == 'asc' else sort_col.desc(), dlr.id.asc())
+
+        # codes_only：不返回记录，只返回「当前筛选+排序」下的有序股票代码清单。
+        # 「一键修复」拿它当取数源，于是所见即所修——页面筛什么就修什么（含搜索/个股板块/
+        # 修复状态/只看落后/日期区间），不再像以前那样只认 end_before/end_after 两个日期。
+        # 也正因为它认 status=pending，中断后「筛 pending → 再点一键修复」天然就是续修。
+        if request.args.get('codes_only', '', type=str).lower() in ('1', 'true', 'yes'):
+            sids = [r[0] for r in query.with_entities(dlr.stock_code_id).all()]
+            info = {}
+            for i in range(0, len(sids), 1000):      # 分批 IN，避免 SQL 过长
+                for sid, c in (StockCodes.query.filter(StockCodes.id.in_(sids[i:i + 1000]))
+                               .with_entities(StockCodes.id, StockCodes.code).all()):
+                    info[sid] = c
+            codes = []
+            for sid in sids:                          # 保持列表排序（如「最落后优先」）
+                c = info.get(sid)
+                if c and not c.startswith('BK'):      # 板块码不走个股修复流程
+                    codes.append(c)
+            codes = list(dict.fromkeys(codes))        # 去重保序
+            return jsonify({'success': True, 'codes': codes, 'count': len(codes),
+                            'matched': len(sids)})
 
         # 分页
         total = query.count()
@@ -2453,6 +2484,57 @@ def api_repair_stale_records():
         return jsonify({'success': ok, 'message': msg, 'count': len(codes)}), (200 if ok else 409)
     except Exception as e:
         logging.error(f"一键修复落后记录失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@download_data_bp.route('/api/repair_mark_pending', methods=['POST'])
+def api_repair_mark_pending():
+    """把一批股票整体标成 repair_status='pending'（已进修复队列，还没轮到）。
+
+    「一键修复」点下去第一件事就是调它：整批入队后，列表立刻能看出这一轮要修哪些，
+    而不是像以前那样只有正在跑的那 20 条变状态、剩下几百条还挂着上一轮的旧状态。
+    真正的价值在中断恢复——关页面/Flask 重启后，没修完的仍是 pending，
+    筛「修复状态=pending」就是剩余队列，再点一次一键修复即可续修。
+    只写 repair_*，不碰 download_*（盘后下载是另一条流水线，各记各的账）。
+    body{codes:[...]}。自动去板块码(BK)/去重。"""
+    try:
+        from App.services.minute_data_repair import mark_batch_repair_status
+        data = request.get_json(silent=True) or {}
+        codes = [str(c).strip() for c in (data.get('codes') or [])]
+        codes = list(dict.fromkeys([c for c in codes if c and not c.startswith('BK')]))
+        if not codes:
+            return jsonify({'success': False, 'message': '没有可入队的股票代码'}), 200
+        n = mark_batch_repair_status(codes, 'pending')
+        return jsonify({'success': True, 'marked': n, 'count': len(codes),
+                        'message': f'已把 {n} 条记录标为 pending（排队中）'})
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"批量标记 pending 失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@download_data_bp.route('/api/repair_reap_orphans', methods=['POST'])
+def api_repair_reap_orphans():
+    """回收「孤儿 processing」：修复页每次打开时调一次。
+
+    点「停止」退出是干净的（当前这只处理完才停），但 Flask 重启/进程崩溃不是——
+    正在修的那只会永远停在 processing，既不是终态也筛不进 pending 队列，续修时漏掉它。
+    没有修复任务在跑时，processing 一定是残留，整体回落成 pending 重新排队。"""
+    try:
+        from App.services.minute_data_repair import get_status
+        if get_status().get('running'):
+            # 有任务在跑，processing 是当前正在处理的那只，不能动
+            return jsonify({'success': True, 'reaped': 0, 'skipped_running': True})
+        now = datetime.utcnow()
+        n = dlr.query.filter(dlr.repair_status == 'processing').update(
+            {'repair_status': 'pending', 'repair_progress': 0.0,
+             'repair_error': '上一轮修复被中断（进程退出），已重新排队',
+             'updated_at': now}, synchronize_session=False)
+        db.session.commit()
+        return jsonify({'success': True, 'reaped': n, 'skipped_running': False})
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"回收孤儿 processing 失败: {e}")
         return jsonify({'success': False, 'message': str(e)}), 500
 
 

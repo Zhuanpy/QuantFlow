@@ -73,46 +73,108 @@ def _find_zip(code: str, zip_dir: Path):
     return None
 
 
-def _tdx_recent_df(api, code: str, m1_cols, max_batches: int = 40, since=None):
+def _connect_tdx(exclude=()):
+    """连一个可用的 TDX 行情服务器，返回 (api, 'ip:port')；都连不上返回 (None, None)。
+
+    exclude: 跳过这些 'ip:port'——某台服务器刚刚对某只股票返回空，再连它没有意义。
+    """
+    from App.codes.downloads.DlPytdx import AVAILABLE_SERVERS
+    from pytdx.hq import TdxHq_API
+    for ip, port in AVAILABLE_SERVERS:
+        addr = f'{ip}:{port}'
+        if addr in exclude:
+            continue
+        try:
+            a = TdxHq_API()
+            if a.connect(ip, port, time_out=5):
+                logger.info(f'[repair] TDX 已连接 {addr}')
+                return a, addr
+        except Exception:
+            continue
+    return None, None
+
+
+def _tdx_recent_df(api, code: str, m1_cols, max_batches: int = 40, since=None, reconnect=None):
     """用 pytdx 翻页取近期 1m，转成 _M1_COLS schema 的 df。
 
     since: 已有数据的最新日期(date/Timestamp)。给定时只增量下载——翻到该日之前即停，
     最终只保留 >= since 当天的新数据，避免重复下载、减少对 TDX 服务器的流量。
     since=None 时取全部可回溯范围(约 90 交易日)。
+    reconnect: 取数报错时用来换一条连接的回调，返回新 api 或 None。
+
+    返回 (df, err, api)。
+    err 非 None = 「这批数据不可信」，和「这只股票确实没有新数据」是两回事，分三种：
+      1) 取数抛异常（网络/服务器故障）
+      2) 换了服务器仍一根都取不到
+      3) 取到了，但没能回溯到 since —— 中间有缺口
+    以前这里是 `except Exception: break` + 空结果直接认输，把服务器问题吞掉当成"没数据"，
+    页面上报「可能停牌/退市，或 TDX 缺此股数据」。实测同一只股票在 60.191.117.167 返回空、
+    在 115.238.90.165 有完整数据——公共 TDX 服务器各自的数据覆盖并不一致，
+    而 _connect_tdx 永远挑第一台可用的，于是这些股票每轮都失败。必须换服务器重试再下结论。
+    第 3 种尤其要报：以前只看「最新日期够不够新」，服务器只给了最近 4 天也算补齐，
+    结果 end_date 记成最新、中间十几个交易日是空的，还标了 success（600025 就是这么坏的）。
+    api 一并返回，是因为换服务器后调用方要继续用新连接，不然后面每只都拿着坏/瞎的连接。
     """
     from App.codes.downloads.DlPytdx import get_market
     market = get_market(code)
     since_ts = pd.Timestamp(since).normalize() if since is not None else None
-    bars = {}
-    prev_min = None
-    for i in range(max_batches):
-        try:
-            data = api.get_security_bars(8, market, code, i * 800, 800)  # 8=1分钟
-        except Exception:
-            break
-        if not data:
-            break
-        for b in data:
-            bars[b['datetime']] = b
-        cmin = min(b['datetime'] for b in data)
-        # 已翻到 since 当天或更早 → 需要的增量都拿到了，停
-        if since_ts is not None and pd.Timestamp(cmin) <= since_ts:
-            break
-        if prev_min is not None and cmin >= prev_min:
-            break
-        prev_min = cmin
-        if len(data) < 800:
-            break
-        time.sleep(0.03)
-    if not bars:
+
+    def _page(_api, bars):
+        """在一台服务器上翻页，把结果并进 bars。返回 (异常信息 or None)。"""
+        prev_min = None
+        i = 0
+        while i < max_batches:
+            try:
+                data = _api.get_security_bars(8, market, code, i * 800, 800)  # 8=1分钟
+            except Exception as e:
+                return f'TDX 取数出错({type(e).__name__}: {e})'
+            if not data:
+                break
+            for b in data:
+                bars[b['datetime']] = b
+            cmin = min(b['datetime'] for b in data)
+            # 已翻到 since 当天或更早 → 需要的增量都拿到了，停
+            if since_ts is not None and pd.Timestamp(cmin) <= since_ts:
+                break
+            if prev_min is not None and cmin >= prev_min:
+                break
+            prev_min = cmin
+            if len(data) < 800:
+                break
+            i += 1
+            time.sleep(0.03)
         return None
+
+    def _short(bars):
+        """这批数据是不是没回溯到 since（空 或 最早一根仍晚于 since）。"""
+        if not bars:
+            return True
+        return since_ts is not None and pd.Timestamp(min(bars)) > since_ts
+
+    bars = {}
+    err = _page(api, bars)
+    # 空 / 有缺口 / 报错 → 换一台没用过的服务器重来一遍，两台的结果取并集
+    if (err or _short(bars)) and reconnect is not None:
+        new_api = reconnect()
+        if new_api is not None:
+            api = new_api
+            err2 = _page(api, bars)
+            err = None if not _short(bars) else (err2 or err)
+    if err is None and _short(bars):
+        if not bars:
+            err = 'TDX 换服务器后仍一根未取到（该股在公共行情服务器上无数据）'
+        else:
+            err = (f'数据不完整：最早只取到 {pd.Timestamp(min(bars)):%Y-%m-%d}，'
+                   f'未回溯到本地最新 {since_ts:%Y-%m-%d}，中间存在缺口')
+    if not bars:
+        return None, err, api
     df = pd.DataFrame(list(bars.values())).rename(
         columns={'datetime': 'date', 'vol': 'volume', 'amount': 'money'})
     df['date'] = pd.to_datetime(df['date'])
     if since_ts is not None:
         df = df[df['date'] >= since_ts]   # 只留 since 当天起的新数据(当天重抓以补全)
         if df.empty:
-            return None
+            return None, err, api
     df['year'] = df['date'].dt.year
     df['month'] = df['date'].dt.month
     df['day'] = df['date'].dt.day
@@ -120,7 +182,7 @@ def _tdx_recent_df(api, code: str, m1_cols, max_batches: int = 40, since=None):
     df['minute'] = df['date'].dt.minute
     for c in ('open', 'close', 'high', 'low', 'volume', 'money'):
         df[c] = pd.to_numeric(df[c], errors='coerce')
-    return df[m1_cols]
+    return df[m1_cols], err, api
 
 
 def _tdx_market_latest_date(api, codes, probe=5):
@@ -215,9 +277,25 @@ def _upsert_daily(eng, code: str, daily) -> int:
     return len(new_rows)
 
 
-def _upsert_download_record(code, m1_last):
+def _code_record_ids(code):
+    """一个股票代码对应的全部 stock_code_id。
+
+    为什么是复数：data_stock_info 里有 17 个代码存在重复行（历史脏数据，名字里带全角/空格，
+    如 '万科A' 与 '万  科Ａ'），每个 id 各自挂着一条 data_download_records。
+    以前状态只用 .first() 写一行，另一行就永远停在 pending——一键修复整批入队后，
+    这些"影子行"每次都被「筛 pending 续修」重新捞出来，队列永远清不空。
+    同一代码的 1m 数据只有一份事实，所以状态要落到它的每一行上。"""
+    from App.models.data.basic_info import StockInfo
+    return [r[0] for r in StockInfo.query.filter(StockInfo.code == code)
+            .with_entities(StockInfo.id).all()]
+
+
+def _upsert_download_record(code, m1_last, fail_reason=None):
     """把该股 1m 最新日期回写 data_download_records（1m 下载账本）。缺行则建。
-    m1_last: Timestamp/date/None。None（无任何数据）则不动账本。
+    m1_last: Timestamp/date/None。
+    fail_reason: 非空表示「流程跑完了但没把数据补齐」，记 repair_status='failed' 并写进
+      repair_error；为空才算真成功。没有它的话，TDX 连不上或该股取不到新数据这类
+      静默空转也会被记成 success，页面上就是「success + 结束日期停在一个月前」。
 
     写入范围：end_date（数据事实，与盘后下载共用）+ repair_*（本流程的任务状态）。
     不碰 download_status/error_message/last_download_time —— 那是盘后下载的状态，
@@ -226,69 +304,88 @@ def _upsert_download_record(code, m1_last):
     from App.models.data.basic_info import StockInfo
     from App.models.data.Stock1m import DownloadRecord
     if m1_last is None:
+        # 一根 1m 都没有：以前直接 return，记录会永远停在 processing，既不成功也不失败
+        _set_record_status(code, 'failed',
+                           error=fail_reason or '本轮未取到任何 1m 数据（本地无历史且下载为空）')
         return
     d = m1_last if isinstance(m1_last, _date) and not isinstance(m1_last, _dt) else pd.Timestamp(m1_last).date()
-    si = StockInfo.query.filter(StockInfo.code == code).first()
-    if not si:
+    sids = _code_record_ids(code)
+    if not sids:
         return
     now = _dt.utcnow()
-    rec = DownloadRecord.query.filter(DownloadRecord.stock_code_id == si.id).first()
-    if rec is None:
+    status = 'failed' if fail_reason else 'success'
+    err = fail_reason[:500] if fail_reason else None
+    recs = DownloadRecord.query.filter(DownloadRecord.stock_code_id.in_(sids)).all()
+    if not recs:
         # 新建行：download_* 记 pending（这只股票从没走过盘后下载流程），
         # record_date 必须给值，否则 record_date != '2050-01-01' 这类过滤会把 NULL 行滤掉
         db.session.add(DownloadRecord(
-            stock_code_id=si.id, download_status='pending', download_progress=0.0,
-            repair_status='success', repair_progress=100.0, repair_time=now,
+            stock_code_id=sids[0], download_status='pending', download_progress=0.0,
+            repair_status=status, repair_progress=100.0, repair_error=err, repair_time=now,
             start_date=d, end_date=d, record_date=d,
             created_at=now, updated_at=now))
     else:
-        if rec.end_date is None or d > rec.end_date:
-            rec.end_date = d
-        rec.repair_status = 'success'
-        rec.repair_progress = 100.0
-        rec.repair_error = None
-        rec.repair_time = now
-        rec.updated_at = now
+        # 同一代码的所有账本行一起写：同一只股票的 1m 数据只有一份事实，
+        # 结论必须落到它每一行上（见 _code_record_ids 说明的重码影子行）
+        for rec in recs:
+            if rec.end_date is None or d > rec.end_date:
+                rec.end_date = d
+            rec.repair_status = status
+            rec.repair_progress = 100.0
+            rec.repair_error = err
+            rec.repair_time = now
+            rec.updated_at = now
     db.session.commit()
 
 
-def _mark_batch_pending(codes):
-    """整批标 repair_status='pending'（已进修复队列，还没轮到）。只写 repair_*。
-    有了它修复页列表读起来就是个队列：pending → processing → success/failed。"""
+def mark_batch_repair_status(codes, status='pending', progress=0.0, error=None):
+    """整批改 repair_status。只写 repair_*（download_* 是盘后下载那条流水线的账，不碰）。
+
+    有了它修复页列表读起来就是个队列：pending → processing → success/failed/skipped。
+    'pending' 是整个「中断可续」机制的支点——一键修复点下去先把整批标 pending，
+    中途关页面/重启后，没修完的仍是 pending，筛「修复状态=pending」就是剩余队列。
+    'skipped' 给预筛剔除的（本地已最新、没活干）：必须落终态，否则它们会永远停在
+    pending，每次续修都被重新捞回来，队列永远清不空。
+
+    返回实际改动的记录数。"""
     from datetime import datetime as _dt
     from App.models.data.basic_info import StockInfo
     from App.models.data.Stock1m import DownloadRecord
     if not codes:
-        return
+        return 0
     now = _dt.utcnow()
+    vals = {'repair_status': status, 'repair_progress': progress,
+            'repair_error': (str(error)[:500] if error else None), 'updated_at': now}
+    # repair_time 记「这轮处理完的时间」，只在终态写。pending 是入队、还没处理，
+    # 写了会把上一轮真正修复的时间冲掉，列表上看不出这只股票上次是什么时候补的数。
+    if status != 'pending':
+        vals['repair_time'] = now
+    n = 0
     for i in range(0, len(codes), 1000):          # 分批，避免 IN 子句过长
         chunk = codes[i:i + 1000]
         ids = [r.id for r in StockInfo.query.filter(StockInfo.code.in_(chunk))
                .with_entities(StockInfo.id).all()]
         if not ids:
             continue
-        DownloadRecord.query.filter(DownloadRecord.stock_code_id.in_(ids)).update(
-            {'repair_status': 'pending', 'repair_progress': 0.0,
-             'repair_error': None, 'updated_at': now}, synchronize_session=False)
+        n += DownloadRecord.query.filter(DownloadRecord.stock_code_id.in_(ids)).update(
+            vals, synchronize_session=False)
     db.session.commit()
+    return n
 
 
 def _set_record_status(code, status, error=None):
     """把该股的修复状态改成 processing/failed 等（列表实时显示动态）。缺行则忽略。
-    只写 repair_*，理由同 _upsert_download_record。"""
+    只写 repair_*，理由同 _upsert_download_record；写该代码的所有行，理由见 _code_record_ids。"""
     from datetime import datetime as _dt
-    from App.models.data.basic_info import StockInfo
     from App.models.data.Stock1m import DownloadRecord
-    si = StockInfo.query.filter(StockInfo.code == code).first()
-    if not si:
+    sids = _code_record_ids(code)
+    if not sids:
         return
-    rec = DownloadRecord.query.filter(DownloadRecord.stock_code_id == si.id).first()
-    if rec is None:
-        return
-    rec.repair_status = status
-    rec.repair_error = str(error)[:500] if error is not None else None
-    rec.repair_time = _dt.utcnow()
-    rec.updated_at = _dt.utcnow()
+    now = _dt.utcnow()
+    DownloadRecord.query.filter(DownloadRecord.stock_code_id.in_(sids)).update(
+        {'repair_status': status,
+         'repair_error': (str(error)[:500] if error is not None else None),
+         'repair_time': now, 'updated_at': now}, synchronize_session=False)
     db.session.commit()
 
 
@@ -310,8 +407,6 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
         _read_zip_csv, _write_quarter_parquet, _regen_15m, _M1_COLS)
     from App.codes.utils.Normal import ResampleData
     from App.codes.Signals.StatisticsMacd import SignalMethod
-    from App.codes.downloads.DlPytdx import AVAILABLE_SERVERS
-    from pytdx.hq import TdxHq_API
 
     root = Path(Config.get_project_root())
     dq = root / 'data' / 'quarters'
@@ -326,16 +421,19 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                    key=lambda d: (d.parent.name, d.name), reverse=True) if dq.exists() else []
     ZIP_COVERED_BEFORE = pd.Timestamp('2025-06-01')  # 已有数据早于此 → 视 zip 已导入，跳过
 
-    # 连一个 TDX 服务器（整批共用）
-    api = None
-    for ip, port in AVAILABLE_SERVERS:
-        try:
-            a = TdxHq_API()
-            if a.connect(ip, port, time_out=5):
-                api = a
-                break
-        except Exception:
-            continue
+    # 连一个 TDX 服务器（整批共用）。取数为空/有缺口/报错时，_tdx_recent_df 会调 _reconnect
+    # 换一台**没用过的**再取——各公共服务器的数据覆盖不一致，同一只股票这台空、那台全。
+    api, _addr = _connect_tdx()
+    _tdx_tried = {_addr} if _addr else set()
+
+    def _reconnect():
+        new_api, new_addr = _connect_tdx(exclude=_tdx_tried)
+        if new_api is None:            # 都轮过一遍了 → 清空重来，至少拿回一条能用的连接
+            _tdx_tried.clear()
+            new_api, new_addr = _connect_tdx()
+        if new_addr:
+            _tdx_tried.add(new_addr)
+        return new_api
 
     # 探一次市场最新交易日：本地已到该日的股票整批筛掉，不进循环
     mkt_latest = _tdx_market_latest_date(api, codes) if api is not None else None
@@ -371,10 +469,26 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
         with app.app_context():
             # 整批先入队：列表立刻能看出「这些股票排在本次修复里」
             try:
-                _mark_batch_pending([c for c, _e, _l in todo])
+                mark_batch_repair_status([c for c, _e, _l in todo], 'pending')
             except Exception:
                 db.session.rollback()
                 logger.exception('[repair] 批量标记 pending 失败（不影响修复继续）')
+            # 预筛剔除的（本地已最新、没活干）落终态 'skipped'。不写的话它们会停在
+            # 一键修复入队时标的 pending 上，下次「筛 pending 续修」又被捞回来，永远清不空。
+            #
+            # 但只在 mkt_latest 探到时才写：TDX 连不上时 need_tdx 恒为 False，几乎整批都会掉进
+            # skipped——那不是"已最新"，是"根本没比对过"。这时写终态等于假装修完了，
+            # 用户筛 pending 会得到空队列。所以 TDX 不可用就让它们留在 pending，等下次再修。
+            if mkt_latest is not None:
+                try:
+                    mark_batch_repair_status([c for c, _e, _l in skipped], 'skipped',
+                                             progress=100.0)
+                except Exception:
+                    db.session.rollback()
+                    logger.exception('[repair] 批量标记 skipped 失败（不影响修复继续）')
+            elif skipped:
+                logger.warning(f'[repair] TDX 不可用，{len(skipped)} 只预筛剔除的不写 skipped，'
+                               f'保持 pending 等下次续修')
             for code, earliest, latest in todo:
                 # 暂停：卡在这只之前等待，直到继续或停止
                 while _pause.is_set() and not _stop.is_set():
@@ -403,6 +517,7 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                     except Exception:
                         pass
                     added_any = False   # 本轮是否真有新 1m 落地（决定要不要重算 15m/日K）
+                    tdx_err = None      # 本轮 TDX 取数是否报错（区分"服务器故障"与"确实没数据"）
                     # 1) 本地 zip —— 仅在缺早期历史时导(避免每次重读 5MB + 去重)
                     if earliest is None or earliest > ZIP_COVERED_BEFORE:
                         zp = _find_zip(code, zdir)
@@ -436,7 +551,11 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                                 gap_days = max(1, (mkt_latest.normalize()
                                                    - pd.Timestamp(latest).normalize()).days)
                                 batches = min(60, (gap_days * 240 // 800) + 2)
-                            tdf = _tdx_recent_df(api, code, _M1_COLS, batches, since=latest)
+                            tdf, tdx_err, api = _tdx_recent_df(
+                                api, code, _M1_COLS, batches, since=latest,
+                                reconnect=_reconnect)
+                            if tdx_err:
+                                logger.warning(f'[repair] {code} {tdx_err}')
                             if tdf is not None and not tdf.empty:
                                 n = _write_quarters(tdf, code, dq, _write_quarter_parquet)
                                 tdates = pd.to_datetime(tdf['date'])
@@ -463,14 +582,39 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                                 _state['daily_added'] += n
                         except Exception:
                             logger.exception(f'[repair] {code} 补日K失败')
+                    # 判成败：跑完 ≠ 补齐。1m 没推进到市场最新交易日就算失败，
+                    # 并把原因写进 repair_error，页面才看得出「为什么还停在 07-10」。
+                    fail_reason = None
+                    if api is None:
+                        fail_reason = ('TDX 不可用（未连上任何行情服务器），本轮只做了本地 zip/15m 补全，'
+                                       '未联网补数')
+                    elif mkt_latest is not None and (
+                            latest is None or pd.Timestamp(latest).normalize() < mkt_latest):
+                        got = f'{pd.Timestamp(latest):%Y-%m-%d}' if latest is not None else '无数据'
+                        fail_reason = f'未补齐：1m 最新到 {got}，仍落后市场最新交易日 {mkt_latest:%Y-%m-%d}'
+                        if tdx_err:
+                            # 行情服务器问题：跟个股本身无关，别写成"可能停牌退市"把人带偏
+                            fail_reason += f'；{tdx_err}'
+                        elif not added_any:
+                            fail_reason += '；本轮无任何新增（可能停牌/退市，或 TDX 缺此股数据）'
+                    elif tdx_err:
+                        # 最新日期够新，但这批数据本身有问题——典型是服务器只给了最近几天，
+                        # 中间十几个交易日空着。以前这种直接判 success、end_date 记成最新，
+                        # 缺口就被永久掩盖了（600025 就是这么坏的），必须判失败留在队列里。
+                        fail_reason = tdx_err
+
                     # 回写 1m 账本 data_download_records：end_date=该股 1m 最新日期，
                     # 让日常下载/板块页/后续修复都能查表判断缺口（缺行则建）。
                     try:
-                        _upsert_download_record(code, latest)
+                        _upsert_download_record(code, latest, fail_reason=fail_reason)
                     except Exception:
                         logger.exception(f'[repair] {code} 回写下载账本失败')
                     with _lock:
-                        _state['ok'] += 1
+                        if fail_reason:
+                            _state['fail'] += 1
+                            _state['failed'].append(code)
+                        else:
+                            _state['ok'] += 1
                 except Exception as e:
                     logger.exception(f'[repair] {code} 失败')
                     try:
