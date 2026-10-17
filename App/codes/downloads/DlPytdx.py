@@ -38,8 +38,11 @@ def get_market(stock_code):
     stock_code: 股票代码，如 '000001' 或 '600000'
     
     Returns:
-    int: 0-深圳市场，1-上海市场
+    int: 0-深圳市场，1-上海市场，2-北交所
     """
+    # 北交所：92xxxx（新代码）/ 4、8 开头（老代码）。以前一律归沪市(9)/深市，TDX 取数恒为空
+    if stock_code.startswith(('92', '4', '8')):
+        return 2
     if stock_code.startswith(('6', '5', '9')):  # 上海市场
         return 1
     else:  # 深圳市场（0, 3, 2开头）
