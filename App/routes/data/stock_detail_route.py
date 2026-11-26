@@ -24,6 +24,7 @@ API：
 import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -70,7 +71,7 @@ def _resolve_stock_code(raw: str) -> str:
         return raw
     raw = raw.strip()
     if not any('一' <= ch <= '鿿' for ch in raw):
-        return raw
+        return _valid_page_code(raw)
     try:
         rows = StockInfo.query.filter_by(name=raw).all()
         for r in rows:
@@ -81,7 +82,24 @@ def _resolve_stock_code(raw: str) -> str:
             return rows[0].code
     except Exception:
         logger.exception(f'按名称反查代码失败: {raw}')
-    return raw
+    return ''   # 中文名查不到 → 按「未选股票」处理
+
+
+_PAGE_CODE_RE = re.compile(r'^(\d{6}|BK\d{4}S?)$')
+
+
+def _valid_page_code(raw: str) -> str:
+    """页面用：只放行 A 股 6 位代码 / 板块 BKxxxx(S)，sz002812 这类带市场前缀的去掉前缀。
+
+    不是代码的一律当「未选股票」——否则像 /stock/reports 在路由未加载时会被
+    /stock/<code> 接住，'reports' 被当代码渲染整页，还会把 ?code=reports 带进各标签链接。
+    """
+    s = raw.strip()
+    m = re.match(r'^(?:sh|sz|bj)(\d{6})$', s, re.I)
+    if m:
+        s = m.group(1)
+    s = s.upper() if s[:2].lower() == 'bk' else s
+    return s if _PAGE_CODE_RE.match(s) else ''
 
 
 @stock_detail_bp.route('/')
