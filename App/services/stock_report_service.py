@@ -10,7 +10,7 @@ from App.exts import db
 from App.models.data.StockDaily import StockDaily
 from App.models.evaluation.StockReport import StockReport, REPORT_TYPES, VERDICTS
 
-_FLOAT_FIELDS = ('price_at', 'fair_low', 'fair_mid', 'fair_high')
+_FLOAT_FIELDS = ('price_at', 'fair_low', 'fair_mid', 'fair_high', 'mos_required', 'buy_below')
 
 
 def _parse_date(v):
@@ -47,9 +47,16 @@ def save(meta: dict, content_md: str) -> dict:
     row.stock_name = meta.get('stock_name') or row.stock_name or code
     row.title = meta['title']
     row.basis_report = meta.get('basis_report')
+    row.report_period = _parse_date(meta['report_period']) if meta.get('report_period') else None
+    row.mos_reason = meta.get('mos_reason')
     for k in _FLOAT_FIELDS:
         v = meta.get(k)
         setattr(row, k, float(v) if v is not None else None)
+    # 买入价上限：没给就按 fair_mid × (1 − mos_required) 推出
+    if row.buy_below is None and row.fair_mid and row.mos_required is not None:
+        row.buy_below = round(row.fair_mid * (1 - row.mos_required), 2)
+    if row.mos_required is not None and not (0 <= row.mos_required < 1):
+        raise ValueError('mos_required 应在 0~1 之间（如 0.3 表示 30%）')
     row.verdict = verdict
     row.is_retrospective = bool(meta.get('is_retrospective'))
     row.summary = meta.get('summary')

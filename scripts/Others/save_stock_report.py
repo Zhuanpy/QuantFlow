@@ -11,9 +11,14 @@ meta.json 字段（口径见 App/models/evaluation/StockReport.py）：
     report_type      "valuation"
     stock_name       缺省从 data_stock_info 查
     basis_report     "2026Q1 + 2025年报"
+    report_period    "2026-09-30"   依据的最新一期财报报告期末（关联 data_stock_financial_report，
+                     日线查看器靠它把估值挂到对应财报上、并判断「估值是否已过期」）
     price_at         当天价格，缺省取 data_stock_daily 当天（或之前最近一天）收盘
     fair_low / fair_mid / fair_high
     verdict          severely_over / over / fair / under / severely_under
+    mos_required     要求的安全边际 0~1，逐只定（确定性高的龙头可低，周期/亏损/高杠杆要高）
+    buy_below        买入价上限，缺省 = fair_mid × (1 − mos_required)
+    mos_reason       为什么要求这个安全边际（一句话）
     is_retrospective 写报告时是否已知 as_of_date 之后的走势
     summary          一句话结论
     sources          [{"title": "...", "url": "..."}]

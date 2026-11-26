@@ -47,6 +47,7 @@ class StockReport(db.Model):
     # —— 分析时点 ——
     as_of_date = db.Column(db.Date, nullable=False, comment='站在哪一天分析（不是写入日期）')
     basis_report = db.Column(db.String(100), comment='依据的财报口径，如 2026Q1+2025年报')
+    report_period = db.Column(db.Date, comment='依据的最新一期财报报告期末，关联 data_stock_financial_report')
     price_at = db.Column(db.Float, comment='as_of_date 当天价格（收盘）')
 
     # —— 结论（结构化，供回测校准）——
@@ -54,6 +55,10 @@ class StockReport(db.Model):
     fair_mid = db.Column(db.Float, comment='中性合理价')
     fair_high = db.Column(db.Float, comment='合理区间上沿')
     verdict = db.Column(db.String(20), comment='结论档位，见 VERDICTS')
+    # —— 安全边际（逐只由分析者定：确定性越低要求越高）——
+    mos_required = db.Column(db.Float, comment='要求的安全边际，0~1，如 0.3 = 30%')
+    buy_below = db.Column(db.Float, comment='买入价上限 = fair_mid × (1 − mos_required)')
+    mos_reason = db.Column(db.String(300), comment='为什么要求这个安全边际')
     is_retrospective = db.Column(db.Boolean, default=False,
                                  comment='回溯报告：写时已知 as_of_date 之后的走势，校准时剔除')
 
@@ -67,7 +72,12 @@ class StockReport(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # 表已存在时靠这里补列（项目没有迁移工具）
-    _ADD_COLUMNS = {}
+    _ADD_COLUMNS = {
+        'report_period': "DATE NULL COMMENT '依据的最新一期财报报告期末'",
+        'mos_required': "FLOAT NULL COMMENT '要求的安全边际 0~1'",
+        'buy_below': "FLOAT NULL COMMENT '买入价上限'",
+        'mos_reason': "VARCHAR(300) NULL COMMENT '安全边际要求的理由'",
+    }
 
     @classmethod
     def ensure_table(cls):
@@ -97,6 +107,8 @@ class StockReport(db.Model):
             'report_type': self.report_type, 'title': self.title,
             'as_of_date': self.as_of_date.isoformat() if self.as_of_date else None,
             'basis_report': self.basis_report, 'price_at': self.price_at,
+            'report_period': self.report_period.isoformat() if self.report_period else None,
+            'mos_required': self.mos_required, 'buy_below': self.buy_below, 'mos_reason': self.mos_reason,
             'fair_low': self.fair_low, 'fair_mid': self.fair_mid, 'fair_high': self.fair_high,
             'verdict': self.verdict, 'verdict_label': VERDICT_LABEL.get(self.verdict, self.verdict),
             'is_retrospective': bool(self.is_retrospective),
