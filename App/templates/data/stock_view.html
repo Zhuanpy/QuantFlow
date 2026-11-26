@@ -151,6 +151,13 @@
           清除区间
         </button>
         <span style="color:#d1d5db;">|</span>
+        <!-- 补充数据：TDX 补 1m（本地 zip 优先）→ 重生成 15m；复用下方「1m 数据体检」的单只修复 -->
+        <span id="k15mFresh" style="font-size:.78rem;color:#6b7280;white-space:nowrap;"></span>
+        <button type="button" id="btnFill15m" onclick="fill15m()"
+                title="从本地 zip / TDX 行情服务器补齐缺失的 1 分钟数据，并重新生成 15 分钟 K 线（TDX 1m 约可回溯 100 个交易日）"
+                style="padding:.3rem .7rem;font-size:.8rem;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:6px;cursor:pointer;">
+          ⬇ 补充数据
+        </button>
         <button type="button" id="btn1mHealth" onclick="toggle1mHealth()"
                 title="检测 1 分钟历史数据：尾部缺失 / 中间断档 / 不足日 / 跨季度重复，并可一键修复"
                 style="position:relative;padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
@@ -1847,9 +1854,29 @@ function render1mHealth(h) {
   if (h.tail) li('#dc2626', '尾部缺失', `${h.tail.start} ~ ${h.tail.end}，${h.tail.days} 个交易日`);
   if (h.gaps.length) li('#dc2626', '中间断档', h.gaps.map(g => `${g.start} ~ ${g.end}（${g.days} 天）`).join('；'));
   if (h.short.length) li('#d97706', '不足日', `${h.short.length} 天：` + h.short.slice(0, 12).map(s => `${s.date}(${s.bars})`).join('、') + (h.short.length > 12 ? ' …' : ''));
+  if (h.patched) li('#2563eb', '15m 直接补入', `${h.patched.start} ~ ${h.patched.end}，${h.patched.days} 个交易日：1m 已无源可补（免费源只回溯约一周），由新浪 15m 直接补成 15m，这些天没有 1m 量能字段`);
   if (h.misplaced.length) li('#d97706', '跨季度重复', h.misplaced.map(m => `${m.file} 文件混入 ${m.start} ~ ${m.end} 共 ${m.days} 天 / ${m.rows} 根`).join('；') + '（修复时自动归位去重）');
   det.innerHTML = rows.join('');
   document.getElementById('h1mRepairBtn').style.display = h.ok ? 'none' : '';
+  render15mFresh(h);
+}
+// 15m 标题栏的新鲜度提示：15m 最新一根 vs 最近交易日
+function render15mFresh(h) {
+  const el = document.getElementById('k15mFresh');
+  if (!el) return;
+  const last15 = h.last_15m ? h.last_15m.slice(0, 10) : null;
+  const ltd = h.last_trading_day;
+  if (!last15) { el.innerHTML = '<span style="color:#dc2626;">本地无 15m 数据</span>'; return; }
+  const pnote = h.patched
+    ? `<span style="color:#2563eb;" title="${h.patched.start} ~ ${h.patched.end} 由新浪 15m 直接补入，无 1m 量能字段">（含 ${h.patched.days} 天 15m 直补）</span>` : '';
+  if (ltd && last15 >= ltd) { el.innerHTML = `15m 截至 ${last15.slice(5)} <span style="color:#16a34a;">✓ 最新</span>${pnote}`; return; }
+  const lag = h.tail ? `，缺 ${h.tail.days} 个交易日` : '';
+  el.innerHTML = `<span style="color:#dc2626;">15m 截至 ${last15.slice(5)}${lag}</span>`
+    + (ltd ? `<span style="color:#9ca3af;">（最近交易日 ${ltd.slice(5)}）</span>` : '');
+}
+function fill15m() {
+  document.getElementById('h1mPanel').style.display = '';   // 展开面板看进度日志
+  start1mRepair();
 }
 function render1mRepair(st) {
   const logEl = document.getElementById('h1mLog');
@@ -1858,6 +1885,13 @@ function render1mRepair(st) {
   btn.disabled = !!(st && st.running);
   btn.textContent = st && st.running ? '修复中…' : '一键修复';
   btn.style.opacity = btn.disabled ? '.6' : '1';
+  const fb = document.getElementById('btnFill15m');
+  if (fb) {
+    fb.disabled = btn.disabled;
+    fb.textContent = st && st.running ? `⏳ 补充中…${st.phase ? '（' + st.phase + '）' : ''}` : '⬇ 补充数据';
+    fb.style.opacity = fb.disabled ? '.7' : '1';
+    fb.style.cursor = fb.disabled ? 'default' : 'pointer';
+  }
 }
 async function run1mHealth() {
   document.getElementById('h1mSummary').textContent = '检测中…';
