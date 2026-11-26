@@ -225,6 +225,10 @@ class AkshareDownloader:
             
             df = df.rename(columns=column_mapping)
             df['date'] = pd.to_datetime(df['date'])
+            # stock_zh_a_hist 的「成交量」单位是「手」；全库日K统一存「股」（与 pytdx 一致），这里 ×100。
+            # 曾原样落库导致 data_stock_daily 手/股混存，见 scripts/Others/fix_daily_volume_units.py
+            if 'volume' in df.columns:
+                df['volume'] = pd.to_numeric(df['volume'], errors='coerce').fillna(0) * 100
             
             if 'money' not in df.columns:
                 df['money'] = 0
