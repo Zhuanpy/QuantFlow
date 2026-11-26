@@ -63,6 +63,10 @@ def create_app(config_name='default'):
     # 注册蓝图
     register_blueprints(app)
 
+    # 全站导航（顶部导航 + 首页共用一份配置）
+    from App.utils.nav_config import register_nav
+    register_nav(app)
+
     # 预热交易日历：在主线程内完成 akshare(py_mini_racer/V8) 初始化并缓存，
     # 之后请求线程只读缓存，避免在 worker 线程里初始化 V8 触发 PartitionAlloc 崩溃。
     _warm_trading_calendar()
