@@ -6,6 +6,7 @@
     label     显示名
     params    可选，url_for 额外参数；同时参与「当前页」高亮匹配（如 tab='track'）
     real      可选，实盘类入口用醒目色
+    pin       可选，首页「常用」区入口，数值为排序
 """
 from flask import request, url_for
 from werkzeug.routing import BuildError
@@ -45,7 +46,7 @@ NAV_SECTIONS = [
         'desc': '板块热点、个股筛选打分、资讯',
         'groups': [
             {'title': '板块', 'links': [
-                {'endpoint': 'board_data.board_hot_page', 'label': '🔥 近期热点'},
+                {'endpoint': 'board_data.board_hot_page', 'label': '🔥 近期热点', 'pin': 1},
                 {'endpoint': 'board_data.board_hot_page', 'label': '📈 热度追踪', 'params': {'tab': 'track'}},
                 {'endpoint': 'board_pool.page', 'label': '🎯 候选池(L1)'},
                 {'endpoint': 'board_overview.page', 'label': '板块整体预览'},
@@ -53,7 +54,7 @@ NAV_SECTIONS = [
                 {'endpoint': 'board_pref.page', 'label': '板块偏好评分'},
             ]},
             {'title': '个股', 'links': [
-                {'endpoint': 'screener.page', 'label': '个股筛选(当前)'},
+                {'endpoint': 'screener.page', 'label': '个股筛选(当前)', 'pin': 2},
                 {'endpoint': 'screener.page_history', 'label': '个股筛选(历史)'},
                 {'endpoint': 'stock_stats.page', 'label': '个股统计列表'},
                 {'endpoint': 'stock_trend.page', 'label': '个股打分历史'},
@@ -81,13 +82,13 @@ NAV_SECTIONS = [
         'desc': '股票池、预估、模拟/实盘与复盘',
         'groups': [
             {'title': '计划', 'links': [
-                {'endpoint': 'stock_pool.stock_pool_page', 'label': '股票池管理'},
-                {'endpoint': 'stock_detail_bp.forecasts_page', 'label': '📐 我的预估'},
+                {'endpoint': 'stock_pool.stock_pool_page', 'label': '股票池管理', 'pin': 3},
+                {'endpoint': 'stock_detail_bp.forecasts_page', 'label': '📐 我的预估', 'pin': 4},
                 {'endpoint': 'trade_plan.trade_page', 'label': '交易管理'},
             ]},
             {'title': '执行', 'links': [
                 {'endpoint': 'trade_plan.simulate_trade_page', 'label': '模拟交易'},
-                {'endpoint': 'trade_plan.real_trade_page', 'label': '实盘交易', 'real': True},
+                {'endpoint': 'trade_plan.real_trade_page', 'label': '实盘交易', 'real': True, 'pin': 5},
             ]},
             {'title': '复盘', 'links': [
                 {'endpoint': 'trade_plan.trade_statistics_page', 'label': '历史交易统计'},
@@ -120,7 +121,7 @@ def _build(item):
         href = url_for(item['endpoint'], **(item.get('params') or {}))
     except BuildError:
         return None
-    return {'label': item['label'], 'href': href, 'real': item.get('real', False),
+    return {'label': item['label'], 'href': href, 'real': item.get('real', False), 'pin': item.get('pin'),
             'endpoint': item['endpoint'], 'params': item.get('params') or {}, 'active': False}
 
 
@@ -129,7 +130,7 @@ def build_nav():
     endpoint = request.endpoint if request else None
     args = request.args if request else {}
 
-    sections, best, best_score = [], None, -1
+    sections, pinned, best, best_score = [], [], None, -1
     for sec in NAV_SECTIONS:
         groups = []
         for grp in sec['groups']:
@@ -142,6 +143,8 @@ def build_nav():
                 if s > best_score:
                     best, best_score = (it, sec['key']), s
                 items.append(it)
+                if it['pin']:
+                    pinned.append(it)
             if items:
                 groups.append({'title': grp['title'], 'links': items})
         if groups:
@@ -158,11 +161,12 @@ def build_nav():
     for it in extra:
         if it['endpoint'] == endpoint:
             it['active'] = True
-    return sections, extra
+    pinned.sort(key=lambda x: x['pin'])
+    return sections, extra, pinned
 
 
 def register_nav(app):
     @app.context_processor
     def _inject_nav():
-        sections, extra = build_nav()
-        return {'nav_sections': sections, 'nav_extra': extra}
+        sections, extra, pinned = build_nav()
+        return {'nav_sections': sections, 'nav_extra': extra, 'nav_pinned': pinned}

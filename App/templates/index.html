@@ -13,7 +13,7 @@
                 <button class="logout-btn" style="display: none;">退出登录</button>
             </div>
         </div>
-        <div style="margin-top:1rem;display:flex;gap:.5rem;align-items:center;">
+        <div style="margin-top:.75rem;display:flex;gap:.5rem;align-items:center;">
             <input id="stockSearchInput" type="text" placeholder="输入股票代码（如 002475）查看详情" style="flex:1;max-width:380px;padding:.5rem .75rem;border:1px solid #d1d5db;border-radius:6px;font-size:.95rem;" onkeydown="if(event.key==='Enter') goStockDetail()">
             <button class="button" style="padding:.5rem 1rem;" onclick="goStockDetail()">查看个股详情</button>
         </div>
@@ -25,6 +25,28 @@
         }
         </script>
     </div>
+
+    {# 今日数据状态：/api/home/status 异步拉取，点任一项进对应修复页 #}
+    <div class="status-bar" id="statusBar">
+        <div class="status-head">
+            <span class="status-title">今日数据状态</span>
+            <span class="status-expected" id="statusExpected">加载中…</span>
+        </div>
+        <div class="status-items" id="statusItems"></div>
+        <div class="status-tools">
+            <a href="{{ url_for('task_status.task_status_page') }}">任务看板</a>
+            <button type="button" id="statusRefresh" title="跳过缓存重新检查">↻</button>
+        </div>
+    </div>
+
+    {% if nav_pinned %}
+    <div class="pinned">
+        <span class="pinned-title">常用</span>
+        {% for it in nav_pinned %}
+        <a href="{{ it.href }}" class="pin{% if it.real %} pin-real{% endif %}">{{ it.label }}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
 
     {# 五大分区按工作流从左到右排列；内容来自 App/utils/nav_config.py 的 NAV_SECTIONS #}
     <div class="flow">
@@ -63,7 +85,7 @@
 
     .header {
         margin-bottom: 1rem;
-        padding: 2rem;
+        padding: 1.1rem 1.5rem;
         background: var(--card-background);
         border-radius: 1rem;
         box-shadow: var(--shadow-md);
@@ -76,26 +98,26 @@
     }
 
     .header-top > div:first-child {
-        text-align: center;
+        text-align: left;
         flex: 1;
     }
 
     .header h1 {
-        font-size: 2.5rem;
+        font-size: 1.6rem;
         color: var(--primary-color);
-        margin-bottom: 1rem;
+        margin-bottom: .15rem;
         font-weight: 700;
     }
 
     .header p {
         color: var(--text-secondary);
-        font-size: 1.1rem;
+        font-size: .95rem;
     }
 
     .user-info {
         display: flex;
-        flex-direction: column;
-        align-items: flex-end;
+        flex-direction: row;
+        align-items: center;
         gap: 0.5rem;
     }
 
@@ -117,6 +139,84 @@
     .logout-btn:hover {
         opacity: 0.9;
     }
+
+    /* ---- 今日数据状态条 ---- */
+    .status-bar {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        flex-wrap: wrap;
+        background: var(--card-background);
+        border-radius: .75rem;
+        padding: .7rem 1rem;
+        box-shadow: var(--shadow-sm);
+        border-left: 4px solid #94a3b8;
+    }
+    .status-bar.lv-ok { border-left-color: #10b981; }
+    .status-bar.lv-warn { border-left-color: #f59e0b; }
+    .status-bar.lv-bad { border-left-color: #ef4444; }
+
+    .status-head { display: flex; flex-direction: column; line-height: 1.25; }
+    .status-title { font-weight: 700; font-size: .95rem; }
+    .status-expected { font-size: .75rem; color: var(--text-secondary); }
+
+    .status-items { display: flex; flex-wrap: wrap; gap: .5rem; flex: 1; }
+
+    .st {
+        display: inline-flex;
+        align-items: baseline;
+        gap: .35rem;
+        padding: .3rem .65rem;
+        border-radius: .5rem;
+        text-decoration: none;
+        font-size: .85rem;
+        color: var(--text-primary);
+        background: #f1f5f9;
+        border: 1px solid transparent;
+    }
+    .st:hover { border-color: currentColor; }
+    .st .dot { width: .55rem; height: .55rem; border-radius: 50%; background: #94a3b8; align-self: center; }
+    .st b { font-weight: 600; }
+    .st .d { font-size: .78rem; color: var(--text-secondary); }
+    .st.lv-ok .dot { background: #10b981; }
+    .st.lv-warn { background: #fffbeb; }
+    .st.lv-warn .dot { background: #f59e0b; }
+    .st.lv-bad { background: #fef2f2; }
+    .st.lv-bad .dot { background: #ef4444; }
+    .st.lv-bad .d { color: #b91c1c; }
+
+    .status-tools { display: flex; align-items: center; gap: .6rem; font-size: .82rem; }
+    .status-tools a { color: var(--text-secondary); text-decoration: none; }
+    .status-tools a:hover { color: var(--primary-color); text-decoration: underline; }
+    .status-tools button {
+        border: 1px solid #e2e8f0; background: #fff; border-radius: .4rem;
+        width: 1.8rem; height: 1.8rem; cursor: pointer; color: var(--text-secondary);
+    }
+    .status-tools button:hover { color: var(--primary-color); border-color: var(--primary-color); }
+
+    /* ---- 常用入口 ---- */
+    .pinned {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: .6rem;
+        margin-top: 1rem;
+    }
+    .pinned-title { font-size: .85rem; font-weight: 600; color: var(--text-secondary); margin-right: .25rem; }
+    .pin {
+        padding: .55rem 1.1rem;
+        border-radius: .6rem;
+        background: var(--primary-color);
+        color: #fff;
+        text-decoration: none;
+        font-weight: 500;
+        font-size: .95rem;
+        box-shadow: var(--shadow-sm);
+        transition: background-color .15s ease, transform .15s ease;
+    }
+    .pin:hover { background: var(--secondary-color); transform: translateY(-1px); }
+    .pin-real { background: #059669; }
+    .pin-real:hover { background: #047857; }
 
     /* 五列工作流：宽屏一行五列（列间箭头），中屏自动换行，窄屏单列 */
     .flow {
@@ -301,5 +401,45 @@
             document.querySelector('.logout-btn').style.display = 'block';
         }
     });
+</script>
+
+<script>
+    // 今日数据状态条
+    (function () {
+        const bar = document.getElementById('statusBar');
+        const box = document.getElementById('statusItems');
+        const exp = document.getElementById('statusExpected');
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        const short = d => d ? d.slice(5) : '—';
+
+        function render(res) {
+            bar.className = 'status-bar lv-' + res.overall;
+            exp.textContent = '应到 ' + res.expected_date + (res.calendar_ok ? '' : '（日历不可用，按工作日估）')
+                + ' · ' + res.generated_at;
+            box.innerHTML = res.items.map(it =>
+                `<a class="st lv-${esc(it.level)}" href="${esc(it.href)}" title="${esc(it.label)}：${esc(it.detail)}">`
+                + `<span class="dot"></span><b>${esc(it.label)}</b><span>${esc(short(it.latest))}</span>`
+                + (it.level === 'ok' ? '' : `<span class="d">${esc(it.detail)}</span>`)
+                + `</a>`).join('');
+        }
+
+        function load(force) {
+            exp.textContent = '检查中…';
+            fetch('/api/home/status' + (force ? '?force=1' : ''))
+                .then(r => r.json())
+                .then(res => {
+                    if (!res.success) throw new Error(res.message || '接口失败');
+                    render(res);
+                })
+                .catch(e => {
+                    bar.className = 'status-bar lv-bad';
+                    exp.textContent = '状态获取失败：' + e.message;
+                    box.innerHTML = '';
+                });
+        }
+
+        document.getElementById('statusRefresh').addEventListener('click', () => load(true));
+        load(false);
+    })();
 </script>
 {% endblock %}
