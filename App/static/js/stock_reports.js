@@ -78,14 +78,14 @@
     return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
   };
 
-  function toggleBody(i, forceOpen) {
+  function toggleBody(i, forceOpen, noScroll) {
     const body = document.getElementById('srBody' + i);
     const row = list.querySelector(`.sr-row[data-i="${i}"]`);
     if (!body || !row) return;
     const open = forceOpen ?? body.style.display !== 'block';
     body.style.display = open ? 'block' : 'none';
     row.querySelector('.sr-caret').textContent = open ? '收起 ▴' : '展开 ▾';
-    if (forceOpen) row.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (forceOpen && !noScroll) row.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   // 日收盘线 + 每份报告的合理区间（从分析日画到下一份报告/最新一天）+ 分析日价格点
@@ -181,5 +181,7 @@
       });
     });
     whenLoaded(() => drawChart(reports, j.data.prices || []));
+    // 独立的「分析报告」标签页：默认展开最新一份全文
+    if (panel.dataset.expandFirst === '1') toggleBody(0, true, true);
   }).catch(e => { hint.textContent = '读取失败：' + e.message; hint.style.color = '#b91c1c'; });
 })();

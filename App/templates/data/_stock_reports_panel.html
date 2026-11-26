@@ -18,6 +18,7 @@
   .sr-md ul,.sr-md ol { padding-left:1.4rem;margin:.3rem 0; }
 </style>
 <div class="card" id="stockReportsPanel" data-code="{{ stock_code }}" data-view-mode="{{ view_mode | default('after_close') }}"
+     data-expand-first="{{ '1' if reports_expand_first else '' }}"
      style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1rem 1.25rem;margin-bottom:1rem;">
   <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;">
     <h2 style="margin:0;font-size:1.125rem;color:#0f766e;">📑 分析报告</h2>
@@ -27,7 +28,7 @@
     灰线 = 日收盘 · 色带 = 该报告的合理区间（画到下一份报告；最新一份往后 45 天）· 虚线 = 中性价 ·
     ● 分析日价格 / ◆ 回溯报告 · 颜色 = 结论（红 高估 → 蓝 合理 → 绿 低估）· 点击价格点看全文
   </div>
-  <div id="srChart" style="width:100%;height:340px;display:none;margin-top:.4rem;"></div>
+  <div id="srChart" style="width:100%;height:{{ '420px' if reports_expand_first else '340px' }};display:none;margin-top:.4rem;"></div>
   <div id="srList"></div>
 </div>
 <script src="{{ url_for('static', filename='js/marked.min.js') }}"></script>

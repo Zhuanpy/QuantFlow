@@ -101,6 +101,22 @@ def stock_live_page():
                            period=_read_period_arg())
 
 
+@stock_detail_bp.route('/reports')
+def stock_reports_page():
+    """「📑 分析报告」视角：该股全部估值报告（Claude 分析后入库，见 scripts/Others/save_stock_report.py）。"""
+    code = _resolve_stock_code((request.args.get('code') or '').strip())
+    name = None
+    if code:
+        try:
+            from App.models.data.basic_info import StockInfo
+            info = StockInfo.query.filter_by(code=code).first()
+            name = info.name if info else None
+        except Exception:
+            db.session.rollback()
+    return render_template('data/stock_reports.html', stock_code=code, stock_name=name,
+                           view_mode='reports', period=_read_period_arg())
+
+
 @stock_detail_bp.route('/replay')
 def stock_replay_page():
     code = _resolve_stock_code((request.args.get('code') or '').strip())
