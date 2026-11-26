@@ -308,32 +308,159 @@ def get_stock_daily_data(stock_code):
         return jsonify({'error': str(e)}), 500
 
 
+# 周期 → pandas 重采样规则（周K 以周五为周末；月/季/年取自然期末）
+_PERIOD_RULES = {'w': 'W-FRI', 'm': 'ME', 'q': 'QE', 'y': 'YE'}
+
+
+def _load_daily_df(stock_code):
+    import pandas as pd
+    rows = db.session.query(
+        StockDaily.date, StockDaily.open, StockDaily.high, StockDaily.low,
+        StockDaily.close, StockDaily.volume, StockDaily.money,
+    ).filter(StockDaily.stock_code == stock_code).order_by(StockDaily.date).all()
+    df = pd.DataFrame(rows, columns=['date', 'open', 'high', 'low', 'close', 'volume', 'money'])
+    if not df.empty:
+        df['date'] = pd.to_datetime(df['date'])
+        # 2021-07~2024-03 旧导入数据约 2.1 万行 open=0（291 只），直接画会把K线实体拉到 0。
+        # 仅展示层兜底：开盘缺失按昨收（无昨收则按收盘）填，并打 open_missing 标记让前端注明；不改库。
+        miss = df['open'] <= 0
+        df['open_missing'] = miss
+        if miss.any():
+            fill = df['close'].shift(1).fillna(df['close'])
+            df.loc[miss, 'open'] = fill[miss]
+            df['high'] = df[['high', 'open', 'close']].max(axis=1)
+            low_ok = df['low'] > 0
+            df.loc[low_ok, 'low'] = df.loc[low_ok, ['low', 'open', 'close']].min(axis=1)
+    return df
+
+
+def _resample(df, period):
+    """日K → 周/月/季/年K。date 取该周期内最后一个真实交易日（而非日历期末）。"""
+    rule = _PERIOD_RULES.get(period)
+    if not rule or df.empty:
+        return df
+    d = df.set_index('date')
+    d['last_date'] = d.index
+    out = d.resample(rule).agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last',
+                                'volume': 'sum', 'money': 'sum', 'last_date': 'max',
+                                'open_missing': 'first'})
+    out = out.dropna(subset=['close'])
+    out['date'] = out['last_date']
+    return out.drop(columns=['last_date']).reset_index(drop=True)
+
+
 @daily_viewer_bp.route('/api/daily_viewer/stock/<stock_code>/chart', methods=['GET'])
 def get_stock_chart_data(stock_code):
-    """获取日线K线图数据（最近N天，不分页）"""
+    """K线数据（不分页）。
+
+    period: d(默认)/w/m/q/y —— 周期 K 由日K现场合成。
+    days:   只取最近 N 根；0 或不传 = 全部（本地日K自 2021 起，全量也只 ~1300 根）。
+    volume 单位为「股」（见 fix_daily_volume_units.py），money 为元。
+    """
     try:
-        days = request.args.get('days', 120, type=int)
-        days = max(20, min(days, 1000))
+        period = (request.args.get('period') or 'd').lower()
+        if period not in ('d', 'w', 'm', 'q', 'y'):
+            period = 'd'
+        days = request.args.get('days', 0, type=int)
 
-        rows = db.session.query(StockDaily).filter(
-            StockDaily.stock_code == stock_code
-        ).order_by(StockDaily.date.desc()).limit(days).all()
-
-        rows.reverse()  # 按日期正序
+        df = _resample(_load_daily_df(stock_code), period)
+        if days and days > 0:
+            df = df.tail(days)
 
         data = [{
             'date': r.date.strftime('%Y-%m-%d'),
-            'open': round(r.open, 2) if r.open else 0,
-            'high': round(r.high, 2) if r.high else 0,
-            'low': round(r.low, 2) if r.low else 0,
-            'close': round(r.close, 2) if r.close else 0,
-            'volume': r.volume or 0,
-        } for r in rows]
+            'open': round(float(r.open), 3), 'high': round(float(r.high), 3),
+            'low': round(float(r.low), 3), 'close': round(float(r.close), 3),
+            'volume': int(r.volume or 0), 'money': float(r.money or 0),
+            **({'om': 1} if getattr(r, 'open_missing', False) else {}),
+        } for r in df.itertuples(index=False)]
 
-        return jsonify({'data': data, 'days': days}), 200
+        return jsonify({'data': data, 'period': period, 'days': days}), 200
 
     except Exception as e:
         logger.error(f"获取K线图数据失败: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+def _limit_pct(code: str, name: str) -> float:
+    """涨跌停幅度：ST 5%；创业板/科创板 20%；北交所 30%；其余 10%。"""
+    if name and 'ST' in name.upper():
+        return 0.05
+    if code.startswith(('300', '301', '688', '689')):
+        return 0.20
+    if code.startswith(('8', '4', '920')):
+        return 0.30
+    return 0.10
+
+
+@daily_viewer_bp.route('/api/daily_viewer/stock/<stock_code>/quote', methods=['GET'])
+def get_stock_quote(stock_code):
+    """右侧报价栏：价格类全由本地日K算；股本/估值取 data_stock_basic_quote 快照（标注快照日期）。"""
+    try:
+        import pandas as pd
+        df = _load_daily_df(stock_code)
+        if df.empty:
+            return jsonify({'error': '无日K数据'}), 404
+
+        info = StockInfo.query.filter_by(code=stock_code).first()
+        name = info.name if info else '-'
+        is_board = stock_code.upper().startswith('BK')
+
+        last = df.iloc[-1]
+        prev_close = float(df.iloc[-2].close) if len(df) > 1 else None
+        close = float(last.close)
+
+        def pct(a, b):
+            return round((a - b) / b * 100, 2) if (a is not None and b) else None
+
+        vol = float(last.volume or 0)
+        money = float(last.money or 0)
+        prev5 = df.iloc[-6:-1]['volume']
+        vol_ratio = round(vol / prev5.mean(), 2) if len(prev5) and prev5.mean() > 0 else None
+        y1 = df[df['date'] > last.date - pd.Timedelta(days=365)]
+
+        q = {
+            'code': stock_code, 'name': name, 'is_board': is_board,
+            'date': last.date.strftime('%Y-%m-%d'),
+            'close': close, 'prev_close': prev_close,
+            'change': round(close - prev_close, 3) if prev_close else None,
+            'change_pct': pct(close, prev_close),
+            'open': float(last.open), 'high': float(last.high), 'low': float(last.low),
+            'amplitude': round((float(last.high) - float(last.low)) / prev_close * 100, 2) if prev_close else None,
+            'avg_price': round(money / vol, 3) if (vol > 0 and money > 0 and not is_board) else None,
+            'volume': vol, 'money': money, 'vol_ratio': vol_ratio,
+            'high_52w': float(y1['high'].max()), 'low_52w': float(y1['low'].min()),
+            'high_all': float(df['high'].max()), 'low_all': float(df['low'].min()),
+            'first_date': df.iloc[0].date.strftime('%Y-%m-%d'),
+            'bars': len(df),
+        }
+
+        if not is_board and prev_close:
+            lp = _limit_pct(stock_code, name)
+            q['limit_up'] = round(prev_close * (1 + lp) + 1e-9, 2)
+            q['limit_down'] = round(prev_close * (1 - lp) + 1e-9, 2)
+
+        # 股本 / 估值快照
+        if not is_board:
+            from App.models.data.StockBasicQuote import StockBasicQuote
+            bq = StockBasicQuote.query.filter_by(stock_code=stock_code).first()
+            if bq:
+                q['fund'] = {
+                    'quote_date': bq.quote_date.strftime('%Y-%m-%d') if bq.quote_date else None,
+                    'total_shares': bq.total_shares, 'float_shares': bq.float_shares,
+                    # 市值按「最新收盘 × 股本」现算（股本变动慢，比快照里的旧市值更贴近当前）
+                    'total_mv': close * bq.total_shares if bq.total_shares else None,
+                    'float_mv': close * bq.float_shares if bq.float_shares else None,
+                    # 估值是快照当日口径（利润会随财报变，不按现价外推）
+                    'pe_ttm': bq.pe_ttm, 'pe_static': bq.pe_static, 'pb': bq.pb,
+                }
+                if bq.float_shares:
+                    q['turnover'] = round(vol / bq.float_shares * 100, 2)
+
+        return jsonify(q), 200
+
+    except Exception as e:
+        logger.error(f"获取 {stock_code} 报价栏失败: {e}")
         return jsonify({'error': str(e)}), 500
 
 

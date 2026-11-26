@@ -201,10 +201,12 @@
                         <button class="btn-view active" id="btnChartView" onclick="switchDailyView('chart')">K线图</button>
                         <button class="btn-view" id="btnTableView" onclick="switchDailyView('table')">数据表</button>
                     </div>
-                    <input type="date" id="filterStartDate" title="开始日期">
-                    <input type="date" id="filterEndDate" title="结束日期">
-                    <button class="btn-filter" onclick="loadDailyData(1)">筛选</button>
-                    <span class="controls-sep">|</span>
+                    <span id="tableFilters" style="display:none;align-items:center;gap:0.4rem;">
+                        <input type="date" id="filterStartDate" title="开始日期">
+                        <input type="date" id="filterEndDate" title="结束日期">
+                        <button class="btn-filter" onclick="loadDailyData(1)">筛选</button>
+                        <span class="controls-sep">|</span>
+                    </span>
                     <select id="downloadDays" class="dl-days-select">
                         <option value="365">1年</option>
                         <option value="730">2年</option>
@@ -215,27 +217,48 @@
                 </div>
             </div>
 
-            <!-- 股票摘要 -->
-            <div class="stock-summary" id="stockSummary">
-                <div class="summary-placeholder">点击左上角菜单按钮选择股票</div>
-            </div>
-
-            <!-- 日K线图 -->
+            <!-- K线视图：周期K + 主/副图指标 + 右侧报价栏 -->
             <div class="chart-section" id="dailyChartSection" style="display:none;">
-                <div class="chart-toolbar">
-                    <div class="chart-day-btns">
-                        <button class="btn-day" onclick="setDailyChartDays(30)">30日</button>
-                        <button class="btn-day" onclick="setDailyChartDays(60)">60日</button>
-                        <button class="btn-day active" onclick="setDailyChartDays(120)">120日</button>
-                        <button class="btn-day" onclick="setDailyChartDays(250)">1年</button>
-                        <button class="btn-day" onclick="setDailyChartDays(500)">2年</button>
+                <div class="kx-toolbar">
+                    <div class="kx-seg" id="kxPeriods">
+                        <button data-p="d" class="active">日K</button>
+                        <button data-p="w">周K</button>
+                        <button data-p="m">月K</button>
+                        <button data-p="q">季K</button>
+                        <button data-p="y">年K</button>
                     </div>
+                    <div class="kx-seg kx-seg-light" id="kxRanges"></div>
+                    <div class="kx-ind">
+                        <span class="kx-ind-label">主图</span>
+                        <button class="kx-chip" data-ov="MA">MA</button>
+                        <button class="kx-chip" data-ov="EMA">EMA</button>
+                        <button class="kx-chip" data-ov="BOLL">BOLL</button>
+                        <span class="kx-ind-label">副图</span>
+                        <button class="kx-chip" data-sub="MACD">MACD</button>
+                        <button class="kx-chip" data-sub="RSI">RSI</button>
+                        <button class="kx-chip" data-sub="KDJ">KDJ</button>
+                    </div>
+                    <span class="kx-note" id="kxNote"></span>
                 </div>
-                <div id="dailyKlineChart" style="width:100%;height:380px;"></div>
+                <div class="kx-body">
+                    <div class="kx-chart-wrap">
+                        <div id="dailyKlineChart"></div>
+                        <div class="kx-legend" id="kxLegMain" style="top:4px;"></div>
+                        <div class="kx-legend" id="kxLegVol" style="top:410px;"></div>
+                        <div class="kx-legend" id="kxLegSub" style="top:516px;"></div>
+                        <div class="kx-info" id="kxInfo"></div>
+                        <div class="kx-empty" id="kxEmpty"></div>
+                    </div>
+                    <aside class="kx-quote" id="kxQuote"><div class="q-loading">加载中…</div></aside>
+                </div>
             </div>
 
             <!-- 数据表格 -->
             <div id="tableSection" style="display:none;">
+            <!-- 股票摘要 -->
+            <div class="stock-summary" id="stockSummary">
+                <div class="summary-placeholder">点击左上角菜单按钮选择股票</div>
+            </div>
             <div class="table-wrapper">
                 <table class="data-table" id="dailyTable">
                     <thead>
@@ -713,8 +736,76 @@
 }
 .btn-back:hover { background: #f3f4f6; }
 
-/* K线图 */
+/* ===== K线视图 ===== */
 .chart-section { border-bottom: 1px solid #e5e7eb; max-width: 100vw; overflow: hidden; }
+.kx-toolbar {
+    display: flex; align-items: center; gap: .75rem; flex-wrap: wrap;
+    padding: .45rem .8rem; border-bottom: 1px solid #eef2f7; background: #fafbfc;
+}
+.kx-seg { display: flex; gap: 2px; background: #e8edf3; border-radius: .35rem; padding: 2px; }
+.kx-seg button {
+    border: none; background: transparent; padding: .22rem .65rem; border-radius: .25rem;
+    font-size: .78rem; color: #475569; cursor: pointer;
+}
+.kx-seg button:hover { background: rgba(255,255,255,.7); }
+.kx-seg button.active { background: #fff; color: var(--primary-color); font-weight: 700; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.kx-seg-light { background: transparent; }
+.kx-seg-light button.active { background: #e0eaff; box-shadow: none; }
+.kx-ind { display: flex; align-items: center; gap: .3rem; }
+.kx-ind-label { font-size: .72rem; color: #94a3b8; margin-left: .35rem; }
+.kx-chip {
+    border: 1px solid #dbe3ec; background: #fff; color: #64748b; border-radius: .3rem;
+    padding: .15rem .5rem; font-size: .72rem; cursor: pointer; font-weight: 600;
+}
+.kx-chip.on { border-color: var(--primary-color); color: var(--primary-color); background: #eff5ff; }
+.kx-note { margin-left: auto; font-size: .72rem; color: #94a3b8; }
+
+.kx-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
+.kx-chart-wrap { position: relative; min-width: 0; border-right: 1px solid #eef2f7; }
+#dailyKlineChart { width: 100%; height: 700px; }
+.kx-legend {
+    position: absolute; left: 12px; right: 76px; z-index: 5; pointer-events: none;
+    font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums; color: #64748b;
+}
+.kx-legend b { font-weight: 700; color: #334155; margin-right: .35rem; }
+.kx-legend span { margin-right: .7rem; }
+.kx-info {
+    display: none; position: absolute; top: 26px; z-index: 6; pointer-events: none;
+    background: rgba(255,255,255,.94); border: 1px solid #e2e8f0; border-radius: .4rem;
+    box-shadow: 0 4px 14px rgba(15,23,42,.08); padding: .45rem .6rem; min-width: 150px;
+    font-size: .74rem; font-variant-numeric: tabular-nums;
+}
+.kx-info .ki-date { font-weight: 700; margin-bottom: .25rem; color: #0f172a; }
+.kx-info .ki-row { display: flex; justify-content: space-between; gap: 1rem; line-height: 1.55; }
+.kx-info .ki-row span:first-child { color: #94a3b8; }
+.kx-empty { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; color: #94a3b8; }
+
+.kx-quote { padding: .8rem .9rem 1rem; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.q-loading { color: #94a3b8; padding: 2rem 0; text-align: center; }
+.q-name { font-size: 1rem; font-weight: 700; color: #0f172a; }
+.q-name small { font-weight: 500; color: #64748b; margin-left: .35rem; font-size: .8rem; }
+.q-price { font-size: 1.9rem; font-weight: 700; line-height: 1.2; margin-top: .15rem; }
+.q-price small { font-size: .9rem; font-weight: 600; margin-left: .4rem; }
+.q-date { font-size: .72rem; color: #94a3b8; margin-bottom: .6rem; }
+.q-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: .9rem; row-gap: .28rem; }
+.q-grid div { display: flex; justify-content: space-between; gap: .4rem; }
+.q-grid span:first-child { color: #64748b; }
+.q-grid span:last-child { font-weight: 600; color: #1e293b; }
+.q-sec {
+    margin: .85rem 0 .4rem; padding-top: .6rem; border-top: 1px solid #eef2f7;
+    font-size: .78rem; font-weight: 700; color: #334155; display: flex; justify-content: space-between;
+}
+.q-sec small { font-weight: 400; color: #94a3b8; }
+.q-links { margin-top: .9rem; display: flex; flex-direction: column; gap: .35rem; }
+.q-links a { color: var(--primary-color); text-decoration: none; font-size: .78rem; }
+.q-links a:hover { text-decoration: underline; }
+.c-up { color: #e5383b !important; }
+.c-dn { color: #16a34a !important; }
+@media (max-width: 1100px) {
+    .kx-body { grid-template-columns: 1fr; }
+    .kx-chart-wrap { border-right: none; border-bottom: 1px solid #eef2f7; }
+}
 .chart-toolbar {
     display: flex; justify-content: center; align-items: center;
     gap: 0.5rem; padding: 0.35rem 0.8rem; background: var(--background-color);
@@ -882,6 +973,7 @@ function selectStock(code, name) {
     if (drawerOpen) togglePanel();
 
     // 根据当前视图显示对应面板
+    document.getElementById('tableFilters').style.display = currentView === 'table' ? 'inline-flex' : 'none';
     if (currentView === 'chart') {
         document.getElementById('dailyChartSection').style.display = 'block';
         document.getElementById('tableSection').style.display = 'none';
@@ -1381,9 +1473,11 @@ function switchDailyView(view) {
     document.getElementById('btnTableView').classList.toggle('active', view === 'table');
     document.getElementById('dailyChartSection').style.display = (view === 'chart' && selectedStock) ? 'block' : 'none';
     document.getElementById('tableSection').style.display = view === 'table' ? 'block' : 'none';
+    document.getElementById('tableFilters').style.display = view === 'table' ? 'inline-flex' : 'none';
 
-    if (view === 'chart' && dailyChart) {
-        setTimeout(() => dailyChart.resize(), 50);
+    // K线在隐藏容器里无法测宽：切回 K线视图时再渲染/重算尺寸
+    if (view === 'chart' && selectedStock) {
+        setTimeout(() => { if (KX.chart) KX.chart.resize(); if (KX.pending) kxRender(); }, 30);
     }
 }
 
@@ -1421,192 +1515,488 @@ function refreshAll() {
     loadStockList(currentPage);
     if (selectedStock) {
         loadDailyData(currentDataPage);
-        loadDailyChart();
+        loadDailyChart(true);
     }
 }
 
-/* ===== 日K线图 ===== */
-let dailyChart = null;
-let dailyChartDays = 120;
+/* ===== K线视图（日/周/月/季/年K + 指标 + 报价栏） =====
+ * 数据：/chart?period= 全量 K 线（成交量单位=股）；/quote 报价栏。指标全部前端计算。
+ * 布局：一个 echarts 实例 3 个 grid（主图 / 成交量 / 副图）+ 底部区间滑块；
+ *       每个 grid 顶部的指标数值行与悬停信息框是 HTML 浮层，随十字光标更新。
+ */
+const KX = {
+    chart: null, stock: null, period: 'd', data: [], ind: null, quote: null,
+    cache: {}, zoom: null, hover: null, pending: false, seq: 0,
+    ov: Object.assign({ MA: false, EMA: true, BOLL: true }, JSON.parse(localStorage.getItem('kx_ov') || '{}')),
+    sub: localStorage.getItem('kx_sub') || 'MACD',
+};
+{
+    const p0 = new URLSearchParams(location.search).get('period');
+    if (['d', 'w', 'm', 'q', 'y'].includes(p0)) KX.period = p0;
+}
+const KX_UP = '#e5383b', KX_DN = '#16a34a';
+const KX_C = ['#f59e0b', '#ec4899', '#8b5cf6', '#0ea5e9'];
+const KX_MA_P = [5, 10, 20, 60], KX_EMA_P = [5, 12, 20, 60], KX_VMA_P = [5, 10, 20];
+const KX_G = { main: { top: 24, h: 380 }, vol: { top: 430, h: 78 }, sub: { top: 536, h: 104 }, slider: 666 };
+// 区间快捷按钮：label → 根数（0=全部）；default 为该周期默认显示根数
+const KX_RANGES = {
+    d: { items: [['3月', 63], ['6月', 125], ['1年', 250], ['3年', 750], ['全部', 0]], def: 250 },
+    w: { items: [['1年', 52], ['3年', 156], ['全部', 0]], def: 156 },
+    m: { items: [['3年', 36], ['全部', 0]], def: 0 },
+    q: { items: [['全部', 0]], def: 0 },
+    y: { items: [['全部', 0]], def: 0 },
+};
+const KX_PERIOD_NAME = { d: '日K', w: '周K', m: '月K', q: '季K', y: '年K' };
 
-function setDailyChartDays(days) {
-    dailyChartDays = days;
-    document.querySelectorAll('.chart-day-btns .btn-day').forEach(btn => {
-        btn.classList.toggle('active', parseInt(btn.textContent) === days || btn.textContent === {30:'30日',60:'60日',120:'120日',250:'1年',500:'2年'}[days]);
+/* ---------- 指标 ---------- */
+function kxMA(a, n) {
+    const r = []; let s = 0;
+    for (let i = 0; i < a.length; i++) { s += a[i]; if (i >= n) s -= a[i - n]; r.push(i >= n - 1 ? s / n : null); }
+    return r;
+}
+function kxEMA(a, n) {
+    const r = [], k = 2 / (n + 1); let e = null;
+    for (const v of a) { e = (e === null) ? v : v * k + e * (1 - k); r.push(e); }
+    return r;
+}
+// 通达信 SMA(X,N,M)：Y = (M*X + (N-M)*Y') / N
+function kxSMA(a, n, m, init) {
+    const r = []; let y = init;
+    for (const v of a) { y = (y === undefined || y === null) ? v : (m * v + (n - m) * y) / n; r.push(y); }
+    return r;
+}
+function kxCalc(d) {
+    const C = d.map(x => x.close), H = d.map(x => x.high), L = d.map(x => x.low), V = d.map(x => x.volume);
+    const ind = { ma: {}, ema: {}, vma: {} };
+    KX_MA_P.forEach(n => ind.ma[n] = kxMA(C, n));
+    KX_EMA_P.forEach(n => ind.ema[n] = kxEMA(C, n));
+    KX_VMA_P.forEach(n => ind.vma[n] = kxMA(V, n));
+    // BOLL(20,2)
+    const mid = kxMA(C, 20), up = [], lo = [];
+    for (let i = 0; i < C.length; i++) {
+        if (mid[i] === null) { up.push(null); lo.push(null); continue; }
+        let s = 0; for (let j = i - 19; j <= i; j++) s += (C[j] - mid[i]) ** 2;
+        // 下轨在长周期暴跌段可能算出负值，价格不会为负：不画，免得把纵轴拉到负区间
+        const sd = Math.sqrt(s / 20); up.push(mid[i] + 2 * sd); lo.push(mid[i] - 2 * sd > 0 ? mid[i] - 2 * sd : null);
+    }
+    ind.boll = { mid, up, lo };
+    // MACD(12,26,9)
+    const e12 = kxEMA(C, 12), e26 = kxEMA(C, 26);
+    const dif = C.map((_, i) => e12[i] - e26[i]), dea = kxEMA(dif, 9);
+    ind.macd = { dif, dea, bar: dif.map((v, i) => 2 * (v - dea[i])) };
+    // RSI(6,12,24)
+    const up1 = C.map((c, i) => i ? Math.max(c - C[i - 1], 0) : 0);
+    const ab1 = C.map((c, i) => i ? Math.abs(c - C[i - 1]) : 0);
+    ind.rsi = {};
+    [6, 12, 24].forEach(n => {
+        const a = kxSMA(up1, n, 1, 0), b = kxSMA(ab1, n, 1, 0);
+        ind.rsi[n] = a.map((v, i) => (i < 1 || !b[i]) ? null : v / b[i] * 100);
     });
-    // 简单匹配
-    document.querySelectorAll('.chart-day-btns .btn-day').forEach(btn => btn.classList.remove('active'));
-    const map = {30:'30日',60:'60日',120:'120日',250:'1年',500:'2年'};
-    document.querySelectorAll('.chart-day-btns .btn-day').forEach(btn => {
-        if (btn.textContent === map[days]) btn.classList.add('active');
+    // KDJ(9,3,3)
+    const rsv = C.map((c, i) => {
+        const s = Math.max(0, i - 8);
+        const hh = Math.max(...H.slice(s, i + 1)), ll = Math.min(...L.slice(s, i + 1));
+        return hh === ll ? 50 : (c - ll) / (hh - ll) * 100;
     });
-    loadDailyChart();
+    const K = kxSMA(rsv, 3, 1, 50), D = kxSMA(K, 3, 1, 50);
+    ind.kdj = { k: K, d: D, j: K.map((k, i) => 3 * k - 2 * D[i]) };
+    return ind;
 }
 
-function loadDailyChart() {
+/* ---------- 格式化 ---------- */
+const kxF = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '—' : Number(v).toFixed(d);
+// 个股日K成交量存「股」；板块(BK)是东财原值、单位本就是「手」，不再 ÷100
+const kxLotDiv = () => (KX.stock && KX.stock.toUpperCase().startsWith('BK')) ? 1 : 100;
+function kxVol(shares) {            // → 手 / 万手 / 亿手
+    if (shares === null || shares === undefined) return '—';
+    const h = shares / kxLotDiv();
+    if (Math.abs(h) >= 1e8) return (h / 1e8).toFixed(2) + '亿手';
+    if (Math.abs(h) >= 1e4) return (h / 1e4).toFixed(2) + '万手';
+    return Math.round(h) + '手';
+}
+function kxMoney(v) {
+    if (v === null || v === undefined) return '—';
+    if (Math.abs(v) >= 1e8) return (v / 1e8).toFixed(2) + '亿';
+    if (Math.abs(v) >= 1e4) return (v / 1e4).toFixed(2) + '万';
+    return Math.round(v) + '';
+}
+const kxBucket = v => (KX.period === 'd' || KX.period === 'w') ? v.slice(0, 7) : v.slice(0, 4);
+function kxVolAxis(shares) {        // 坐标轴用：→ 手，取整
+    const h = shares / kxLotDiv();
+    if (Math.abs(h) >= 1e8) return +(h / 1e8).toFixed(1) + '亿手';
+    if (Math.abs(h) >= 1e4) return Math.round(h / 1e4) + '万手';
+    return Math.round(h) + '';
+}
+const kxCls = (v, base) => (v === null || base === null || base === undefined) ? '' : (v > base ? 'c-up' : (v < base ? 'c-dn' : ''));
+const kxSign = v => (v > 0 ? '+' : '') + kxF(v);
+
+/* ---------- 加载 ---------- */
+function loadDailyChart(force) {
     if (!selectedStock) return;
-
-    const url = `{{ url_for("daily_viewer.get_stock_chart_data", stock_code="__CODE__") }}`.replace('__CODE__', selectedStock)
-        + `?days=${dailyChartDays}`;
-
-    fetch(url)
-        .then(r => r.json())
-        .then(data => {
-            if (data.error || !data.data || data.data.length === 0) {
-                document.getElementById('dailyChartSection').style.display = 'none';
-                return;
-            }
-            document.getElementById('dailyChartSection').style.display = 'block';
-            // 延迟让 DOM 布局完成后再渲染，确保容器宽度正确
-            setTimeout(() => {
-                renderDailyChart(data.data);
-                if (dailyChart) dailyChart.resize();
-            }, 50);
-        })
-        .catch(() => {
-            document.getElementById('dailyChartSection').style.display = 'none';
-        });
+    if (KX.stock !== selectedStock) {
+        KX.stock = selectedStock; KX.cache = {}; KX.zoom = null; KX.quote = null;
+        document.getElementById('kxQuote').innerHTML = '<div class="q-loading">加载中…</div>';
+    }
+    if (force) { KX.cache = {}; KX.quote = null; }
+    kxBuildToolbar();
+    kxLoadQuote();
+    kxLoadBars();
 }
 
-function renderDailyChart(data) {
-    const container = document.getElementById('dailyKlineChart');
-    if (!dailyChart) {
-        dailyChart = echarts.init(container);
-        window.addEventListener('resize', () => dailyChart && dailyChart.resize());
+function kxLoadBars() {
+    const code = KX.stock, period = KX.period, key = code + '|' + period, seq = ++KX.seq;
+    const done = data => {
+        if (seq !== KX.seq || code !== selectedStock) return;   // 已切换股票/周期，丢弃旧响应
+        KX.data = data; KX.ind = kxCalc(data); KX.hover = null;
+        kxRender();
+    };
+    if (KX.cache[key]) return done(KX.cache[key]);
+    const url = `{{ url_for("daily_viewer.get_stock_chart_data", stock_code="__CODE__") }}`.replace('__CODE__', code) + `?period=${period}`;
+    fetch(url).then(r => r.json()).then(j => {
+        const data = (j && j.data) || [];
+        KX.cache[key] = data; done(data);
+    }).catch(() => done([]));
+}
+
+function kxLoadQuote() {
+    if (KX.quote && KX.quote.code === KX.stock) return kxRenderQuote();
+    const code = KX.stock;
+    const url = `{{ url_for("daily_viewer.get_stock_quote", stock_code="__CODE__") }}`.replace('__CODE__', code);
+    fetch(url).then(r => r.json()).then(q => {
+        if (code !== selectedStock) return;
+        KX.quote = q.error ? { code, error: q.error } : q;
+        kxRenderQuote();
+        if (KX.data.length) { kxUpdateLegends(); kxUpdateRange(); }
+    }).catch(() => {
+        document.getElementById('kxQuote').innerHTML = '<div class="q-loading">报价加载失败</div>';
+    });
+}
+
+/* ---------- 工具栏 ---------- */
+function kxBuildToolbar() {
+    document.querySelectorAll('#kxPeriods button').forEach(b => b.classList.toggle('active', b.dataset.p === KX.period));
+    document.getElementById('kxRanges').innerHTML = KX_RANGES[KX.period].items
+        .map(([t, n]) => `<button data-n="${n}">${t}</button>`).join('');
+    document.querySelectorAll('.kx-chip[data-ov]').forEach(b => b.classList.toggle('on', !!KX.ov[b.dataset.ov]));
+    document.querySelectorAll('.kx-chip[data-sub]').forEach(b => b.classList.toggle('on', b.dataset.sub === KX.sub));
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('kxPeriods').addEventListener('click', e => {
+        const p = e.target.dataset && e.target.dataset.p;
+        if (!p || p === KX.period) return;
+        KX.period = p; KX.zoom = null;
+        const u = new URL(window.location);
+        if (p === 'd') u.searchParams.delete('period'); else u.searchParams.set('period', p);
+        history.replaceState(null, '', u);
+        kxBuildToolbar(); kxLoadBars();
+    });
+    document.getElementById('kxRanges').addEventListener('click', e => {
+        if (e.target.dataset.n === undefined) return;
+        kxSetRange(parseInt(e.target.dataset.n, 10));
+    });
+    document.querySelectorAll('.kx-chip[data-ov]').forEach(b => b.addEventListener('click', () => {
+        KX.ov[b.dataset.ov] = !KX.ov[b.dataset.ov];
+        localStorage.setItem('kx_ov', JSON.stringify(KX.ov));
+        kxBuildToolbar(); kxRender();
+    }));
+    document.querySelectorAll('.kx-chip[data-sub]').forEach(b => b.addEventListener('click', () => {
+        KX.sub = b.dataset.sub; localStorage.setItem('kx_sub', KX.sub);
+        kxBuildToolbar(); kxRender();
+    }));
+});
+
+function kxSetRange(n) {
+    if (!KX.chart || !KX.data.length) return;
+    const last = KX.data.length - 1;
+    const s = n > 0 ? Math.max(0, last - n + 1) : 0;
+    KX.chart.dispatchAction({ type: 'dataZoom', startValue: s, endValue: last });
+}
+
+/* ---------- 渲染 ---------- */
+function kxRender() {
+    const el = document.getElementById('dailyKlineChart');
+    const d = KX.data, n = d.length;
+    const empty = document.getElementById('kxEmpty');
+    empty.style.display = n ? 'none' : 'flex';
+    if (!n) { empty.textContent = '暂无K线数据'; if (KX.chart) KX.chart.clear(); return; }
+    if (!el.offsetWidth) { KX.pending = true; return; }       // 隐藏中（数据表视图），切回再画
+    KX.pending = false;
+    KX.hover = null; kxShowInfo(null);                        // 换周期/指标后旧的悬停框不再对应当前数据
+
+    if (!KX.chart) {
+        KX.chart = echarts.init(el);
+        window.addEventListener('resize', () => KX.chart && KX.chart.resize());
+        KX.chart.on('updateAxisPointer', kxOnPointer);
+        KX.chart.on('datazoom', kxOnZoom);
+        KX.chart.getZr().on('globalout', () => { KX.hover = null; kxUpdateLegends(); kxShowInfo(null); });
     }
 
-    const dates = data.map(d => d.date);
-    const ohlc = data.map(d => [d.open, d.close, d.low, d.high]);
-    const volumes = data.map(d => d.volume);
-    const volumeColors = data.map(d => d.close >= d.open ? '#ef5350' : '#26a69a');
+    const ind = KX.ind, dates = d.map(x => x.date);
+    const upDn = d.map(x => x.close >= x.open);
+    const last = n - 1;
+    // 区间：沿用当前缩放；首次按周期默认根数
+    let s, e;
+    if (KX.zoom && KX.zoom.n === n) { s = KX.zoom.s; e = KX.zoom.e; }
+    else { const def = KX_RANGES[KX.period].def; s = def > 0 ? Math.max(0, last - def + 1) : 0; e = last; }
+    KX.zoom = { s, e, n };
 
-    // MA5 / MA20
-    function calcMA(data, period) {
-        const result = [];
-        for (let i = 0; i < data.length; i++) {
-            if (i < period - 1) { result.push(null); continue; }
-            let sum = 0;
-            for (let j = 0; j < period; j++) sum += data[i - j].close;
-            result.push(+(sum / period).toFixed(2));
-        }
-        return result;
-    }
-    const ma5 = calcMA(data, 5);
-    const ma20 = calcMA(data, 20);
-
-    // 默认显示最后60根，鼠标滚轮可缩放
-    const defaultBars = Math.min(60, data.length);
-    const zoomStart = Math.max(0, 100 - defaultBars / data.length * 100);
-
-    const option = {
-        animation: false,
-        tooltip: {
-            trigger: 'axis',
-            axisPointer: { type: 'cross' },
-            formatter: function(params) {
-                const k = params.find(p => p.seriesName === 'K线');
-                if (!k) return '';
-                const d = k.data;
-                const chg = d[0] !== 0 ? ((d[1] - d[0]) / d[0] * 100).toFixed(2) : '0.00';
-                const color = d[1] >= d[0] ? '#ef5350' : '#26a69a';
-                const v = params.find(p => p.seriesName === '成交量');
-                let s = `<b>${k.axisValue}</b><br/>`;
-                s += `开: ${d[0].toFixed(2)}<br/>`;
-                s += `收: <span style="color:${color};font-weight:bold">${d[1].toFixed(2)}</span><br/>`;
-                s += `低: ${d[2].toFixed(2)}　高: ${d[3].toFixed(2)}<br/>`;
-                s += `涨跌: <span style="color:${color}">${chg}%</span><br/>`;
-                if (v) s += `量: ${v.data.toLocaleString()}`;
-                return s;
-            }
+    const line = (name, data, color, xi, yi, w = 1) => ({
+        name, type: 'line', data, xAxisIndex: xi, yAxisIndex: yi, symbol: 'none', smooth: false,
+        lineStyle: { width: w, color }, itemStyle: { color }, emphasis: { disabled: true }, z: 3,
+    });
+    const series = [{
+        id: 'k', name: 'K', type: 'candlestick', data: d.map(x => [x.open, x.close, x.low, x.high]),
+        xAxisIndex: 0, yAxisIndex: 0, barMaxWidth: 14,
+        itemStyle: { color: KX_UP, color0: KX_DN, borderColor: KX_UP, borderColor0: KX_DN },
+        markLine: {
+            symbol: 'none', silent: true, animation: false,
+            lineStyle: { color: '#f97316', type: 'dashed', width: 1 },
+            label: { position: 'end', formatter: kxF(d[last].close), color: '#fff', backgroundColor: '#f97316', padding: [2, 4], borderRadius: 2, fontSize: 10 },
+            data: [{ yAxis: d[last].close }],
         },
+        markPoint: { data: [] },
+    }];
+    if (KX.ov.MA) KX_MA_P.forEach((p, i) => series.push(line('MA' + p, ind.ma[p], KX_C[i], 0, 0)));
+    if (KX.ov.EMA) KX_EMA_P.forEach((p, i) => series.push(line('EMA' + p, ind.ema[p], KX_C[i], 0, 0)));
+    if (KX.ov.BOLL) {
+        series.push(line('BOLL-MID', ind.boll.mid, '#64748b', 0, 0));
+        series.push(line('BOLL-UP', ind.boll.up, '#eab308', 0, 0));
+        series.push(line('BOLL-LOW', ind.boll.lo, '#0ea5e9', 0, 0));
+    }
+    series.push({
+        name: 'VOL', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 14,
+        data: d.map((x, i) => ({ value: x.volume, itemStyle: { color: upDn[i] ? KX_UP : KX_DN, opacity: .75 } })),
+    });
+    KX_VMA_P.forEach((p, i) => series.push(line('VMA' + p, ind.vma[p], KX_C[i], 1, 1)));
+    if (KX.sub === 'MACD') {
+        series.push({
+            name: 'MACD', type: 'bar', xAxisIndex: 2, yAxisIndex: 2, barMaxWidth: 6,
+            data: ind.macd.bar.map(v => ({ value: v, itemStyle: { color: v >= 0 ? KX_UP : KX_DN } })),
+        });
+        series.push(line('DIF', ind.macd.dif, '#f59e0b', 2, 2));
+        series.push(line('DEA', ind.macd.dea, '#0ea5e9', 2, 2));
+    } else if (KX.sub === 'RSI') {
+        [6, 12, 24].forEach((p, i) => series.push(line('RSI' + p, ind.rsi[p], KX_C[i], 2, 2)));
+        series[series.length - 1].markLine = {
+            symbol: 'none', silent: true, lineStyle: { color: '#cbd5e1', type: 'dashed' }, label: { show: false },
+            data: [{ yAxis: 20 }, { yAxis: 80 }],
+        };
+    } else {
+        series.push(line('K', ind.kdj.k, '#f59e0b', 2, 2));
+        series.push(line('D', ind.kdj.d, '#0ea5e9', 2, 2));
+        series.push(line('J', ind.kdj.j, '#ec4899', 2, 2));
+    }
+
+    const G = KX_G, gl = 12, gr = 64;
+    const xa = i => ({
+        type: 'category', gridIndex: i, data: dates, boundaryGap: true,
+        axisLine: { lineStyle: { color: '#e2e8f0' } }, axisTick: { show: false },
+        // 只在「换月」(日/周K) 或「换年」(月/季/年K) 的那根下标注，避免同一月份重复出现
+        axisLabel: {
+            show: i === 2, color: '#94a3b8', fontSize: 10, hideOverlap: true,
+            interval: (idx, v) => idx > 0 && kxBucket(v) !== kxBucket(dates[idx - 1]),
+            formatter: v => kxBucket(v),
+        },
+        splitLine: { show: false },
+        axisPointer: { label: { show: i === 2, backgroundColor: '#475569' } },
+    });
+    const ya = (i, fmt, split = 4) => ({
+        gridIndex: i, scale: true, position: 'right', splitNumber: split,
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: '#94a3b8', fontSize: 10, formatter: fmt },
+        splitLine: { lineStyle: { color: '#f1f5f9' } },
+        axisPointer: { label: { backgroundColor: '#475569', formatter: p => fmt ? fmt(p.value) : kxF(p.value) } },
+    });
+
+    KX.chart.setOption({
+        animation: false,
+        tooltip: { trigger: 'axis', showContent: false, axisPointer: { type: 'cross', lineStyle: { color: '#94a3b8', type: 'dashed' } } },
         axisPointer: { link: [{ xAxisIndex: 'all' }] },
         grid: [
-            { left: 55, right: 20, top: 20, height: '58%' },
-            { left: 55, right: 20, top: '76%', height: '16%' }
+            { left: gl, right: gr, top: G.main.top, height: G.main.h },
+            { left: gl, right: gr, top: G.vol.top, height: G.vol.h },
+            { left: gl, right: gr, top: G.sub.top, height: G.sub.h },
         ],
-        xAxis: [
-            {
-                type: 'category', data: dates, gridIndex: 0,
-                axisLabel: { show: false }, axisTick: { show: false },
-                axisLine: { lineStyle: { color: '#ccc' } },
-                splitLine: { show: false }, boundaryGap: true,
-                min: 'dataMin', max: 'dataMax'
-            },
-            {
-                type: 'category', data: dates, gridIndex: 1,
-                axisLabel: {
-                    fontSize: 10, color: '#999',
-                    formatter: function(val) { return val.substring(5); }  // MM-DD
-                },
-                axisTick: { show: false },
-                axisLine: { lineStyle: { color: '#ccc' } },
-                splitLine: { show: false }, boundaryGap: true,
-                min: 'dataMin', max: 'dataMax'
-            }
-        ],
+        xAxis: [xa(0), xa(1), xa(2)],
         yAxis: [
-            {
-                gridIndex: 0, scale: true,
-                splitArea: { show: false },
-                splitLine: { lineStyle: { color: '#f0f0f0' } },
-                axisLabel: { fontSize: 10, color: '#666' }
-            },
-            {
-                gridIndex: 1, scale: true, splitNumber: 2,
-                splitArea: { show: false },
-                splitLine: { lineStyle: { color: '#f0f0f0' } },
-                axisLabel: {
-                    fontSize: 10, color: '#666',
-                    formatter: v => v >= 1e8 ? (v/1e8).toFixed(1)+'亿' : v >= 1e4 ? (v/1e4).toFixed(0)+'万' : v
-                }
-            }
+            ya(0, v => kxF(v)),
+            ya(1, kxVolAxis, 2),
+            ya(2, v => kxF(v), 3),
         ],
         dataZoom: [
+            { type: 'inside', xAxisIndex: [0, 1, 2], startValue: s, endValue: e, minValueSpan: 10 },
             {
-                type: 'inside', xAxisIndex: [0, 1],
-                start: zoomStart, end: 100,
-                zoomOnMouseWheel: true,
-                moveOnMouseMove: true,
-                preventDefaultMouseMove: false
+                type: 'slider', xAxisIndex: [0, 1, 2], startValue: s, endValue: e, top: G.slider, height: 20,
+                left: gl, right: gr, borderColor: '#e2e8f0', backgroundColor: '#f8fafc',
+                fillerColor: 'rgba(37,99,235,.12)', handleStyle: { color: '#2563eb' },
+                dataBackground: { lineStyle: { color: '#cbd5e1' }, areaStyle: { color: '#e2e8f0' } },
+                textStyle: { color: '#94a3b8', fontSize: 10 },
             },
-            {
-                type: 'slider', xAxisIndex: [0, 1],
-                start: zoomStart, end: 100,
-                height: 18, bottom: 2,
-                borderColor: 'transparent',
-                backgroundColor: '#f5f5f5',
-                fillerColor: 'rgba(59,130,246,0.15)',
-                handleStyle: { color: '#3b82f6' }
-            }
         ],
-        series: [
-            {
-                name: 'K线', type: 'candlestick',
-                xAxisIndex: 0, yAxisIndex: 0, data: ohlc,
-                itemStyle: {
-                    color: '#ef5350', color0: '#26a69a',
-                    borderColor: '#ef5350', borderColor0: '#26a69a'
-                }
-            },
-            {
-                name: 'MA5', type: 'line',
-                xAxisIndex: 0, yAxisIndex: 0, data: ma5,
-                smooth: true, symbol: 'none', lineStyle: { width: 1, color: '#f59e0b' }
-            },
-            {
-                name: 'MA20', type: 'line',
-                xAxisIndex: 0, yAxisIndex: 0, data: ma20,
-                smooth: true, symbol: 'none', lineStyle: { width: 1, color: '#8b5cf6' }
-            },
-            {
-                name: '成交量', type: 'bar',
-                xAxisIndex: 1, yAxisIndex: 1, data: volumes,
-                itemStyle: { color: p => volumeColors[p.dataIndex] }
-            }
-        ]
-    };
+        series,
+    }, true);
 
-    dailyChart.setOption(option, true);
+    const q = KX.quote;
+    document.getElementById('kxNote').textContent =
+        `${KX_PERIOD_NAME[KX.period]} · 共 ${n} 根 · 不复权 · 截至 ${d[last].date}`;
+    kxUpdateMarks(); kxUpdateLegends(); kxUpdateRange(); kxHighlightRange();
 }
+
+/* 当前光标所在下标；无悬停时取可见区最后一根 */
+function kxIdx() {
+    if (KX.hover !== null && KX.hover !== undefined) return KX.hover;
+    return KX.zoom ? KX.zoom.e : KX.data.length - 1;
+}
+
+function kxOnPointer(ev) {
+    const info = ev.axesInfo && ev.axesInfo.find(a => a.axisDim === 'x');
+    if (!info) return;
+    let i = info.value;
+    if (typeof i === 'string') i = KX.data.findIndex(x => x.date === i);
+    if (i === null || i < 0 || i >= KX.data.length || i === KX.hover) return;
+    KX.hover = i;
+    kxUpdateLegends(); kxShowInfo(i);
+}
+
+function kxOnZoom() {
+    const dz = KX.chart.getOption().dataZoom[0];
+    const n = KX.data.length;
+    KX.zoom = { s: Math.max(0, Math.round(dz.startValue)), e: Math.min(n - 1, Math.round(dz.endValue)), n };
+    kxUpdateMarks(); kxUpdateRange(); kxHighlightRange();
+    if (KX.hover === null) kxUpdateLegends();
+}
+
+function kxHighlightRange() {
+    if (!KX.zoom) return;
+    const span = KX.zoom.e - KX.zoom.s + 1, last = KX.data.length - 1;
+    document.querySelectorAll('#kxRanges button').forEach(b => {
+        const n = parseInt(b.dataset.n, 10);
+        const hit = KX.zoom.e === last && (n === 0 ? KX.zoom.s === 0 : span === Math.min(n, last + 1));
+        b.classList.toggle('active', hit);
+    });
+}
+
+/* 可见区间最高/最低价标注 */
+function kxUpdateMarks() {
+    if (!KX.chart || !KX.zoom) return;
+    const d = KX.data; let hi = KX.zoom.s, lo = KX.zoom.s;
+    for (let i = KX.zoom.s; i <= KX.zoom.e; i++) {
+        if (d[i].high > d[hi].high) hi = i;
+        if (d[i].low < d[lo].low) lo = i;
+    }
+    const mid = (KX.zoom.s + KX.zoom.e) / 2;
+    const mk = (i, v, isHi) => ({
+        coord: [d[i].date, v], value: v, symbol: 'circle', symbolSize: 1,
+        label: {
+            show: true, color: '#475569', fontSize: 10, distance: 2,
+            position: isHi ? 'top' : 'bottom',
+            formatter: i > mid ? `${kxF(v)} →` : `← ${kxF(v)}`,
+            align: i > mid ? 'right' : 'left',
+        },
+    });
+    KX.chart.setOption({ series: [{ id: 'k', markPoint: { animation: false, data: [mk(hi, d[hi].high, true), mk(lo, d[lo].low, false)] } }] });
+}
+
+/* 各窗格顶部的指标数值行 */
+function kxUpdateLegends() {
+    const d = KX.data, ind = KX.ind;
+    if (!d.length || !ind) return;
+    const i = kxIdx(), sp = (name, v, c, dg = 2) => `<span style="color:${c}">${name} ${kxF(v, dg)}</span>`;
+    let main = '';
+    if (KX.ov.MA) main += '<b>MA</b>' + KX_MA_P.map((p, k) => sp('MA' + p, ind.ma[p][i], KX_C[k])).join('');
+    if (KX.ov.EMA) main += '<b>EMA</b>' + KX_EMA_P.map((p, k) => sp('EMA' + p, ind.ema[p][i], KX_C[k])).join('');
+    if (KX.ov.BOLL) main += '<b>BOLL(20,2)</b>' + sp('MID', ind.boll.mid[i], '#64748b') + sp('UPPER', ind.boll.up[i], '#ca8a04') + sp('LOWER', ind.boll.lo[i], '#0284c7');
+    document.getElementById('kxLegMain').innerHTML = main || '<b>主图</b><span>未选指标</span>';
+    const vs = (name, v, c) => `<span style="color:${c}">${name} ${kxVol(v)}</span>`;
+    document.getElementById('kxLegVol').innerHTML = '<b>MAVOL</b>' + vs('VOL', d[i].volume, d[i].close >= d[i].open ? KX_UP : KX_DN)
+        + KX_VMA_P.map((p, k) => vs('MA' + p, ind.vma[p][i], KX_C[k])).join('');
+    let sub = '';
+    if (KX.sub === 'MACD') sub = '<b>MACD(12,26,9)</b>' + sp('DIF', ind.macd.dif[i], '#d97706', 3) + sp('DEA', ind.macd.dea[i], '#0284c7', 3)
+        + sp('MACD', ind.macd.bar[i], ind.macd.bar[i] >= 0 ? KX_UP : KX_DN, 3);
+    else if (KX.sub === 'RSI') sub = '<b>RSI</b>' + [6, 12, 24].map((p, k) => sp('RSI' + p, ind.rsi[p][i], KX_C[k])).join('');
+    else sub = '<b>KDJ(9,3,3)</b>' + sp('K', ind.kdj.k[i], '#d97706') + sp('D', ind.kdj.d[i], '#0284c7') + sp('J', ind.kdj.j[i], '#db2777');
+    document.getElementById('kxLegSub').innerHTML = sub;
+}
+
+/* 悬停信息框：光标在右半边时贴左，反之贴右，避免挡住光标附近的K线 */
+function kxShowInfo(i) {
+    const box = document.getElementById('kxInfo');
+    if (i === null || i === undefined || !KX.data[i]) { box.style.display = 'none'; return; }
+    const d = KX.data, x = d[i], pc = i > 0 ? d[i - 1].close : null;
+    const chg = pc ? x.close - pc : null, pct = pc ? chg / pc * 100 : null;
+    const fs = KX.quote && KX.quote.fund && KX.quote.fund.float_shares;
+    const wk = '日一二三四五六'[new Date(x.date + 'T00:00:00').getDay()];
+    const row = (k, v, c = '') => `<div class="ki-row"><span>${k}</span><span class="${c}">${v}</span></div>`;
+    box.innerHTML = `<div class="ki-date">${x.date} 周${wk}</div>`
+        + row('开盘', kxF(x.open) + (x.om ? '<small style="color:#f59e0b">（缺失·按昨收）</small>' : ''), kxCls(x.open, pc))
+        + row('最高', kxF(x.high), kxCls(x.high, pc))
+        + row('最低', kxF(x.low), kxCls(x.low, pc)) + row('收盘', kxF(x.close), kxCls(x.close, pc))
+        + row('涨跌额', chg === null ? '—' : kxSign(chg), kxCls(chg, 0))
+        + row('涨跌幅', pct === null ? '—' : kxSign(pct) + '%', kxCls(pct, 0))
+        + row('振幅', pc ? kxF((x.high - x.low) / pc * 100) + '%' : '—')
+        + row('成交量', kxVol(x.volume)) + row('成交额', kxMoney(x.money))
+        + (fs ? row('换手率', kxF(x.volume / fs * 100) + '%') : '');
+    const z = KX.zoom, rightHalf = z && i > (z.s + z.e) / 2;
+    box.style.left = rightHalf ? '14px' : 'auto';
+    box.style.right = rightHalf ? 'auto' : '72px';
+    box.style.display = 'block';
+}
+
+/* ---------- 报价栏 ---------- */
+function kxRenderQuote() {
+    const el = document.getElementById('kxQuote'), q = KX.quote;
+    if (!q) return;
+    if (q.error) { el.innerHTML = `<div class="q-loading">${q.error}</div>`; return; }
+    const pc = q.prev_close, cell = (k, v, c = '') => `<div><span>${k}</span><span class="${c}">${v}</span></div>`;
+    const pcls = kxCls(q.close, pc);
+    let h = `<div class="q-name">${q.name}<small>${q.code}</small></div>
+        <div class="q-price ${pcls}">${kxF(q.close)}<small>${q.change === null ? '' : kxSign(q.change)} ${q.change_pct === null ? '' : kxSign(q.change_pct) + '%'}</small></div>
+        <div class="q-date">${q.date} 收盘 · 本地日K · 不复权</div>
+        <div class="q-grid">`
+        + cell('最高', kxF(q.high), kxCls(q.high, pc)) + cell('今开', kxF(q.open), kxCls(q.open, pc))
+        + cell('最低', kxF(q.low), kxCls(q.low, pc)) + cell('昨收', kxF(pc))
+        + cell('成交量', kxVol(q.volume)) + cell('成交额', kxMoney(q.money))
+        + cell('振幅', q.amplitude === null ? '—' : kxF(q.amplitude) + '%') + cell('量比', kxF(q.vol_ratio))
+        + (q.is_board ? '' : cell('换手率', q.turnover === undefined ? '—' : kxF(q.turnover) + '%') + cell('均价', kxF(q.avg_price)))
+        + (q.limit_up ? cell('涨停价', kxF(q.limit_up), 'c-up') + cell('跌停价', kxF(q.limit_down), 'c-dn') : '')
+        + cell('52周高', kxF(q.high_52w)) + cell('52周低', kxF(q.low_52w))
+        + `</div>
+        <div class="q-sec">区间高低 <small>${q.first_date} 起 · ${q.bars} 根</small></div>
+        <div class="q-grid">` + cell('最高', kxF(q.high_all)) + cell('最低', kxF(q.low_all)) + '</div>';
+    if (q.fund) {
+        const f = q.fund;
+        h += `<div class="q-sec">股本估值 <small>估值快照 ${f.quote_date || '—'}</small></div><div class="q-grid">`
+            + cell('总市值', kxMoney(f.total_mv)) + cell('流通值', kxMoney(f.float_mv))
+            + cell('总股本', kxMoney(f.total_shares)) + cell('流通股', kxMoney(f.float_shares))
+            + cell('PE(TTM)', kxF(f.pe_ttm)) + cell('PE(静)', kxF(f.pe_static))
+            + cell('市净率', kxF(f.pb)) + '<div></div></div>';
+    }
+    h += `<div class="q-sec">可见区间 <small id="kxRangeSpan"></small></div><div class="q-grid" id="kxRangeGrid"></div>
+        <div class="q-links">
+            <a href="/stock/${encodeURIComponent(q.code)}" target="_blank">个股详情（15m 趋势分段）↗</a>
+            <a href="/stock/${encodeURIComponent(q.code)}?period=daily" target="_blank">个股详情 · 日线视角 ↗</a>
+        </div>`;
+    el.innerHTML = h;
+    kxUpdateRange();
+}
+
+/* 报价栏「可见区间」统计：随缩放更新 */
+function kxUpdateRange() {
+    const grid = document.getElementById('kxRangeGrid');
+    if (!grid || !KX.zoom || !KX.data.length) return;
+    const d = KX.data, { s, e } = KX.zoom;
+    let hi = -Infinity, lo = Infinity, vol = 0, money = 0;
+    for (let i = s; i <= e; i++) { hi = Math.max(hi, d[i].high); lo = Math.min(lo, d[i].low); vol += d[i].volume; money += d[i].money; }
+    const base = s > 0 ? d[s - 1].close : d[s].open;
+    const chg = (d[e].close - base) / base * 100;
+    const fs = KX.quote && KX.quote.fund && KX.quote.fund.float_shares;
+    const cell = (k, v, c = '') => `<div><span>${k}</span><span class="${c}">${v}</span></div>`;
+    document.getElementById('kxRangeSpan').textContent = `${d[s].date} ~ ${d[e].date} · ${e - s + 1} 根`;
+    grid.innerHTML = cell('涨跌幅', kxSign(chg) + '%', kxCls(chg, 0)) + cell('振幅', kxF((hi - lo) / lo * 100) + '%')
+        + cell('最高', kxF(hi)) + cell('最低', kxF(lo))
+        + cell('成交额', kxMoney(money)) + (fs ? cell('换手', kxF(vol / fs * 100) + '%') : '<div></div>');
+}
+
 </script>
 {% endblock %}
