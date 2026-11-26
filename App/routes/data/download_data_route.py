@@ -495,7 +495,18 @@ def download_file():
                         except Exception as e:
                             logging.warning(f"[STEP1] {stock_code} pytdx日K失败: {e}")
 
-                    # 第二优先：AKShare（仅股票，数据更全）
+                    # 第二优先：新浪日K（仅股票；不复权、成交量=股，与库口径一致；2026-11 TDX/东财失效后的主力兜底）
+                    if daily_df.empty and not is_board:
+                        try:
+                            from App.codes.downloads.DlSina import sina_daily
+                            daily_df = sina_daily(stock_code, datalen=min(int(daily_days) + 5, 1023))
+                            if not daily_df.empty:
+                                daily_end = daily_df['date'].max().date()
+                                logging.info(f"[STEP1] {stock_code} 新浪日K成功，{len(daily_df)} 条")
+                        except Exception as e:
+                            logging.warning(f"[STEP1] {stock_code} 新浪日K失败: {e}")
+
+                    # 第三优先：AKShare（仅股票，数据更全）
                     if daily_df.empty and not is_board:
                         try:
                             from App.codes.downloads.DlAkshare import AkshareDownloader
@@ -720,7 +731,36 @@ def download_file():
                             break
 
                     cur_quarter_start = data['date'].min()
+
+                    # 断档兜底：本地 1m 与本次下载之间缺的交易日（1m 源只能回溯约一周，补不回），
+                    # 用新浪 15m 直接补成 15m 补丁，下面重采样后在算信号前合并，MACD/趋势不跨断档。
+                    if not is_board:
+                        try:
+                            from App.services.m15_patch import fill_days, patch_days
+                            have_1m = set(pd.to_datetime(df_1m_full['date']).dt.date)
+                            lo, hi = min(have_1m), pd.to_datetime(data['date']).max().date()
+                            # 日历拿不到（请求线程只读缓存）就按工作日估；节假日被误判为缺口也只是拉不到数据，无害
+                            cal = get_trading_dates() or set(pd.bdate_range(lo, hi).date)
+                            gap = sorted(d for d in cal if lo < d <= hi and d not in have_1m)
+                            gap = [d for d in gap if d not in set(patch_days(stock_code))]
+                            if gap:
+                                res = fill_days(stock_code, gap)
+                                logging.info(f"[STEP3] {stock_code} 1m 断档 {len(gap)} 个交易日，"
+                                             f"新浪 15m 补入 {len(res.get('days', []))} 天 {res.get('error') or ''}")
+                        except Exception as gap_err:
+                            logging.warning(f"[STEP3] {stock_code} 断档 15m 补丁失败（忽略）: {gap_err}")
+
                     data_15m_full = ResampleData.resample_1m_data(df_1m_full, '15m')
+                    try:
+                        from App.services.m15_patch import merge_into
+                        base_dates = set(pd.to_datetime(data_15m_full['date']))
+                        data_15m_full = merge_into(stock_code, data_15m_full, df_1m_full)
+                        patched = [d for d in pd.to_datetime(data_15m_full['date']) if d not in base_dates]
+                        if patched:
+                            # 补丁日早于本次下载的起点：下面按 cur_quarter_start 截取写回时要把它们带上
+                            cur_quarter_start = min(pd.to_datetime(cur_quarter_start), min(patched).normalize())
+                    except Exception as merge_patch_err:
+                        logging.warning(f"[STEP3] {stock_code} 合并 15m 补丁失败（忽略）: {merge_patch_err}")
 
                     if not data_15m_full.empty:
                         macd_success = False

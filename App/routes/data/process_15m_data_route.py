@@ -204,6 +204,11 @@ def api_process_15m_data():
         # 步骤2: 使用完整数据（含前一季度）重采样为15分钟数据
         try:
             df_15m_full = ResampleData.resample_1m_data(df_1m_full, '15m')
+            try:  # 1m 补不回的日子用新浪 15m 补丁顶上（见 App/services/m15_patch.py），算信号前合并
+                from App.services.m15_patch import merge_into
+                df_15m_full = merge_into(stock_code, df_15m_full, df_1m_full)
+            except Exception as _pe:
+                logger.warning(f'{stock_code} 合并 15m 补丁失败（忽略）: {_pe}')
             if df_15m_full.empty:
                 return jsonify({
                     'success': False,

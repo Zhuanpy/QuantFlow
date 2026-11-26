@@ -8,6 +8,8 @@
 from pytdx.hq import TdxHq_API
 import pandas as pd
 import logging
+import os
+import time
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -64,11 +66,25 @@ def tdx_has_data(api) -> bool:
         return False
 
 
+# 熔断：一轮把服务器全试完都没有可用的 → 接下来 TDX_DEAD_TTL 秒内直接判不可用。
+# 2026-11 实测全部服务器失效时，单次判定要 ~35s；收盘批量 4000+ 只每只都等一遍要几十小时。
+_TDX_DEAD_TTL = float(os.environ.get('TDX_DEAD_TTL', '600'))
+_tdx_dead_until = [0.0]
+
+
+def tdx_is_dead() -> bool:
+    return time.time() < _tdx_dead_until[0]
+
+
 def connect_tdx(exclude=(), time_out=5):
     """按 AVAILABLE_SERVERS 顺序连一台「连得上且取得到数据」的服务器。
 
     exclude: 跳过这些 'ip:port'。返回 (api, 'ip:port')；都不行返回 (None, None)。
+    熔断期内（见 _TDX_DEAD_TTL）直接返回 (None, None)，调用方会走新浪等兜底源。
     """
+    if tdx_is_dead():
+        logging.debug('TDX 熔断中，跳过连接')
+        return None, None
     for ip, port in AVAILABLE_SERVERS:
         addr = f'{ip}:{port}'
         if addr in exclude:
@@ -88,7 +104,11 @@ def connect_tdx(exclude=(), time_out=5):
             api.disconnect()
         except Exception:
             pass
-    logging.error("❌ 没有可用的 TDX 服务器（全部连不上或取不到数据）")
+    if not exclude:   # 只在「全量试过」时熔断；带 exclude 的是单只换服务器重试，不代表整体失效
+        _tdx_dead_until[0] = time.time() + _TDX_DEAD_TTL
+        logging.error(f"❌ 没有可用的 TDX 服务器（全部连不上或取不到数据），{_TDX_DEAD_TTL:.0f}s 内跳过 TDX")
+    else:
+        logging.error("❌ 没有可用的 TDX 服务器（全部连不上或取不到数据）")
     return None, None
 
 

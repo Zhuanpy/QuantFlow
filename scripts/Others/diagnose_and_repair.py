@@ -160,6 +160,11 @@ def process_15m(stock_code: str, target_date: date):
 
     # 重采样 1m -> 15m
     data_15m_full = ResampleData.resample_1m_data(df_1m_full, '15m')
+    try:  # 1m 补不回的日子用新浪 15m 补丁顶上（见 App/services/m15_patch.py），算信号前合并
+        from App.services.m15_patch import merge_into
+        data_15m_full = merge_into(stock_code, data_15m_full, df_1m_full)
+    except Exception as _pe:
+        logger.warning(f'{stock_code} 合并 15m 补丁失败（忽略）: {_pe}')
     if data_15m_full.empty:
         logger.warning(f"{stock_code} 15m重采样结果为空")
         return False

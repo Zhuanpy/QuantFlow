@@ -133,7 +133,16 @@ def scan(code: str) -> dict:
     res['first'], res['last'] = first.isoformat(), last.isoformat()
     expected, res['calendar'] = _expected_days(first, last_trading)
     res['expected_days'] = len(expected)
-    missing = [d for d in expected if d not in counts]
+    # 已由新浪 15m 直接补成 15m 的日子：1m 补不回来（免费源只能回溯约一周），不再算缺口，单列说明
+    try:
+        from App.services.m15_patch import patch_days
+        patched = set(patch_days(code))
+    except Exception:
+        patched = set()
+    pd_in = sorted(d for d in expected if d in patched and d not in counts)
+    res['patched'] = ({'start': pd_in[0].isoformat(), 'end': pd_in[-1].isoformat(), 'days': len(pd_in)}
+                      if pd_in else None)
+    missing = [d for d in expected if d not in counts and d not in patched]
     tail = [d for d in missing if d > last]
     mid = [d for d in missing if d < last]
     if tail:
@@ -279,14 +288,70 @@ def _run(app, code: str):
                             step('TDX 返回的数据里没有缺失的那几天')
                     if tdx_err:
                         step(f'TDX 提示：{tdx_err}')
+                if todo:
+                    h = scan(code)
+                    todo = _todo_days(h)
+
+            # 3b) 新浪 1m：只有最近约 8 个交易日，但字段完整（TDX 失效后的主力兜底）
+            sina_note = None
+            if todo:
+                from App.codes.downloads.DlSina import sina_1m
+                step('从新浪拉取最近 1m…')
+                sdf = sina_1m(code)
+                if sdf.empty:
+                    sina_note = '新浪 1m 无数据（限流/停牌/代码不支持）'
+                    step(sina_note)
+                else:
+                    sdf = sdf.copy()
+                    for c, f in (('year', 'year'), ('month', 'month'), ('day', 'day'), ('hour', 'hour'), ('minute', 'minute')):
+                        sdf[c] = getattr(sdf['date'].dt, f)
+                    part = sdf[sdf['date'].dt.date.isin(set(todo))][_M1_COLS]
+                    if not part.empty:
+                        added = mdr._write_quarters(part, code, dq, _write_quarter_parquet)
+                        changed = changed or added > 0
+                        step(f'新浪 1m 补入 {part["date"].dt.date.nunique()} 天 / {added} 根'
+                             f'（新浪 1m 最早到 {sdf["date"].min():%Y-%m-%d}）')
+                    else:
+                        step(f'新浪 1m（{sdf["date"].min():%m-%d} 起）不覆盖缺失的日子')
+                    h = scan(code)
+                    todo = _todo_days(h)
+
+            # 3c) 仍缺的日子：新浪 15m 直接补成 15m 补丁（无 1m 量能字段），见 App/services/m15_patch.py
+            if todo:
+                from App.services.m15_patch import fill_days
+                step(f'剩余 {len(todo)} 个交易日 1m 补不回，用新浪 15m 直接补 15m…')
+                res15 = fill_days(code, todo)
+                if res15.get('days'):
+                    changed = True
+                    step(f'新浪 15m 补入 {len(res15["days"])} 天 / {res15["bars"]} 根'
+                         f'（{res15["days"][0]} ~ {res15["days"][-1]}，这些天没有 1m 量能字段）')
+                else:
+                    step(f'新浪 15m 未补入：{res15.get("error") or "不覆盖缺失的日子"}')
 
             # 4) 重生成 15m / 补日 K
-            if changed or not (d15 / f'{code}.parquet').exists():
+            # 除了本轮有新数据，15m 落后于 1m/补丁（上轮中断、或别的流程补过 1m）也要重生成
+            hh = scan(code)
+            try:
+                from App.services.m15_patch import patch_days
+                pdays = patch_days(code)
+            except Exception:
+                pdays = []
+            src_last = max([x for x in (hh['last'], pdays[-1].isoformat() if pdays else None) if x] or [''])
+            stale_15m = bool(src_last) and (not hh['last_15m'] or hh['last_15m'][:10] < src_last)
+            if stale_15m and not changed:
+                step(f'15m 停在 {(hh["last_15m"] or "无")[:10]}，落后于已有数据 {src_last}')
+            if changed or stale_15m or not (d15 / f'{code}.parquet').exists():
                 step('重生成 15m…')
                 _regen_15m(code, dq, d15, False, ResampleData, SignalMethod)
                 try:
-                    nd = mdr._upsert_daily(db.engines['quanttradingsystem'], code,
-                                           mdr._resample_daily(code, dq))
+                    eng = db.engines['quanttradingsystem']
+                    nd = mdr._upsert_daily(eng, code, mdr._resample_daily(code, dq))
+                    # 补丁日没有 1m，聚合不出日K → 用新浪日K补（只插缺失日期）
+                    from App.codes.downloads.DlSina import sina_daily
+                    sd = sina_daily(code, 120)
+                    if not sd.empty:
+                        sd = sd.assign(date=sd['date'].dt.date)
+                        nd += mdr._upsert_daily(eng, code, sd)
                     if nd:
                         step(f'日 K 补入 {nd} 天')
                 except Exception:
@@ -305,6 +370,8 @@ def _run(app, code: str):
                                     f'只能靠本地 zip（{mdr.DEFAULT_ZIP_DIR}）')
                 elif tdx_err:
                     fail_reason += f'；{tdx_err}'
+                if sina_note:
+                    fail_reason += f'；{sina_note}'
             try:
                 mdr._upsert_download_record(code, after['last'], fail_reason=fail_reason)
             except Exception:

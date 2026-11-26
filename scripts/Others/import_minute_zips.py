@@ -116,8 +116,13 @@ def _regen_15m(code: str, dq_root: Path, d15_root: Path, dry_run: bool,
                   .drop_duplicates(subset=['date'], keep='last')
                   .sort_values('date').reset_index(drop=True))
 
-    # 重采样 + 信号
+    # 重采样 + 合并 15m 补丁（没有 1m 的日子，见 App/services/m15_patch.py）+ 信号
     df_15m = ResampleData.resample_1m_data(df_1m_full, '15m')
+    try:
+        from App.services.m15_patch import merge_into
+        df_15m = merge_into(code, df_15m, df_1m_full)
+    except Exception as e:
+        logger.warning(f'{code} 合并 15m 补丁失败（忽略，只用 1m）: {e}')
     if df_15m is None or df_15m.empty:
         return None
     df_15m = SignalMethod.signal_by_MACD_3ema(df_15m, df_1m_full)
