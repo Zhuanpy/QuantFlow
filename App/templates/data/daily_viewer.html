@@ -233,6 +233,7 @@
                         <button class="kx-chip" data-ov="MA">MA</button>
                         <button class="kx-chip" data-ov="EMA">EMA</button>
                         <button class="kx-chip" data-ov="BOLL">BOLL</button>
+                        <button class="kx-chip" data-ov="VAL" title="Claude 估值的合理区间 / 买入价上限">估值</button>
                         <span class="kx-ind-label">副图</span>
                         <button class="kx-chip" data-sub="MACD">MACD</button>
                         <button class="kx-chip" data-sub="RSI">RSI</button>
@@ -250,6 +251,16 @@
                         <div class="kx-empty" id="kxEmpty"></div>
                     </div>
                     <aside class="kx-quote" id="kxQuote"><div class="q-loading">加载中…</div></aside>
+                    <div class="kx-fin" id="kxFin" style="display:none;">
+                        <div class="kf-head">
+                            <button class="kf-nav" id="kxFinPrev" title="上一期">‹</button>
+                            <div class="kf-title" id="kxFinTitle"></div>
+                            <button class="kf-nav" id="kxFinNext" title="下一期">›</button>
+                            <button class="kf-close" onclick="kxCloseFin()" title="关闭 (Esc)">✕</button>
+                        </div>
+                        <div class="kf-body" id="kxFinBody"></div>
+                    </div>
+                    <div class="kx-fintip" id="kxFinTip"></div>
                 </div>
             </div>
 
@@ -760,7 +771,74 @@
 .kx-chip.on { border-color: var(--primary-color); color: var(--primary-color); background: #eff5ff; }
 .kx-note { margin-left: auto; font-size: .72rem; color: #94a3b8; }
 
-.kx-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
+.kx-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; position: relative; }
+
+/* 财报详情抽屉 */
+.kx-fin {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 470px; z-index: 20; overflow-y: auto;
+    background: #fff; border-left: 1px solid #e2e8f0; box-shadow: -10px 0 28px rgba(15,23,42,.10);
+    font-size: .8rem; font-variant-numeric: tabular-nums;
+}
+.kf-head {
+    position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .4rem;
+    padding: .6rem .8rem; background: #fff; border-bottom: 1px solid #eef2f7;
+}
+.kf-title { flex: 1; font-weight: 700; font-size: .92rem; color: #0f172a; }
+.kf-title small { font-weight: 400; color: #94a3b8; margin-left: .35rem; font-size: .74rem; }
+.kf-nav, .kf-close {
+    border: 1px solid #e2e8f0; background: #fff; border-radius: .35rem; width: 1.7rem; height: 1.7rem;
+    cursor: pointer; color: #64748b; font-size: .9rem; line-height: 1;
+}
+.kf-nav:disabled { opacity: .35; cursor: default; }
+.kf-nav:hover:not(:disabled), .kf-close:hover { color: var(--primary-color); border-color: var(--primary-color); }
+.kf-body { padding: .2rem .9rem 1.2rem; }
+.kf-sec { margin: .9rem 0 .4rem; font-weight: 700; color: #334155; font-size: .8rem; display: flex; justify-content: space-between; align-items: baseline; }
+.kf-sec small { font-weight: 400; color: #94a3b8; }
+.kf-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1rem; row-gap: .3rem; }
+.kf-grid div { display: flex; justify-content: space-between; gap: .4rem; }
+.kf-grid span:first-child { color: #64748b; }
+.kf-grid span:last-child { font-weight: 600; color: #1e293b; }
+.kf-react { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
+.kf-react div { background: #f8fafc; border-radius: .4rem; padding: .4rem; text-align: center; }
+.kf-react b { display: block; font-size: .95rem; }
+.kf-react span { color: #94a3b8; font-size: .7rem; }
+.kf-btns { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .3rem; }
+.kf-btn {
+    padding: .3rem .7rem; border-radius: .35rem; border: 1px solid #dbe3ec; background: #fff;
+    color: var(--primary-color); text-decoration: none; font-size: .76rem; cursor: pointer;
+}
+.kf-btn:hover { background: #eff5ff; border-color: var(--primary-color); }
+.kf-val { border: 1px solid #dbeafe; background: #f8fbff; border-radius: .5rem; padding: .6rem .7rem; }
+.kf-val .kv-sum { margin-top: .45rem; color: #334155; line-height: 1.55; }
+.kf-empty { border: 1px dashed #cbd5e1; border-radius: .5rem; padding: .7rem; color: #64748b; line-height: 1.6; }
+.kf-empty code, .q-val-empty code {
+    display: block; margin-top: .3rem; padding: .3rem .45rem; background: #f1f5f9; border-radius: .3rem;
+    color: #0f172a; font-size: .76rem; white-space: normal;
+}
+.kx-fintip {
+    display: none; position: absolute; z-index: 15; pointer-events: none; max-width: 260px;
+    background: rgba(15,23,42,.92); color: #f8fafc; border-radius: .4rem; padding: .4rem .55rem;
+    font-size: .72rem; line-height: 1.5;
+}
+
+/* 报价栏：估值 & 财报列表 */
+.q-val-badge { display: inline-block; padding: .1rem .5rem; border-radius: 9999px; font-size: .74rem; font-weight: 700; }
+.q-val-bar { position: relative; height: 8px; border-radius: 9999px; margin: 1.6rem 0 1.3rem;
+    background: linear-gradient(90deg, #dcfce7 0%, #f1f5f9 50%, #fee2e2 100%); }
+.q-val-bar i { position: absolute; top: -4px; width: 2px; height: 16px; background: #94a3b8; }
+.q-val-bar i em { position: absolute; top: 17px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: .64rem; color: #64748b; white-space: nowrap; }
+.q-val-bar b { position: absolute; top: -5px; width: 12px; height: 18px; margin-left: -6px; border-radius: 3px; background: #0f172a; }
+.q-val-bar b em { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: .66rem; font-weight: 700; color: #0f172a; white-space: nowrap; }
+.q-warn { margin-top: .45rem; padding: .35rem .5rem; border-radius: .35rem; background: #fffbeb; color: #92400e; font-size: .72rem; line-height: 1.5; }
+.q-val-empty { color: #64748b; font-size: .76rem; line-height: 1.55; }
+.q-muted { color: #94a3b8; font-size: .75rem; }
+.q-fin-row { display: flex; align-items: center; gap: .4rem; padding: .28rem .3rem; margin: 0 -.3rem; border-radius: .3rem; cursor: pointer; font-size: .76rem; }
+.q-fin-row:hover { background: #f1f5f9; }
+.q-fin-row .fn { font-weight: 600; color: #1e293b; min-width: 5.2rem; }
+.q-fin-row .fd { color: #94a3b8; min-width: 2.6rem; }
+.q-fin-row .fv { margin-left: auto; }
+.q-fin-row .dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; flex-shrink: 0; }
+.q-fin-row .dot.on { background: #2563eb; }
 .kx-chart-wrap { position: relative; min-width: 0; border-right: 1px solid #eef2f7; }
 #dailyKlineChart { width: 100%; height: 700px; }
 .kx-legend {
@@ -1527,7 +1605,8 @@ function refreshAll() {
 const KX = {
     chart: null, stock: null, period: 'd', data: [], ind: null, quote: null,
     cache: {}, zoom: null, hover: null, pending: false, seq: 0,
-    ov: Object.assign({ MA: false, EMA: true, BOLL: true }, JSON.parse(localStorage.getItem('kx_ov') || '{}')),
+    ov: Object.assign({ MA: false, EMA: true, BOLL: true, VAL: true }, JSON.parse(localStorage.getItem('kx_ov') || '{}')),
+    fin: null, finIdx: null, val: null, ev: [],
     sub: localStorage.getItem('kx_sub') || 'MACD',
 };
 {
@@ -1537,7 +1616,8 @@ const KX = {
 const KX_UP = '#e5383b', KX_DN = '#16a34a';
 const KX_C = ['#f59e0b', '#ec4899', '#8b5cf6', '#0ea5e9'];
 const KX_MA_P = [5, 10, 20, 60], KX_EMA_P = [5, 12, 20, 60], KX_VMA_P = [5, 10, 20];
-const KX_G = { main: { top: 24, h: 380 }, vol: { top: 430, h: 78 }, sub: { top: 536, h: 104 }, slider: 666 };
+// ev = 主图与成交量之间的财报发布标记条
+const KX_G = { main: { top: 24, h: 358 }, ev: { top: 388, h: 18 }, vol: { top: 430, h: 78 }, sub: { top: 536, h: 104 }, slider: 666 };
 // 区间快捷按钮：label → 根数（0=全部）；default 为该周期默认显示根数
 const KX_RANGES = {
     d: { items: [['3月', 63], ['6月', 125], ['1年', 250], ['3年', 750], ['全部', 0]], def: 250 },
@@ -1633,14 +1713,18 @@ const kxSign = v => (v > 0 ? '+' : '') + kxF(v);
 /* ---------- 加载 ---------- */
 function loadDailyChart(force) {
     if (!selectedStock) return;
+    let changed = false;
     if (KX.stock !== selectedStock) {
-        KX.stock = selectedStock; KX.cache = {}; KX.zoom = null; KX.quote = null;
+        KX.stock = selectedStock; KX.cache = {}; KX.zoom = null; KX.quote = null; KX.fin = null;
         document.getElementById('kxQuote').innerHTML = '<div class="q-loading">加载中…</div>';
+        kxCloseFin();
+        changed = true;
     }
     if (force) { KX.cache = {}; KX.quote = null; }
     kxBuildToolbar();
     kxLoadQuote();
     kxLoadBars();
+    if (changed || force || !KX.fin) kxLoadFin(!!force);
 }
 
 function kxLoadBars() {
@@ -1691,6 +1775,9 @@ document.addEventListener('DOMContentLoaded', () => {
         history.replaceState(null, '', u);
         kxBuildToolbar(); kxLoadBars();
     });
+    document.getElementById('kxFinPrev').addEventListener('click', () => kxOpenFin(KX.finIdx - 1));
+    document.getElementById('kxFinNext').addEventListener('click', () => kxOpenFin(KX.finIdx + 1));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') kxCloseFin(); });
     document.getElementById('kxRanges').addEventListener('click', e => {
         if (e.target.dataset.n === undefined) return;
         kxSetRange(parseInt(e.target.dataset.n, 10));
@@ -1729,7 +1816,10 @@ function kxRender() {
         window.addEventListener('resize', () => KX.chart && KX.chart.resize());
         KX.chart.on('updateAxisPointer', kxOnPointer);
         KX.chart.on('datazoom', kxOnZoom);
-        KX.chart.getZr().on('globalout', () => { KX.hover = null; kxUpdateLegends(); kxShowInfo(null); });
+        KX.chart.getZr().on('globalout', () => { KX.hover = null; kxUpdateLegends(); kxShowInfo(null); kxFinTip(null); });
+        KX.chart.on('click', p => { if (p.seriesName === '财报' && p.data) kxOpenFin(p.data.ev.ris[p.data.ev.ris.length - 1]); });
+        KX.chart.on('mouseover', p => { if (p.seriesName === '财报' && p.data) kxFinTip(p.data.ev, p.event); });
+        KX.chart.on('mouseout', p => { if (p.seriesName === '财报') kxFinTip(null); });
     }
 
     const ind = KX.ind, dates = d.map(x => x.date);
@@ -1759,6 +1849,20 @@ function kxRender() {
     }];
     if (KX.ov.MA) KX_MA_P.forEach((p, i) => series.push(line('MA' + p, ind.ma[p], KX_C[i], 0, 0)));
     if (KX.ov.EMA) KX_EMA_P.forEach((p, i) => series.push(line('EMA' + p, ind.ema[p], KX_C[i], 0, 0)));
+    // Claude 估值带：每份估值从 as_of_date 起生效，直到下一份
+    KX.val = kxValSeries(dates);
+    if (KX.ov.VAL && KX.val) {
+        const v = KX.val, quiet = { symbol: 'none', silent: true, emphasis: { disabled: true }, xAxisIndex: 0, yAxisIndex: 0, step: 'end', z: 1 };
+        series.push({ ...quiet, name: 'VAL-BASE', type: 'line', stack: 'val', data: v.low, lineStyle: { opacity: 0 } });
+        series.push({ ...quiet, name: 'VAL-BAND', type: 'line', stack: 'val', lineStyle: { opacity: 0 },
+            data: v.high.map((h, i) => (h !== null && v.low[i] !== null) ? h - v.low[i] : null),
+            areaStyle: { color: 'rgba(37,99,235,.07)' } });
+        const vl = (name, data, color, type, w = 1) => ({ ...quiet, name, type: 'line', data, lineStyle: { color, type, width: w } });
+        series.push(vl('估值上沿', v.high, '#f87171', 'dashed'));
+        series.push(vl('估值中性', v.mid, '#64748b', 'dashed'));
+        series.push(vl('估值下沿', v.low, '#4ade80', 'dashed'));
+        series.push(vl('买入价上限', v.buy, '#16a34a', 'solid', 1.4));
+    }
     if (KX.ov.BOLL) {
         series.push(line('BOLL-MID', ind.boll.mid, '#64748b', 0, 0));
         series.push(line('BOLL-UP', ind.boll.up, '#eab308', 0, 0));
@@ -1787,6 +1891,17 @@ function kxRender() {
         series.push(line('D', ind.kdj.d, '#0ea5e9', 2, 2));
         series.push(line('J', ind.kdj.j, '#ec4899', 2, 2));
     }
+
+    // 财报发布标记（落在公告日当天或之后的第一根）
+    KX.ev = kxFinEvents(dates);
+    series.push({
+        name: '财报', type: 'scatter', xAxisIndex: 3, yAxisIndex: 3, symbolSize: 15, z: 5, cursor: 'pointer',
+        data: KX.ev.map(e => ({
+            value: [e.idx, 0], ev: e,
+            itemStyle: { color: e.hasVal ? '#2563eb' : '#fff', borderColor: '#2563eb', borderWidth: 1.2 },
+            label: { show: true, position: 'inside', formatter: e.label, fontSize: 9, fontWeight: 700, color: e.hasVal ? '#fff' : '#2563eb' },
+        })),
+    });
 
     const G = KX_G, gl = 12, gr = 64;
     const xa = i => ({
@@ -1817,17 +1932,19 @@ function kxRender() {
             { left: gl, right: gr, top: G.main.top, height: G.main.h },
             { left: gl, right: gr, top: G.vol.top, height: G.vol.h },
             { left: gl, right: gr, top: G.sub.top, height: G.sub.h },
+            { left: gl, right: gr, top: G.ev.top, height: G.ev.h },
         ],
-        xAxis: [xa(0), xa(1), xa(2)],
+        xAxis: [xa(0), xa(1), xa(2), { ...xa(3), axisLine: { show: false } }],
         yAxis: [
             ya(0, v => kxF(v)),
             ya(1, kxVolAxis, 2),
             ya(2, v => kxF(v), 3),
+            { gridIndex: 3, min: -1, max: 1, show: false, axisPointer: { show: false } },
         ],
         dataZoom: [
-            { type: 'inside', xAxisIndex: [0, 1, 2], startValue: s, endValue: e, minValueSpan: 10 },
+            { type: 'inside', xAxisIndex: [0, 1, 2, 3], startValue: s, endValue: e, minValueSpan: 10 },
             {
-                type: 'slider', xAxisIndex: [0, 1, 2], startValue: s, endValue: e, top: G.slider, height: 20,
+                type: 'slider', xAxisIndex: [0, 1, 2, 3], startValue: s, endValue: e, top: G.slider, height: 20,
                 left: gl, right: gr, borderColor: '#e2e8f0', backgroundColor: '#f8fafc',
                 fillerColor: 'rgba(37,99,235,.12)', handleStyle: { color: '#2563eb' },
                 dataBackground: { lineStyle: { color: '#cbd5e1' }, areaStyle: { color: '#e2e8f0' } },
@@ -1907,6 +2024,10 @@ function kxUpdateLegends() {
     if (KX.ov.MA) main += '<b>MA</b>' + KX_MA_P.map((p, k) => sp('MA' + p, ind.ma[p][i], KX_C[k])).join('');
     if (KX.ov.EMA) main += '<b>EMA</b>' + KX_EMA_P.map((p, k) => sp('EMA' + p, ind.ema[p][i], KX_C[k])).join('');
     if (KX.ov.BOLL) main += '<b>BOLL(20,2)</b>' + sp('MID', ind.boll.mid[i], '#64748b') + sp('UPPER', ind.boll.up[i], '#ca8a04') + sp('LOWER', ind.boll.lo[i], '#0284c7');
+    if (KX.ov.VAL && KX.val && KX.val.mid[i] !== null) {
+        main += '<b>估值</b>' + sp('上沿', KX.val.high[i], '#dc2626') + sp('中性', KX.val.mid[i], '#475569')
+            + sp('下沿', KX.val.low[i], '#16a34a') + (KX.val.buy[i] !== null ? sp('买入≤', KX.val.buy[i], '#15803d') : '');
+    }
     document.getElementById('kxLegMain').innerHTML = main || '<b>主图</b><span>未选指标</span>';
     const vs = (name, v, c) => `<span style="color:${c}">${name} ${kxVol(v)}</span>`;
     document.getElementById('kxLegVol').innerHTML = '<b>MAVOL</b>' + vs('VOL', d[i].volume, d[i].close >= d[i].open ? KX_UP : KX_DN)
@@ -1962,6 +2083,7 @@ function kxRenderQuote() {
         + (q.limit_up ? cell('涨停价', kxF(q.limit_up), 'c-up') + cell('跌停价', kxF(q.limit_down), 'c-dn') : '')
         + cell('52周高', kxF(q.high_52w)) + cell('52周低', kxF(q.low_52w))
         + `</div>
+        <div id="kxValBox"></div>
         <div class="q-sec">区间高低 <small>${q.first_date} 起 · ${q.bars} 根</small></div>
         <div class="q-grid">` + cell('最高', kxF(q.high_all)) + cell('最低', kxF(q.low_all)) + '</div>';
     if (q.fund) {
@@ -1971,7 +2093,16 @@ function kxRenderQuote() {
             + cell('总股本', kxMoney(f.total_shares)) + cell('流通股', kxMoney(f.float_shares))
             + cell('PE(TTM)', kxF(f.pe_ttm)) + cell('PE(静)', kxF(f.pe_static))
             + cell('市净率', kxF(f.pb)) + '<div></div></div>';
+        // 有财报数据时用「现价 ÷ 最新 TTM EPS / 每股净资产」现算，比快照新
+        const fin = KX.fin;
+        if (fin && fin.latest_eps_ttm) {
+            h = h.replace(/PE\(TTM\)<\/span><span class="">[^<]*/, 'PE(TTM)</span><span class="">'
+                + (fin.latest_eps_ttm > 0 ? kxF(q.close / fin.latest_eps_ttm) : '亏损'));
+            if (fin.latest_bps) h = h.replace(/市净率<\/span><span class="">[^<]*/, '市净率</span><span class="">' + kxF(q.close / fin.latest_bps));
+            h = h.replace(`估值快照 ${f.quote_date || '—'}`, `PE/PB 按最新财报现算 · 股本快照 ${f.quote_date || '—'}`);
+        }
     }
+    h += `<div id="kxFinList"></div>`;
     h += `<div class="q-sec">可见区间 <small id="kxRangeSpan"></small></div><div class="q-grid" id="kxRangeGrid"></div>
         <div class="q-links">
             <a href="/stock/${encodeURIComponent(q.code)}" target="_blank">个股详情（15m 趋势分段）↗</a>
@@ -1979,6 +2110,255 @@ function kxRenderQuote() {
         </div>`;
     el.innerHTML = h;
     kxUpdateRange();
+    kxRenderFinSide();
+}
+
+/* ---------- 财报 & Claude 估值 ----------
+ * 数据：/financials → reports（每期指标/单季/发布后反应/PDF，附 valuation）+ valuations（eval_stock_report）
+ * 估值结论按「现价 vs 报告里的合理区间」实时算，价格变了结论跟着变，不停留在分析当天。
+ */
+const KX_FT = { Q1: '一', H1: '中', Q3: '三', FY: '年' };
+const kxEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const kxPct = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '—' : (v > 0 ? '+' : '') + Number(v).toFixed(d) + '%';
+
+function kxLoadFin(force) {
+    const code = KX.stock;
+    const url = `{{ url_for("daily_viewer.get_stock_financials", stock_code="__CODE__") }}`.replace('__CODE__', code) + (force ? '?force=1' : '');
+    fetch(url).then(r => r.json()).then(j => {
+        if (code !== selectedStock) return;
+        KX.fin = j.error ? { error: j.error, reports: [], valuations: [] } : j;
+        kxRenderQuote();
+        if (KX.data.length) kxRender();
+    }).catch(() => {
+        if (code !== selectedStock) return;
+        KX.fin = { error: '财报加载失败', reports: [], valuations: [] };
+        kxRenderFinSide();
+    });
+}
+
+function kxBarAtOrAfter(dates, d) {
+    let lo = 0, hi = dates.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < d) lo = m + 1; else hi = m; }
+    return lo < dates.length ? lo : -1;
+}
+
+/* 标记：同一根K线上可能有多期（年报与一季报常同日发布），合并成一个点 */
+function kxFinEvents(dates) {
+    const reps = (KX.fin && KX.fin.reports) || [];
+    const byIdx = new Map();
+    reps.forEach((r, ri) => {
+        const d = r.react_date || r.notice_date;
+        if (!d || d < dates[0]) return;
+        const idx = kxBarAtOrAfter(dates, d);
+        if (idx < 0) return;
+        if (!byIdx.has(idx)) byIdx.set(idx, { idx, ris: [] });
+        byIdx.get(idx).ris.push(ri);
+    });
+    return [...byIdx.values()].map(e => {
+        const last = reps[e.ris[e.ris.length - 1]];
+        e.label = KX_FT[last.type] || '财';
+        e.hasVal = e.ris.some(ri => reps[ri].valuation);
+        return e;
+    });
+}
+
+function kxValSeries(dates) {
+    const vs = ((KX.fin && KX.fin.valuations) || []).filter(v => v.fair_mid)
+        .sort((a, b) => (a.as_of_date < b.as_of_date ? -1 : 1));
+    if (!vs.length) return null;
+    const out = { low: [], mid: [], high: [], buy: [] };
+    let k = -1;
+    for (const dt of dates) {
+        while (k + 1 < vs.length && vs[k + 1].as_of_date <= dt) k++;
+        const v = k >= 0 ? vs[k] : null;
+        out.low.push(v ? (v.fair_low ?? null) : null);
+        out.mid.push(v ? v.fair_mid : null);
+        out.high.push(v ? (v.fair_high ?? null) : null);
+        out.buy.push(v ? (v.buy_below ?? null) : null);
+    }
+    return out.mid.some(x => x !== null) ? out : null;
+}
+
+function kxFinTip(ev, e) {
+    const tip = document.getElementById('kxFinTip');
+    if (!ev) { tip.style.display = 'none'; return; }
+    const reps = KX.fin.reports;
+    tip.innerHTML = ev.ris.map(ri => {
+        const r = reps[ri];
+        return `<b>${kxEsc(r.name)}</b> · ${r.notice_date} 发布<br>营收 ${kxMoney(r.revenue)} ${kxPct(r.revenue_yoy, 1)}`
+            + ` · 净利 ${kxMoney(r.net_profit)} ${kxPct(r.net_profit_yoy, 1)}`
+            + (r.valuation ? `<br>✅ 已有估值 ${kxF(r.valuation.fair_low)}~${kxF(r.valuation.fair_high)}` : '<br>未做估值');
+    }).join('<hr style="border:none;border-top:1px solid #334155;margin:.3rem 0;">') + '<br><span style="color:#94a3b8">点击查看详情</span>';
+    const wrap = document.querySelector('.kx-chart-wrap');
+    const x = (e && e.offsetX) || 0, y = (e && e.offsetY) || 0;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(x + 12, wrap.clientWidth - 270) + 'px';
+    tip.style.top = (y + 14) + 'px';
+}
+
+/* 估值结论（按现价） */
+function kxValStatus(v, price) {
+    if (price === null || price === undefined) return null;
+    if (v.buy_below && price <= v.buy_below) return { t: '进入买入区', c: '#15803d', bg: '#dcfce7' };
+    if (v.fair_low && price < v.fair_low) return { t: '低估', c: '#15803d', bg: '#ecfdf5' };
+    if (!v.fair_high || price <= v.fair_high) return { t: '合理区间', c: '#475569', bg: '#f1f5f9' };
+    return { t: '高估', c: '#b91c1c', bg: '#fee2e2' };
+}
+
+function kxPeriodName(period) {
+    const r = ((KX.fin && KX.fin.reports) || []).find(x => x.period === period);
+    return r ? r.name : period;
+}
+
+function kxRenderFinSide() {
+    const vb = document.getElementById('kxValBox'), fl = document.getElementById('kxFinList');
+    if (!vb || !fl) return;
+    const fin = KX.fin, q = KX.quote || {};
+    if (!fin) { vb.innerHTML = '<div class="q-sec">估值 <small>Claude 分析</small></div><div class="q-muted">加载财报中…</div>'; fl.innerHTML = ''; return; }
+    if (fin.is_board) { vb.innerHTML = ''; fl.innerHTML = ''; return; }
+    const reps = fin.reports || [], latestRep = reps[reps.length - 1];
+    const vs = (fin.valuations || []).filter(v => v.fair_mid).sort((a, b) => (a.as_of_date < b.as_of_date ? -1 : 1));
+    const price = q.close;
+
+    let h = '<div class="q-sec">估值 <small>Claude 分析</small></div>';
+    if (!vs.length) {
+        h += `<div class="q-val-empty">还没有估值。在对话里说：<code>分析 ${kxEsc(KX.stock)}${latestRep ? ' ' + kxEsc(latestRep.name) : ''} 的估值并入库</code></div>`;
+    } else {
+        const v = vs[vs.length - 1], st = kxValStatus(v, price);
+        const mosNow = price ? (v.fair_mid - price) / v.fair_mid * 100 : null;
+        const cell = (k, val, c = '') => `<div><span>${k}</span><span class="${c}">${val}</span></div>`;
+        // 位置条：下沿~上沿为主体，现价/买入价落在外面也画得出
+        const lo = Math.min(v.fair_low || v.fair_mid, v.buy_below || Infinity, price || Infinity) * 0.97;
+        const hi = Math.max(v.fair_high || v.fair_mid, price || 0) * 1.03;
+        const pos = x => Math.max(0, Math.min(100, (x - lo) / (hi - lo) * 100)).toFixed(1) + '%';
+        const tick = (x, t) => x ? `<i style="left:${pos(x)}" title="${t} ${kxF(x)}"><em>${t}</em></i>` : '';
+        h += `<div style="display:flex;align-items:center;gap:.5rem;">
+                ${st ? `<span class="q-val-badge" style="color:${st.c};background:${st.bg}">${st.t}</span>` : ''}
+                <span class="q-muted">现价 ${kxF(price)}（${kxEsc(q.date || '')}）</span></div>
+            <div class="q-val-bar">${tick(v.buy_below, '买入')}${tick(v.fair_low, '下沿')}${tick(v.fair_mid, '中性')}${tick(v.fair_high, '上沿')}
+                ${price ? `<b style="left:${pos(price)}"><em>${kxF(price)}</em></b>` : ''}</div>
+            <div class="q-grid">`
+            + cell('区间', `${kxF(v.fair_low)}~${kxF(v.fair_high)}`) + cell('中性价', kxF(v.fair_mid))
+            + cell('买入≤', kxF(v.buy_below), 'c-dn')
+            + cell('要求边际', v.mos_required !== null && v.mos_required !== undefined ? Math.round(v.mos_required * 100) + '%' : '—')
+            + cell('当前边际', mosNow === null ? '—' : kxF(mosNow, 1) + '%', mosNow > 0 ? 'c-dn' : 'c-up')
+            + cell('分析日', (v.as_of_date || '').slice(2))
+            + '</div>'
+            + `<div class="q-muted" style="margin-top:.35rem;">依据 ${kxEsc(v.report_period ? kxPeriodName(v.report_period) : (v.basis_report || '—'))}`
+            + `${v.is_retrospective ? ' · 回溯' : ''} · 当时价 ${kxF(v.price_at)}</div>`;
+        if (latestRep && (!v.report_period || latestRep.period > v.report_period)) {
+            h += `<div class="q-warn">⚠ ${kxEsc(latestRep.name)} 已于 ${latestRep.notice_date} 发布，`
+                + `这份估值${v.report_period ? '依据 ' + kxEsc(kxPeriodName(v.report_period)) : '未标注依据哪期财报'}，建议更新。</div>`;
+        }
+        h += `<div class="q-links" style="margin-top:.5rem;"><a href="/stock/${encodeURIComponent(KX.stock)}" target="_blank">看完整估值报告 ↗</a></div>`;
+    }
+    if (fin.error || fin.sync_error) h += `<div class="q-warn">财报数据：${kxEsc(fin.error || fin.sync_error)}（显示的是库里已有数据）</div>`;
+    vb.innerHTML = h;
+
+    // 最近几期财报
+    if (!reps.length) { fl.innerHTML = ''; return; }
+    const recent = reps.map((r, ri) => [r, ri]).slice(-6).reverse();
+    fl.innerHTML = '<div class="q-sec">财报 <small>点开看详情</small></div>' + recent.map(([r, ri]) =>
+        `<div class="q-fin-row" onclick="kxOpenFin(${ri})" title="${kxEsc(r.title || r.name)}">
+            <span class="dot ${r.valuation ? 'on' : ''}" title="${r.valuation ? '已做估值' : '未做估值'}"></span>
+            <span class="fn">${kxEsc(r.name)}</span><span class="fd">${(r.notice_date || '').slice(5)}</span>
+            <span class="fv ${kxCls(r.net_profit_yoy, 0)}">净利 ${kxPct(r.net_profit_yoy, 0)}</span></div>`).join('');
+}
+
+/* ---------- 财报详情抽屉 ---------- */
+let kxFinMini = null;
+
+function kxCloseFin() {
+    const el = document.getElementById('kxFin');
+    if (el) el.style.display = 'none';
+    KX.finIdx = null;
+}
+
+function kxOpenFin(ri) {
+    const reps = (KX.fin && KX.fin.reports) || [];
+    if (ri < 0 || ri >= reps.length) return;
+    KX.finIdx = ri;
+    const r = reps[ri];
+    document.getElementById('kxFin').style.display = 'block';
+    document.getElementById('kxFinTitle').innerHTML = `${kxEsc(r.name)}<small>${r.notice_date || '—'} 发布</small>`;
+    document.getElementById('kxFinPrev').disabled = ri <= 0;
+    document.getElementById('kxFinNext').disabled = ri >= reps.length - 1;
+
+    const cell = (k, v, c = '') => `<div><span>${k}</span><span class="${c}">${v}</span></div>`;
+    const qn = r.type === 'Q1' ? '' : '（单季）';
+    let h = `<div class="kf-sec">业绩 <small>累计口径 · 报告期 ${r.period}</small></div><div class="kf-grid">`
+        + cell('营业收入', kxMoney(r.revenue)) + cell('营收同比', kxPct(r.revenue_yoy), kxCls(r.revenue_yoy, 0))
+        + cell('归母净利', kxMoney(r.net_profit), kxCls(r.net_profit, 0)) + cell('净利同比', kxPct(r.net_profit_yoy), kxCls(r.net_profit_yoy, 0))
+        + cell('本季营收' + qn, kxMoney(r.revenue_q)) + cell('营收环比', kxPct(r.revenue_qoq), kxCls(r.revenue_qoq, 0))
+        + cell('本季净利' + qn, kxMoney(r.net_profit_q), kxCls(r.net_profit_q, 0)) + cell('净利环比', kxPct(r.net_profit_qoq), kxCls(r.net_profit_qoq, 0))
+        + cell('每股收益', kxF(r.eps, 3)) + cell('TTM EPS', kxF(r.eps_ttm, 3))
+        + cell('ROE(加权)', r.roe === null ? '—' : kxF(r.roe) + '%') + cell('毛利率', r.gross_margin === null ? '—' : kxF(r.gross_margin) + '%')
+        + cell('每股净资产', kxF(r.bps)) + cell('每股经营现金', kxF(r.ocf_ps), kxCls(r.ocf_ps, 0))
+        + '</div>';
+    if (r.dividend_plan) h += `<div class="q-muted" style="margin-top:.35rem;">分配方案：${kxEsc(r.dividend_plan)}</div>`;
+
+    h += '<div class="kf-sec">近 8 期单季 <small>营收 / 归母净利（亿）</small></div><div id="kxFinMini" style="height:150px;"></div>';
+
+    h += `<div class="kf-sec">发布后股价 <small>${r.react_date ? '以 ' + r.react_date + ' 前一日收盘 ' + kxF(r.price_before) + ' 为基准' : '本地日K尚无发布后的数据'}</small></div>`;
+    if (r.react_date) {
+        const rc = (k, v) => `<div><b class="${kxCls(v, 0)}">${v === null || v === undefined ? '—' : kxSign(v) + '%'}</b><span>${k}</span></div>`;
+        h += `<div class="kf-react">${rc('首个交易日', r.r1)}${rc('5 个交易日', r.r5)}${rc('20 个交易日', r.r20)}</div>`
+            + `<div class="q-muted" style="margin-top:.35rem;">发布时 PE(TTM) ${r.pe_ttm_at ? kxF(r.pe_ttm_at) : (r.eps_ttm !== null && r.eps_ttm <= 0 ? '亏损' : '—')} · PB ${kxF(r.pb_at)}</div>`;
+    }
+
+    h += '<div class="kf-sec">Claude 估值</div>';
+    const v = r.valuation;
+    if (v) {
+        const st = kxValStatus(v, KX.quote && KX.quote.close);
+        h += `<div class="kf-val"><div style="display:flex;justify-content:space-between;align-items:center;">
+                <b>${kxEsc(v.title)}</b>${st ? `<span class="q-val-badge" style="color:${st.c};background:${st.bg}">现价·${st.t}</span>` : ''}</div>
+              <div class="kf-grid" style="margin-top:.45rem;">`
+            + cell('合理区间', `${kxF(v.fair_low)} ~ ${kxF(v.fair_high)}`) + cell('中性价', kxF(v.fair_mid))
+            + cell('要求安全边际', v.mos_required !== null && v.mos_required !== undefined ? Math.round(v.mos_required * 100) + '%' : '—')
+            + cell('买入价上限', kxF(v.buy_below), 'c-dn')
+            + cell('分析日', v.as_of_date) + cell('当时价格', kxF(v.price_at))
+            + `</div>${v.mos_reason ? `<div class="kv-sum"><b>安全边际理由：</b>${kxEsc(v.mos_reason)}</div>` : ''}
+              ${v.summary ? `<div class="kv-sum">${kxEsc(v.summary)}</div>` : ''}
+              <div class="kf-btns"><a class="kf-btn" href="/stock/${encodeURIComponent(KX.stock)}" target="_blank">看完整报告 ↗</a></div></div>`;
+    } else {
+        const ask = `分析 ${KX.stock} ${r.name} 的估值并入库`;
+        h += `<div class="kf-empty">这一期还没有估值。在对话里对 Claude 说：<code>${kxEsc(ask)}</code>
+              <div class="kf-btns" style="margin-top:.45rem;"><button class="kf-btn" onclick="navigator.clipboard.writeText(${kxEsc(JSON.stringify(ask))}).then(()=>{this.textContent='已复制'})">复制这句话</button></div></div>`;
+    }
+
+    h += '<div class="kf-sec">原文 <small>巨潮资讯</small></div><div class="kf-btns">'
+        + (r.pdf_url ? `<a class="kf-btn" href="${kxEsc(r.pdf_url)}" target="_blank" rel="noopener">正文 PDF ↗</a>` : '<span class="q-muted">暂无正文链接</span>')
+        + (r.summary_pdf_url ? `<a class="kf-btn" href="${kxEsc(r.summary_pdf_url)}" target="_blank" rel="noopener">摘要 PDF ↗</a>` : '')
+        + '</div>';
+
+    document.getElementById('kxFinBody').innerHTML = h;
+    document.getElementById('kxFin').scrollTop = 0;
+    kxRenderFinMini(ri);
+}
+
+function kxRenderFinMini(ri) {
+    const reps = KX.fin.reports.slice(Math.max(0, ri - 7), ri + 1);
+    const el = document.getElementById('kxFinMini');
+    if (kxFinMini) { kxFinMini.dispose(); kxFinMini = null; }
+    if (!el || !reps.length) return;
+    kxFinMini = echarts.init(el);
+    const yi = v => (v === null || v === undefined) ? null : +(v / 1e8).toFixed(2);
+    kxFinMini.setOption({
+        animation: false,
+        grid: { left: 40, right: 36, top: 24, bottom: 22 },
+        legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 8, textStyle: { fontSize: 10, color: '#64748b' } },
+        tooltip: { trigger: 'axis', valueFormatter: v => v === null ? '—' : v + ' 亿' },
+        xAxis: { type: 'category', data: reps.map(r => String(r.period).slice(2, 4) + (KX_FT[r.type] || '')), axisLabel: { fontSize: 10, color: '#94a3b8' }, axisTick: { show: false }, axisLine: { lineStyle: { color: '#e2e8f0' } } },
+        yAxis: [
+            { type: 'value', axisLabel: { fontSize: 10, color: '#94a3b8' }, splitLine: { lineStyle: { color: '#f1f5f9' } } },
+            { type: 'value', axisLabel: { fontSize: 10, color: '#94a3b8' }, splitLine: { show: false } },
+        ],
+        series: [
+            { name: '营收', type: 'bar', barMaxWidth: 12, data: reps.map(r => yi(r.revenue_q)), itemStyle: { color: '#93c5fd' } },
+            { name: '净利', type: 'bar', barMaxWidth: 12, yAxisIndex: 1, data: reps.map(r => yi(r.net_profit_q)),
+              itemStyle: { color: p => (p.value || 0) >= 0 ? '#f87171' : '#4ade80' } },
+        ],
+    });
 }
 
 /* 报价栏「可见区间」统计：随缩放更新 */

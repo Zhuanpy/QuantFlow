@@ -464,6 +464,22 @@ def get_stock_quote(stock_code):
         return jsonify({'error': str(e)}), 500
 
 
+@daily_viewer_bp.route('/api/daily_viewer/stock/<stock_code>/financials', methods=['GET'])
+def get_stock_financials(stock_code):
+    """定期报告（发布日 / 指标 / 单季 / 发布后反应 / PDF）+ 关联的 Claude 估值报告。?force=1 强制重抓。"""
+    try:
+        from App.services.financial_report_service import build, sync
+        if stock_code.upper().startswith('BK'):
+            return jsonify({'code': stock_code, 'reports': [], 'valuations': [], 'is_board': True}), 200
+        if request.args.get('force') == '1':
+            sync(stock_code, force=True)
+        return jsonify(build(stock_code)), 200
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"获取 {stock_code} 财报失败: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
 @daily_viewer_bp.route('/api/daily_viewer/latest_all', methods=['GET'])
 def get_latest_all():
     """获取所有维护股票最新日期的数据（合并 StockDaily + DailyTaskStatus + StockInfo）"""
