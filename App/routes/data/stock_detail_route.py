@@ -19,6 +19,7 @@ API：
     GET  /stock/api/<code>/metrics?month=       指标摘要
     GET  /stock/api/<code>/predictions?limit=   预测记录
     GET  /stock/api/<code>/fund_holdings?days=  基金持仓时序
+    GET  /stock/api/<code>/reports?as_of=       分析报告（估值等，脚本入库）
 """
 import json
 import logging
@@ -1059,6 +1060,19 @@ def api_forecast_list(code):
     except Exception as e:
         db.session.rollback()
         logger.exception(f'{code} 读取周期预估失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/reports', methods=['GET'])
+def api_stock_reports(code):
+    """该股的分析报告（只读；入库走 scripts/Others/save_stock_report.py）。?as_of= 回放视角截断。"""
+    from App.services.stock_report_service import list_for_stock
+    try:
+        return jsonify({'success': True,
+                        'data': list_for_stock(code, request.args.get('as_of') or None)})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'{code} 读取分析报告失败')
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
