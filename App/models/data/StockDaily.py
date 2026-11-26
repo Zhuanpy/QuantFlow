@@ -22,6 +22,9 @@ class StockDaily(db.Model):
     """
     __tablename__ = 'data_stock_daily'
     __bind_key__ = 'quanttradingsystem'
+    # 按日期查（某日有多少只、全局最新日）原本只能扫 200MB 聚簇主键；二级索引自带 stock_code，
+    # 也让按股 COUNT 走小索引（见 daily_viewer_route._get_summary）。2026-11-26 已在线建到库里。
+    __table_args__ = (db.Index('idx_date', 'date'),)
 
     # ==================== 复合主键 ====================
     stock_code = db.Column(db.String(10), primary_key=True, nullable=False, comment='股票代码')

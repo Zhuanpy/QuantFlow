@@ -9,10 +9,63 @@ from App.models.data.basic_info import StockInfo
 from App.exts import db
 from datetime import date, datetime
 import logging
+import threading
+import time
 
 logger = logging.getLogger(__name__)
 
 daily_viewer_bp = Blueprint('daily_viewer', __name__)
+
+
+# ==================== 按股汇总缓存 ====================
+# data_stock_daily ≈200 万行 / 200MB，除主键外只有 idx_date。按股 COUNT/MIN/MAX 一次全扫要 5~7s，
+# 而总览与左侧列表每次打开都要它 → 这里算一次、进程内缓存，日K一天才更新一批，TTL 10 分钟足够；
+# 本页「下载日线」写库后主动失效。
+#   MIN/MAX 走主键 loose index scan（Using index for group-by，毫秒级）
+#   COUNT 强制走 idx_date（二级索引自带 stock_code，体积远小于聚簇主键，≈1s）
+_SUMMARY_TTL = 600
+_summary_cache = {'at': 0.0, 'data': None}
+_summary_lock = threading.Lock()
+
+
+def _invalidate_summary():
+    _summary_cache.update(at=0.0, data=None)
+
+
+def _get_summary():
+    """返回 [{code, name, records, start, end}]（start/end 为 date）。"""
+    now = time.time()
+    cached = _summary_cache['data']
+    if cached is not None and now - _summary_cache['at'] < _SUMMARY_TTL:
+        return cached
+    with _summary_lock:
+        cached = _summary_cache['data']
+        if cached is not None and time.time() - _summary_cache['at'] < _SUMMARY_TTL:
+            return cached
+        from sqlalchemy import text as sa_text
+        span = db.session.execute(sa_text(
+            'SELECT stock_code, MIN(date), MAX(date) FROM data_stock_daily GROUP BY stock_code'
+        )).fetchall()
+        try:
+            counts = dict(db.session.execute(sa_text(
+                'SELECT stock_code, COUNT(*) FROM data_stock_daily FORCE INDEX (idx_date) GROUP BY stock_code'
+            )).fetchall())
+        except Exception as e:  # 库里没建 idx_date 时退回普通写法（慢但正确）
+            logger.warning(f'[daily_viewer] idx_date 不可用，按主键统计: {e}')
+            db.session.rollback()
+            counts = dict(db.session.execute(sa_text(
+                'SELECT stock_code, COUNT(*) FROM data_stock_daily GROUP BY stock_code'
+            )).fetchall())
+        names = dict(db.session.query(StockInfo.code, StockInfo.name).all())
+        data = [{
+            'code': code,
+            'name': names.get(code) or '-',
+            'records': int(counts.get(code, 0)),
+            'start': mn,
+            'end': mx,
+        } for code, mn, mx in span]
+        _summary_cache.update(at=time.time(), data=data)
+        return data
 
 
 @daily_viewer_bp.route('/daily_viewer')
@@ -23,55 +76,26 @@ def daily_viewer_page():
 
 @daily_viewer_bp.route('/api/daily_viewer/overview', methods=['GET'])
 def get_overview():
-    """获取日线数据总览统计"""
+    """获取日线数据总览统计（由按股汇总缓存推出，不再三次全表扫描）"""
     try:
-        from sqlalchemy import text as sa_text
-
-        # 一次查询获取全部统计
-        row = db.session.execute(sa_text('''
-            SELECT
-                COUNT(DISTINCT stock_code) as stock_count,
-                SUM(CASE WHEN stock_code LIKE 'BK%' THEN 0 ELSE 1 END) as stock_records,
-                COUNT(DISTINCT CASE WHEN stock_code LIKE 'BK%' THEN stock_code END) as board_count,
-                COUNT(DISTINCT CASE WHEN stock_code NOT LIKE 'BK%' THEN stock_code END) as ind_stock_count,
-                MIN(date) as min_date,
-                MAX(date) as max_date
-            FROM data_stock_daily
-        ''')).fetchone()
-
-        stock_count = row[0] or 0
-        board_count = row[2] or 0
-        ind_stock_count = row[3] or 0
-        min_date = row[4].strftime('%Y-%m-%d') if row[4] else '-'
-        max_date = row[5].strftime('%Y-%m-%d') if row[5] else '-'
-
-        # 最新日期及该日有数据的股票数
-        recent_date = row[5]
-        recent_count = 0
-        if recent_date:
-            recent_count = db.session.execute(sa_text(
-                "SELECT COUNT(DISTINCT stock_code) FROM data_stock_daily WHERE date = :d"
-            ), {'d': str(recent_date)}).scalar() or 0
-
-        # 数据过期的股票数（最新日期 < 全局最新日期）
-        outdated_count = 0
-        if recent_date:
-            outdated_count = db.session.execute(sa_text('''
-                SELECT COUNT(*) FROM (
-                    SELECT stock_code, MAX(date) as mx
-                    FROM data_stock_daily GROUP BY stock_code HAVING mx < :d
-                ) t
-            '''), {'d': str(recent_date)}).scalar() or 0
+        summary = _get_summary()
+        boards = [r for r in summary if r['code'].startswith('BK')]
+        starts = [r['start'] for r in summary if r['start']]
+        ends = [r['end'] for r in summary if r['end']]
+        min_d = min(starts) if starts else None
+        max_d = max(ends) if ends else None
+        recent_count = sum(1 for r in summary if r['end'] == max_d) if max_d else 0
 
         return jsonify({
-            'stock_count': stock_count,
-            'board_count': board_count,
-            'ind_stock_count': ind_stock_count,
-            'min_date': min_date,
-            'max_date': max_date,
+            'stock_count': len(summary),
+            'board_count': len(boards),
+            'ind_stock_count': len(summary) - len(boards),
+            'min_date': min_d.strftime('%Y-%m-%d') if min_d else '-',
+            'max_date': max_d.strftime('%Y-%m-%d') if max_d else '-',
             'recent_count': recent_count,
-            'recent_date': recent_date.strftime('%Y-%m-%d') if recent_date else '-',
-            'outdated_count': outdated_count,
+            'recent_date': max_d.strftime('%Y-%m-%d') if max_d else '-',
+            # 数据过期的股票数（最新日期 < 全局最新日期）
+            'outdated_count': len(summary) - recent_count if max_d else 0,
         }), 200
 
     except Exception as e:
@@ -81,60 +105,38 @@ def get_overview():
 
 @daily_viewer_bp.route('/api/daily_viewer/stocks', methods=['GET'])
 def get_stocks():
-    """获取所有维护的股票列表（含每只股票的记录数和日期范围）"""
+    """获取所有维护的股票列表（含每只股票的记录数和日期范围）。
+
+    基于按股汇总缓存在内存里搜索/排序/分页（原实现 count() + 取页 各做一遍全表 GROUP BY）。
+    """
     try:
-        page = request.args.get('page', 1, type=int)
+        page = max(request.args.get('page', 1, type=int), 1)
         per_page = request.args.get('per_page', 50, type=int)
-        search = request.args.get('search', '', type=str)
+        search = request.args.get('search', '', type=str).strip()
         sort_by = request.args.get('sort_by', 'records', type=str)  # records / code / date
-        per_page = min(per_page, 200)
+        per_page = min(max(per_page, 1), 200)
 
-        # 子查询：按 stock_code 汇总
-        subq = db.session.query(
-            StockDaily.stock_code,
-            db.func.count(StockDaily.date).label('record_count'),
-            db.func.min(StockDaily.date).label('start_date'),
-            db.func.max(StockDaily.date).label('end_date'),
-        ).group_by(StockDaily.stock_code).subquery()
-
-        # 关联 stock_info 拿名称
-        query = db.session.query(
-            subq.c.stock_code,
-            subq.c.record_count,
-            subq.c.start_date,
-            subq.c.end_date,
-            StockInfo.name.label('stock_name'),
-        ).outerjoin(StockInfo, StockInfo.code == subq.c.stock_code)
-
-        # 搜索
+        rows = _get_summary()
         if search:
-            query = query.filter(
-                db.or_(
-                    subq.c.stock_code.like(f'%{search}%'),
-                    StockInfo.name.like(f'%{search}%'),
-                )
-            )
+            kw = search.lower()
+            rows = [r for r in rows if kw in r['code'].lower() or kw in (r['name'] or '').lower()]
 
-        # 排序
         if sort_by == 'code':
-            query = query.order_by(subq.c.stock_code)
+            rows = sorted(rows, key=lambda r: r['code'])
         elif sort_by == 'date':
-            query = query.order_by(subq.c.end_date.desc())
+            rows = sorted(rows, key=lambda r: (r['end'] or date.min, r['code']), reverse=True)
         else:  # records
-            query = query.order_by(subq.c.record_count.desc())
+            rows = sorted(rows, key=lambda r: r['records'], reverse=True)
 
-        total = query.count()
-        rows = query.offset((page - 1) * per_page).limit(per_page).all()
-
-        stocks = []
-        for row in rows:
-            stocks.append({
-                'code': row.stock_code,
-                'name': row.stock_name or '-',
-                'records': row.record_count,
-                'start_date': row.start_date.strftime('%Y-%m-%d') if row.start_date else '-',
-                'end_date': row.end_date.strftime('%Y-%m-%d') if row.end_date else '-',
-            })
+        total = len(rows)
+        page_rows = rows[(page - 1) * per_page: page * per_page]
+        stocks = [{
+            'code': r['code'],
+            'name': r['name'],
+            'records': r['records'],
+            'start_date': r['start'].strftime('%Y-%m-%d') if r['start'] else '-',
+            'end_date': r['end'].strftime('%Y-%m-%d') if r['end'] else '-',
+        } for r in page_rows]
 
         return jsonify({
             'stocks': stocks,
@@ -486,6 +488,7 @@ def download_daily_data():
         success = save_daily_stock_data_to_sql(stock_code, df)
         if not success:
             return jsonify({'error': '保存数据到数据库失败'}), 500
+        _invalidate_summary()
 
         # 查询保存后的数据范围
         updated = db.session.query(
