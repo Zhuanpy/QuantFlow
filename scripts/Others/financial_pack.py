@@ -77,6 +77,16 @@ def main():
             print('无本地日K'); return
         last_d, last_c = px[-1]
 
+        # 回溯时不能看「未来」：发布后反应只用截至 as_of 的价格重算，窗口没走完的留空
+        if as_of:
+            pd_idx = {d.isoformat(): i for i, (d, _) in enumerate(px)}
+            for r in reps:
+                i = pd_idx.get(r.get('react_date') or '')
+                for n, key in ((1, 'r1'), (5, 'r5'), (20, 'r20')):
+                    j = (i + n - 1) if i is not None else None
+                    r[key] = (round((px[j][1] / px[i - 1][1] - 1) * 100, 2)
+                              if (i and j is not None and j < len(px)) else None)
+
         # 每日 PE/PB（当天已公告的最新一期）
         rep_by_notice = sorted(((date.fromisoformat(r['notice_date']), r) for r in reps), key=lambda t: t[0])
         notices = [t[0] for t in rep_by_notice]
@@ -120,9 +130,10 @@ def main():
                   f"| {_n(r.get('pe_ttm_at'))} | {_p(r.get('r1'))}/{_p(r.get('r5'))}/{_p(r.get('r20'))} |")
         if cur and cur.get('pdf_url'):
             print(f"\n最新一期原文：{cur['pdf_url']}" + (f"\n摘要：{cur['summary_pdf_url']}" if cur.get('summary_pdf_url') else ''))
-        if v['valuations']:
+        vals = [x for x in v['valuations'] if as_of is None or x['as_of_date'] <= as_of.isoformat()]
+        if vals:
             print('\n## 已有估值报告')
-            for x in v['valuations']:
+            for x in vals:
                 print(f"- {x['as_of_date']} {x['title']}：{x['fair_low']}~{x['fair_mid']}~{x['fair_high']}"
                       f"，买入≤{x.get('buy_below')}（边际 {x.get('mos_required')}）依据 {x.get('report_period') or x.get('basis_report')}")
         print('\n> 口径：东财业绩报表（累计）；单季=本期−同年上期；TTM EPS=本期+上年年报−上年同期；价格不复权。')

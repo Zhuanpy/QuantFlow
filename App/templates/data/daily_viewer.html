@@ -2162,14 +2162,23 @@ function kxFinEvents(dates) {
     });
 }
 
+/* 估值从「依据的那期财报发布日」起生效（没关联财报期则从分析日起），直到下一份估值生效。
+ * 这样当天刚写的估值也能立刻在图上看到它覆盖的那段行情。 */
+function kxValFrom(v) {
+    const r = v.report_period && ((KX.fin && KX.fin.reports) || []).find(x => x.period === v.report_period);
+    const d = r && (r.react_date || r.notice_date);
+    return d && d < v.as_of_date ? d : v.as_of_date;
+}
+
 function kxValSeries(dates) {
     const vs = ((KX.fin && KX.fin.valuations) || []).filter(v => v.fair_mid)
-        .sort((a, b) => (a.as_of_date < b.as_of_date ? -1 : 1));
+        .map(v => ({ ...v, _from: kxValFrom(v) }))
+        .sort((a, b) => (a._from < b._from ? -1 : a._from > b._from ? 1 : (a.as_of_date < b.as_of_date ? -1 : 1)));
     if (!vs.length) return null;
     const out = { low: [], mid: [], high: [], buy: [] };
     let k = -1;
     for (const dt of dates) {
-        while (k + 1 < vs.length && vs[k + 1].as_of_date <= dt) k++;
+        while (k + 1 < vs.length && vs[k + 1]._from <= dt) k++;
         const v = k >= 0 ? vs[k] : null;
         out.low.push(v ? (v.fair_low ?? null) : null);
         out.mid.push(v ? v.fair_mid : null);
