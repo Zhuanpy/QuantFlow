@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% include '_favicon.html' %}
     <title>用户登录 - 智能股票交易系统</title>
     <style>
         * {
@@ -192,7 +193,9 @@
     <div class="login-container">
         <div class="login-box">
             <div class="login-header">
-                <h1>智能股票交易系统</h1>
+                <img src="{{ url_for('static', filename='brand/logo.svg') }}" alt="QuantFlow" width="60" height="60" style="display:block;margin:0 auto 14px;filter:drop-shadow(0 6px 14px rgba(30,27,75,.35));">
+                <h1 style="font-size:26px;font-weight:800;letter-spacing:-.01em;color:#0f172a;margin-bottom:4px;">Quant<span style="background:linear-gradient(90deg,#6366f1,#e11d48);-webkit-background-clip:text;background-clip:text;color:transparent;">Flow</span></h1>
+                <p style="letter-spacing:.14em;color:#64748b;font-size:12px;margin-bottom:6px;">智能股票交易系统</p>
                 <p>用户登录</p>
             </div>
             

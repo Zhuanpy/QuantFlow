@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ title }}</title>
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='quant.ico') }}">
+    {% include '_favicon.html' %}
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -54,11 +54,18 @@
         }
 
         .nav-logo {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: var(--primary-color);
+            display: inline-flex;
+            align-items: center;
+            gap: .6rem;
             text-decoration: none;
+            flex-shrink: 0;
         }
+        .nav-logo-mark { width: 36px; height: 36px; display: block; transition: transform .2s ease; }
+        .nav-logo:hover .nav-logo-mark { transform: translateY(-1px) rotate(-4deg); }
+        .nav-logo-text { display: flex; flex-direction: column; line-height: 1.05; }
+        .nav-logo-name { font-size: 1.32rem; font-weight: 800; letter-spacing: -.015em; color: #0f172a; }
+        .nav-logo-name em { font-style: normal; background: linear-gradient(90deg, #6366f1, #e11d48); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .nav-logo-sub { font-size: .68rem; color: #64748b; letter-spacing: .14em; margin-top: .15rem; }
 
         .nav-menu {
             display: flex;
@@ -246,7 +253,13 @@
 <body>
     <nav class="navbar">
         <div class="nav-container">
-            <a href="{{ url_for('main_bp.index') }}" class="nav-logo">智能股票交易系统</a>
+            <a href="{{ url_for('main_bp.index') }}" class="nav-logo" title="QuantFlow · 智能股票交易系统">
+                <img src="{{ url_for('static', filename='brand/logo.svg') }}" alt="" class="nav-logo-mark">
+                <span class="nav-logo-text">
+                    <span class="nav-logo-name">Quant<em>Flow</em></span>
+                    <span class="nav-logo-sub">智能股票交易系统</span>
+                </span>
+            </a>
             <ul class="nav-menu">
                 {# 由 App/utils/nav_config.py 的 NAV_SECTIONS 生成，新增页面请改那里 #}
                 {% for sec in nav_sections %}
