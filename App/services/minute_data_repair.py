@@ -5,6 +5,10 @@
   1) 本地 zip 全量导入：E:/User/Documents/stock/{SH|SZ|BJ}.{code}.zip
      → data/quarters/<年>/Q<季>/<code>.parquet（去重，覆盖到 ~2026-05）
   2) TDX(pytdx) 补近期：下近 ~90 天 1m → 合并进 quarters（补 5 月后缺口）
+     TDX K 线接口失效时（2026-10 起）依次兜底：
+       2a) TDX 分笔聚合 1m（DlTdxTick，口径与原 TDX 1m 一致；近 120 个交易日内缺 1m /
+           新浪口径的日子整天重取覆盖）
+       2b) 新浪 1m（约 8 天）+ 新浪 15m 补丁（约 64 天）+ 新浪日K
   3) 重生成 15m：data/15m/<code>.parquet（重采样 + MACD 信号）
 
 全程幂等：按 date 去重，重复跑不会重复累加。复用 import_minute_zips 的三个 helper。
@@ -380,6 +384,144 @@ def _set_record_status(code, status, error=None):
     db.session.commit()
 
 
+# ============== TDX 分笔 → 1m（K 线接口失效后的主力来源，见 App/codes/downloads/DlTdxTick.py）==============
+TICK_WINDOW_DAYS = 120      # 只回看最近这么多个交易日（约半年），更早的断档不在日常修复范围
+TICK_POOL_SIZE = 3          # 分笔并行连接数（每台服务器一条）
+_NOTRADE_FILE = 'tick_notrade.json'   # data/ 下：分笔确认「当天无成交」的日子（停牌），别每轮重取
+
+
+def _tick_window(mkt_latest):
+    from App.services.stock_1m_health import _expected_days
+    end = pd.Timestamp(mkt_latest).date()
+    days, _src = _expected_days(end - pd.Timedelta(days=400).to_pytimedelta(), end)
+    return days[-TICK_WINDOW_DAYS:]
+
+
+def _load_notrade(root: Path) -> dict:
+    import json
+    p = root / 'data' / _NOTRADE_FILE
+    try:
+        return {k: set(v) for k, v in json.loads(p.read_text(encoding='utf-8')).items()}
+    except Exception:
+        return {}
+
+
+def _save_notrade(root: Path, notrade: dict):
+    import json
+    p = root / 'data' / _NOTRADE_FILE
+    try:
+        p.write_text(json.dumps({k: sorted(v) for k, v in notrade.items() if v},
+                                ensure_ascii=False), encoding='utf-8')
+    except Exception:
+        logger.exception('[repair] 写 tick_notrade.json 失败')
+
+
+def _tick_todo_days(code, dq, earliest, window, notrade_days):
+    """窗口内需要用分笔(重)取的交易日：没有 1m 的（含只有 15m 补丁的）、新浪口径的。
+
+    新浪 1m 的识别：成交量是精确股数（有不是 100 整数倍的分钟）；TDX 原生 / 分笔聚合
+    都是「手×100」。新浪分钟边界与 TDX 不同，所以这些天要换成分笔口径。
+    """
+    if not window:
+        return []
+    e = pd.Timestamp(earliest).date() if earliest is not None else window[0]
+    days = [d for d in window if d >= e and d.isoformat() not in notrade_days]
+    if not days:
+        return []
+    present, sina = set(), set()
+    for y, q in sorted({(d.year, (d.month - 1) // 3 + 1) for d in days}):
+        p = dq / str(y) / f'Q{q}' / f'{code}.parquet'
+        if not p.exists():
+            continue
+        try:
+            x = pd.read_parquet(p, columns=['date', 'volume'])
+        except Exception:
+            continue
+        dd = pd.to_datetime(x['date']).dt.date
+        present.update(dd.unique())
+        v = x['volume'].fillna(0)
+        # TDX 原生 14:58/14:59 的量是 5.9e-39 这类浮点零占位，不能算「非整百」
+        odd = (v >= 1) & ((v.round() % 100) != 0)
+        sina.update(dd[odd].unique())
+    # 只有 15m 补丁的日子本身就「没有 1m」；已有 1m 的补丁日 merge_into 会以 1m 为准，不必重取
+    return [d for d in days if d not in present or d in sina]
+
+
+def _replace_days(df, code, dq):
+    """把 df 覆盖的整天写进 quarters：先删掉这些天的旧行（新浪/残缺），再写入。返回写入根数。"""
+    from App.codes.downloads.DlTdxTick import M1_COLS
+    df = df.copy()
+    df['date'] = pd.to_datetime(df['date'])
+    days = set(df['date'].dt.date)
+    n = 0
+    for (y, q), part in df.groupby([df['date'].dt.year, (df['date'].dt.month - 1) // 3 + 1]):
+        out = dq / str(int(y)) / f'Q{int(q)}' / f'{code}.parquet'
+        part = part[M1_COLS]
+        if out.exists():
+            old = pd.read_parquet(out)
+            old['date'] = pd.to_datetime(old['date'])
+            old = old[~old['date'].dt.date.isin(days)]
+            merged = pd.concat([old[[c for c in M1_COLS if c in old.columns]], part], ignore_index=True)
+        else:
+            merged = part
+        out.parent.mkdir(parents=True, exist_ok=True)
+        merged.sort_values('date').reset_index(drop=True).to_parquet(out, index=False)
+        n += len(part)
+    return n
+
+
+def _sina_fill(code, latest, mkt_latest, dq, write_quarter, m1_cols):
+    """TDX 补不到最新时的新浪兜底（与个股页「补充数据」stock_1m_health 同一条链）：
+      a) 新浪 1m：只有最近约 8 个交易日，写 latest 之后的日子进 quarters；
+      b) 更早的断档（latest → 新浪 1m 最早日之间）1m 补不回，用新浪 15m 直接补成
+         15m 补丁（data/15m_patch，约 64 个交易日，_regen_15m 会合并进来）。
+    返回 (new_latest, changed, gap_left, note)：gap_left=仍未补回的交易日列表。"""
+    from App.codes.downloads.DlSina import sina_1m
+    from App.services.m15_patch import fill_days, patch_days
+    from App.services.stock_1m_health import _expected_days
+
+    changed = False
+    notes = []
+    last_day = pd.Timestamp(latest).date() if latest is not None else None
+
+    sdf = sina_1m(code)
+    sina_days = set()
+    if sdf.empty:
+        notes.append('新浪 1m 无数据（停牌/退市/限流）')
+    else:
+        sdf = sdf.copy()
+        if last_day is not None:
+            sdf = sdf[sdf['date'].dt.date > last_day]
+        if not sdf.empty:
+            for c in ('year', 'month', 'day', 'hour', 'minute'):
+                sdf[c] = getattr(sdf['date'].dt, c)
+            n = _write_quarters(sdf[m1_cols], code, dq, write_quarter)
+            sina_days = set(sdf['date'].dt.date)
+            changed = changed or n > 0
+            smax = sdf['date'].max()
+            latest = smax if latest is None else max(pd.Timestamp(latest), smax)
+            logger.info(f'[repair] {code} 新浪1m {min(sina_days)}~{max(sina_days)}，新增 {n} 根')
+            with _lock:
+                _state['tdx_added'] += n
+
+    # 断档：本地原最新日之后、市场最新日之前，新浪 1m 没覆盖、也还没有 15m 补丁的交易日
+    gap_left = []
+    if last_day is not None:
+        want, _src = _expected_days(last_day + pd.Timedelta(days=1).to_pytimedelta(), mkt_latest.date())
+        have = sina_days | set(patch_days(code))
+        gap = [d for d in want if d not in have]
+        if gap:
+            res = fill_days(code, gap)
+            got = set(res.get('days') or [])
+            if got:
+                changed = True
+                logger.info(f'[repair] {code} 新浪15m补丁 {min(got)}~{max(got)} 共 {len(got)} 天')
+            elif res.get('error'):
+                notes.append(res['error'])
+            gap_left = [d for d in gap if d not in got]
+    return latest, changed, gap_left, '；'.join(notes) or None
+
+
 def _write_quarters(df, code, dq, write_quarter):
     """按季度切分写 quarters parquet，返回新增分钟数。"""
     added = 0
@@ -430,9 +572,34 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
     mkt_latest = _tdx_market_latest_date(api, codes) if api is not None else None
     if mkt_latest is not None:
         logger.info(f'[repair] 市场最新交易日 {mkt_latest:%Y-%m-%d}')
+    else:
+        # TDX 全挂（2026-11 起常态）：最新交易日改从交易日历取，后面走新浪兜底。
+        # 以前这里拿不到就 None，预筛把整批都当「没活干」剔掉 → 实修 0 只、一根也没下。
+        try:
+            from App.routes.data.download_data_route import get_latest_trading_date
+            _ltd, _ = get_latest_trading_date()
+            mkt_latest = pd.Timestamp(_ltd)
+            logger.info(f'[repair] TDX 不可用，按交易日历取市场最新交易日 {mkt_latest:%Y-%m-%d}，改走新浪兜底')
+        except Exception:
+            logger.exception('[repair] 交易日历取最新交易日失败')
 
     # 预筛：逐只判断「到底有没有活要干」，没活的直接剔除（不计入 total、不进循环）。
     # 有活 = 缺早期历史待导 zip / 1m 落后市场最新日 / 15m 文件缺失。
+    # TDX K 线接口失效时，用分笔聚合 1m（沪深北都有，可回溯很久，口径与原 TDX 1m 一致）。
+    # 分笔要做的日子 = 窗口内缺 1m / 新浪口径 / 只有 15m 补丁的日子——已到最新的股票也可能有活。
+    tick_pool, tick_window, tick_todo = None, [], {}
+    notrade = _load_notrade(root)
+    if api is None and mkt_latest is not None:
+        try:
+            from App.codes.downloads.DlTdxTick import TickPool
+            tick_window = _tick_window(mkt_latest)
+            tick_pool = TickPool(mkt_latest.date(), size=TICK_POOL_SIZE)
+            if not tick_pool.ok:
+                tick_pool = None
+        except Exception:
+            logger.exception('[repair] 分笔连接初始化失败，改走新浪')
+            tick_pool = None
+
     todo, skipped = [], []
     for code in codes:
         earliest, latest = _code_date_range(code, qdirs)
@@ -440,9 +607,16 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                     and _find_zip(code, zdir) is not None)
         up_to_date = (mkt_latest is not None and latest is not None
                       and pd.Timestamp(latest).normalize() >= mkt_latest)
-        need_tdx = (api is not None) and not up_to_date
+        # 联网补数：TDX 或新浪兜底都算——只要探得到市场最新日且本地落后就有活
+        need_net = (mkt_latest is not None) and not up_to_date
         need_15m = not (d15 / f'{code}.parquet').exists()
-        (todo if (need_zip or need_tdx or need_15m) else skipped).append((code, earliest, latest))
+        need_tick = False
+        if tick_pool is not None and not code.startswith('BK'):
+            td = _tick_todo_days(code, dq, earliest, tick_window, notrade.get(code, set()))
+            if td:
+                tick_todo[code] = td
+                need_tick = True
+        (todo if (need_zip or need_net or need_15m or need_tick) else skipped).append((code, earliest, latest))
     # 每个板块实际待更新数（用精筛后的 todo 统计，供进度显示「本板块 X/Y」）
     board_counts = {}
     if board_map:
@@ -454,7 +628,8 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
         _state['total'] = len(todo)
         _state['skipped'] = len(skipped)
     logger.info(f'[repair] 预筛：{len(skipped)} 只已最新剔除，实修 {len(todo)} 只'
-                + (f'（市场最新 {mkt_latest:%Y-%m-%d}）' if mkt_latest is not None else '（TDX 不可用，仅本地补全）'))
+                + (f'（市场最新 {mkt_latest:%Y-%m-%d}' + ('' if api is not None else '，TDX 不可用走新浪') + '）'
+                   if mkt_latest is not None else '（TDX 不可用且取不到交易日历，仅本地补全）'))
 
     try:
         with app.app_context():
@@ -562,13 +737,52 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                                 logger.info(
                                     f'[repair] {code} TDX无新增，已最新到 '
                                     + (f'{pd.Timestamp(latest):%Y-%m-%d}' if latest is not None else '（无历史）'))
+                    # 2a) TDX 分笔 → 1m：补缺失日 + 把新浪口径/15m 补丁日换成与历史一致的分笔口径
+                    tick_left = []
+                    tdays = tick_todo.get(code) or []
+                    if tick_pool is not None and tick_pool.ok and tdays:
+                        res = tick_pool.fetch_1m_days(code, tdays)
+                        good = [df for df in res.values() if df is not None and not df.empty]
+                        nt = {d.isoformat() for d, df in res.items() if df is not None and df.empty}
+                        tick_left = sorted(d for d, df in res.items() if df is None)
+                        if nt:
+                            notrade.setdefault(code, set()).update(nt)
+                            _save_notrade(root, notrade)
+                        if good:
+                            allg = pd.concat(good, ignore_index=True)
+                            n = _replace_days(allg, code, dq)
+                            added_any = True
+                            tmax = allg['date'].max()
+                            latest = tmax if latest is None else max(pd.Timestamp(latest), tmax)
+                            logger.info(f'[repair] {code} 分笔1m {len(good)} 天 / {n} 根'
+                                        f'（{allg["date"].min():%Y-%m-%d}~{tmax:%Y-%m-%d}）'
+                                        + (f'，无成交 {len(nt)} 天' if nt else '')
+                                        + (f'，失败 {len(tick_left)} 天' if tick_left else ''))
+                            with _lock:
+                                _state['tdx_added'] += n
+                        elif nt or tick_left:
+                            logger.info(f'[repair] {code} 分笔无新增：无成交 {len(nt)} 天，失败 {len(tick_left)} 天')
+                    # 2b) 新浪兜底：TDX/分笔都没补到最新时（板块码新浪不支持）
+                    sina_used, sina_note, gap_left = False, None, []
+                    if (mkt_latest is not None and not code.startswith('BK')
+                            and (latest is None or pd.Timestamp(latest).normalize() < mkt_latest)):
+                        sina_used = True
+                        latest, s_changed, gap_left, sina_note = _sina_fill(
+                            code, latest, mkt_latest, dq, _write_quarter_parquet, _M1_COLS)
+                        added_any = added_any or s_changed
                     # 3/4) 无新 1m 且 15m 已存在 → 15m/日K 都是无操作，直接跳过省时
                     p15 = d15 / f'{code}.parquet'
                     if added_any or not p15.exists():
-                        _regen_15m(code, dq, d15, False, ResampleData, SignalMethod)  # 重生成 15m
+                        _regen_15m(code, dq, d15, False, ResampleData, SignalMethod)  # 重生成 15m（含 15m 补丁）
                         try:
                             eng = db.engines['quanttradingsystem']
                             n = _upsert_daily(eng, code, _resample_daily(code, dq))   # 补日K（仅插缺失日期）
+                            if sina_used:
+                                # 15m 补丁日没有 1m，聚合不出日K → 用新浪日K补（只插缺失日期）
+                                from App.codes.downloads.DlSina import sina_daily
+                                sd = sina_daily(code, 120)
+                                if not sd.empty:
+                                    n += _upsert_daily(eng, code, sd.assign(date=sd['date'].dt.date))
                             with _lock:
                                 _state['daily_added'] += n
                         except Exception:
@@ -576,19 +790,27 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                     # 判成败：跑完 ≠ 补齐。1m 没推进到市场最新交易日就算失败，
                     # 并把原因写进 repair_error，页面才看得出「为什么还停在 07-10」。
                     fail_reason = None
-                    if api is None:
-                        fail_reason = ('TDX 不可用（未连上任何行情服务器），本轮只做了本地 zip/15m 补全，'
+                    if mkt_latest is None:
+                        fail_reason = ('TDX 不可用且取不到交易日历，本轮只做了本地 zip/15m 补全，'
                                        '未联网补数')
-                    elif mkt_latest is not None and (
-                            latest is None or pd.Timestamp(latest).normalize() < mkt_latest):
+                    elif latest is None or pd.Timestamp(latest).normalize() < mkt_latest:
                         got = f'{pd.Timestamp(latest):%Y-%m-%d}' if latest is not None else '无数据'
                         fail_reason = f'未补齐：1m 最新到 {got}，仍落后市场最新交易日 {mkt_latest:%Y-%m-%d}'
+                        if sina_note:
+                            fail_reason += f'；{sina_note}'
                         if tdx_err:
                             # 行情服务器问题：跟个股本身无关，别写成"可能停牌退市"把人带偏
                             fail_reason += f'；{tdx_err}'
-                        elif not added_any:
-                            fail_reason += '；本轮无任何新增（可能停牌/退市，或 TDX 缺此股数据）'
-                    elif tdx_err:
+                        elif not added_any and not sina_note:
+                            fail_reason += '；本轮无任何新增（可能停牌/退市）'
+                    elif tick_left:
+                        fail_reason = (f'1m 已到最新，但 {len(tick_left)} 个交易日分笔取数失败'
+                                       f'（{tick_left[0]}~{tick_left[-1]}），下次修复会重试')
+                    elif gap_left:
+                        # 1m 已到最新（新浪最近一周），但中间断档 1m/15m 都没补回
+                        fail_reason = (f'1m 已到最新，但中间 {len(gap_left)} 个交易日没补回'
+                                       f'（{gap_left[0]}~{gap_left[-1]}，超出新浪 15m 约 64 个交易日的回溯范围或当天停牌）')
+                    elif tdx_err and not sina_used:
                         # 最新日期够新，但这批数据本身有问题——典型是服务器只给了最近几天，
                         # 中间十几个交易日空着。以前这种直接判 success、end_date 记成最新，
                         # 缺口就被永久掩盖了（600025 就是这么坏的），必须判失败留在队列里。
@@ -633,6 +855,8 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                 api.disconnect()
             except Exception:
                 pass
+        if tick_pool is not None:
+            tick_pool.close()
         with _lock:
             _state['running'] = False
             _state['cur'] = None

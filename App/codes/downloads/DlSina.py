@@ -48,12 +48,14 @@ def sina_symbol(code: str):
     code = str(code).strip()
     if not code.isdigit() or len(code) != 6:
         return None
+    # 北交所 92xxxx 必须先于「9 开头→沪」判断（沪市 9 开头只有 900xxx B 股），
+    # 否则 920239 会拼成 sh920239，新浪返回空，北交所个股的兜底全部静默失效
+    if code.startswith(('4', '8', '92')):
+        return 'bj' + code
     if code.startswith(('6', '9')):
         return 'sh' + code
     if code.startswith(('0', '2', '3')):
         return 'sz' + code
-    if code.startswith(('4', '8', '92')):
-        return 'bj' + code
     return None
 
 

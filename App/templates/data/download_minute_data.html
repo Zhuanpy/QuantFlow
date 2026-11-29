@@ -248,12 +248,15 @@
                             <button class="btn-small repair-only" style="background:#7c3aed;" onclick="repairByPage()"
                                     title="一键修复：按当前全部筛选条件(搜索/个股板块/修复状态/只看落后/结束日期区间)取出清单——所见即所修。先把整批标成 pending(排队中)，再按每页条数逐批下载，列表实时显示 pending→processing→success/failed/skipped。中途可停；没修完的仍是 pending，下次把「修复状态」筛成 pending 再点本按钮即可续修。">🛠 一键修复（按页下载）</button>
                             <button id="byPageStop" class="btn-small repair-only" style="background:#dc2626;display:none;" onclick="stopRepairByPage()">停止</button>
+                            <button id="ignoreBtn" class="btn-small repair-only" style="background:#475569;" onclick="ignoreSelected()" disabled
+                                    title="不再跟踪：把勾选的股票标成「忽略」，之后不再出现在下载/修复列表，一键修复和盘后下载也会跳过它（适合长期停牌、实际已退市的 *ST 股）">🚫 不再跟踪<span id="ignoreCount"></span></button>
                         </div>
                     </div>
                     <div class="records-table-wrap">
                         <table class="records-table">
                             <thead>
                                 <tr>
+                                    <th class="repair-only sel-col"><input type="checkbox" id="selAll" onchange="toggleSelAll(this.checked)" title="全选本页"></th>
                                     <th>ID</th>
                                     <th>代码</th>
                                     <th>名称</th>
@@ -272,7 +275,7 @@
                                 </tr>
                             </thead>
                             <tbody id="allRecordsBody">
-                                <tr><td colspan="11" class="empty-message">加载中...</td></tr>
+                                <tr><td colspan="12" class="empty-message">加载中...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -360,6 +363,11 @@
 /* 按模式显隐：数据修复模式隐藏下载专属控件；盘后下载模式隐藏修复专属控件 */
 .download-container[data-mode="repair"] .download-only { display: none !important; }
 .download-container[data-mode="download"] .repair-only { display: none !important; }
+.records-table .sel-col { width: 28px; text-align: center; }
+.records-table .sel-col input { cursor: pointer; }
+#ignoreBtn:disabled { opacity: .45; cursor: not-allowed; }
+.all-records-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.all-records-filters .btn-small, .all-records-filters label { white-space: nowrap; }
 
 /* 顶部标题栏 */
 .download-header-bar {
@@ -1562,13 +1570,13 @@ function loadAllRecords(page = 1) {
     params.set('per_page', document.getElementById('allPerPage').value || '20');
 
     const body = document.getElementById('allRecordsBody');
-    body.innerHTML = '<tr><td colspan="11" class="empty-message">加载中...</td></tr>';
+    body.innerHTML = '<tr><td colspan="12" class="empty-message">加载中...</td></tr>';
 
     return fetch(`{{ url_for("download_data_bp.api_get_download_records") }}?${params.toString()}`)
         .then(res => res.json())
         .then(data => {
             if (data.error) {
-                body.innerHTML = `<tr><td colspan="11" class="empty-message">加载失败: ${data.error}</td></tr>`;
+                body.innerHTML = `<tr><td colspan="12" class="empty-message">加载失败: ${data.error}</td></tr>`;
                 return;
             }
             const records = data.records || [];
@@ -1580,7 +1588,7 @@ function loadAllRecords(page = 1) {
         })
         .catch(error => {
             console.error('获取全部记录失败:', error);
-            body.innerHTML = `<tr><td colspan="11" class="empty-message">加载失败: ${error.message}</td></tr>`;
+            body.innerHTML = `<tr><td colspan="12" class="empty-message">加载失败: ${error.message}</td></tr>`;
         });
 }
 
@@ -1630,7 +1638,8 @@ function renderAllRecords(records) {
     const body = document.getElementById('allRecordsBody');
     _errDetails = {};
     if (!records.length) {
-        body.innerHTML = '<tr><td colspan="11" class="empty-message">暂无记录</td></tr>';
+        body.innerHTML = '<tr><td colspan="12" class="empty-message">暂无记录</td></tr>';
+        updateIgnoreBtn();
         return;
     }
     // 修复页读 repair_*，下载页读 download_*：两条流水线的状态各记各的，互不覆盖
@@ -1647,6 +1656,7 @@ function renderAllRecords(records) {
         }
         const opTime = (isRepair ? r.repair_time : r.last_download_time) || '-';
         return `<tr>
+            <td class="repair-only sel-col"><input type="checkbox" class="rec-sel" value="${r.id}" onchange="updateIgnoreBtn()"></td>
             <td>${r.id}</td>
             <td class="stock-code">${escapeHtml(r.stock_code)}</td>
             <td class="name-cell" title="点击查看数据详情"
@@ -1663,6 +1673,49 @@ function renderAllRecords(records) {
                 ${rawErr ? `onclick="showErrDetail(${r.id})"` : ''}>${err}</td>
         </tr>`;
     }).join('');
+    updateIgnoreBtn();
+}
+
+// ---- 不再跟踪（勾选 → 标忽略 end_date=record_date=2050-01-01）----
+function _selectedRecs() {
+    return [...document.querySelectorAll('#allRecordsBody .rec-sel:checked')];
+}
+function updateIgnoreBtn() {
+    const sel = _selectedRecs(), all = document.querySelectorAll('#allRecordsBody .rec-sel');
+    const btn = document.getElementById('ignoreBtn');
+    if (btn) btn.disabled = !sel.length;
+    const cnt = document.getElementById('ignoreCount');
+    if (cnt) cnt.textContent = sel.length ? `（${sel.length}）` : '';
+    const sa = document.getElementById('selAll');
+    if (sa) { sa.checked = all.length > 0 && sel.length === all.length; sa.indeterminate = sel.length > 0 && sel.length < all.length; }
+}
+function toggleSelAll(on) {
+    document.querySelectorAll('#allRecordsBody .rec-sel').forEach(c => { c.checked = on; });
+    updateIgnoreBtn();
+}
+async function ignoreSelected() {
+    const sel = _selectedRecs();
+    if (!sel.length) return;
+    const names = sel.map(c => {
+        const tr = c.closest('tr');
+        return `${tr.querySelector('.stock-code').textContent} ${tr.querySelector('.name-cell').textContent}`;
+    });
+    const NL = '\n';
+    const preview = names.slice(0, 15).join(NL) + (names.length > 15 ? `${NL}… 共 ${names.length} 只` : '');
+    if (!confirm(`确定不再跟踪以下 ${names.length} 只股票？${NL}${NL}${preview}${NL}${NL}之后它们不再出现在下载/修复列表，一键修复和盘后下载也会跳过。`)) return;
+    try {
+        const resp = await fetch('/api/download_records/ignore', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: sel.map(c => +c.value) }),
+        });
+        if (resp.status === 404) { alert('移除失败：服务端还没有这个接口（/api/download_records/ignore），请重启 Flask 服务后再试'); return; }
+        const d = await resp.json().catch(() => ({ success: false, message: `HTTP ${resp.status}，服务端返回的不是 JSON` }));
+        if (!d.success) { alert('移除失败：' + (d.message || resp.status)); return; }
+        alert(d.message);
+        refreshAllAndStats();
+    } catch (e) {
+        alert('移除失败：' + e);
+    }
 }
 
 function updateAllPagination() {

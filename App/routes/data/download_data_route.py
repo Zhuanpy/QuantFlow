@@ -2805,6 +2805,41 @@ def api_batch_update_status():
         return jsonify({'error': str(e)}), 500
 
 
+@download_data_bp.route('/api/download_records/ignore', methods=['POST'])
+def api_ignore_download_records():
+    """「不再跟踪」：把选中记录所属股票标成忽略（end_date = record_date = 2050-01-01）。
+
+    用项目既有的忽略约定而不是删行：列表/一键修复/盘后下载/数据查看器的查询都已排除 2050，
+    修复回写 end_date 只往后推、不会把 2050 改回去；删行则历史账本没了，且以后可能被重建。
+    同一代码可能挂多条影子行（见 minute_data_repair._code_record_ids），按代码一起标。"""
+    try:
+        data = request.get_json(silent=True) or {}
+        ids = [int(i) for i in (data.get('ids') or []) if str(i).isdigit()]
+        if not ids:
+            return jsonify({'success': False, 'message': '请先勾选要移除的记录'}), 400
+
+        sids = {r[0] for r in db.session.query(dlr.stock_code_id).filter(dlr.id.in_(ids)).all()}
+        codes = sorted({r[0] for r in db.session.query(StockCodes.code)
+                        .filter(StockCodes.id.in_(sids)).all() if r[0]})
+        if codes:
+            sids |= {r[0] for r in db.session.query(StockCodes.id)
+                     .filter(StockCodes.code.in_(codes)).all()}
+        ignore_day = date(2050, 1, 1)
+        n = dlr.query.filter(dlr.stock_code_id.in_(sids)).update({
+            'end_date': ignore_day,
+            'record_date': ignore_day,
+            'updated_at': datetime.utcnow(),
+        }, synchronize_session=False)
+        db.session.commit()
+        logging.info(f"不再跟踪 {len(codes)} 只股票（{n} 条记录）: {','.join(codes)}")
+        return jsonify({'success': True, 'count': len(codes), 'rows': n, 'codes': codes,
+                        'message': f'已移除 {len(codes)} 只股票，不再出现在下载/修复列表'})
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"标记不再跟踪失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
 @download_data_bp.route('/api/available_stocks', methods=['GET'])
 def api_get_available_stocks():
     """获取可添加的股票列表（尚未在下载记录中的）"""
