@@ -14,7 +14,11 @@
 
         body {
             font-family: 'Microsoft YaHei', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            /* 品牌深墨底 + 流带色光晕（与 static/brand/logo.svg 同源） */
+            background:
+                radial-gradient(900px 500px at 85% 10%, rgba(244, 63, 94, .22), transparent 60%),
+                radial-gradient(800px 520px at 10% 95%, rgba(34, 211, 238, .18), transparent 60%),
+                linear-gradient(135deg, #111827 0%, #1e1b4b 100%);
             min-height: 100vh;
             display: flex;
             justify-content: center;
@@ -84,7 +88,7 @@
 
         .form-group input:focus {
             outline: none;
-            border-color: #667eea;
+            border-color: #6366f1;
         }
 
         .form-options {
@@ -107,19 +111,19 @@
         }
 
         .forgot-password {
-            color: #667eea;
+            color: #6366f1;
             text-decoration: none;
             transition: color 0.3s;
         }
 
         .forgot-password:hover {
-            color: #764ba2;
+            color: #4338ca;
         }
 
         .btn-login {
             width: 100%;
             padding: 12px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, #111827 0%, #312e81 100%);
             color: white;
             border: none;
             border-radius: 5px;
@@ -146,7 +150,7 @@
         }
 
         .register-link a {
-            color: #667eea;
+            color: #6366f1;
             text-decoration: none;
             font-weight: 600;
         }

@@ -2,12 +2,12 @@
 
 {% block content %}
 <div class="container">
-    <div class="page-header">
-        <div>
-            <h1>板块数据管理</h1>
-            <p>板块主表（eval_board）的统一维护：从行业/概念源同步、增删改、刷新成分股与市值。趋势打分见「板块趋势打分」，偏好评分见「板块偏好评分」。</p>
+    <div class="page-header qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">板块数据管理</h1>
+            <p class="qf-head-sub">板块主表（eval_board）的统一维护：从行业/概念源同步、增删改、刷新成分股与市值。趋势打分见「板块趋势打分」，偏好评分见「板块偏好评分」。</p>
         </div>
-        <div class="header-actions">
+        <div class="header-actions qf-head-actions">
             <button class="btn btn-primary" onclick="openEditModal()">+ 新增板块</button>
             <button class="btn btn-outline" onclick="syncBoards()">⤓ 同步板块清单</button>
             <button class="btn btn-outline" onclick="refreshAllMembers()" title="从东方财富刷新所有行业板块成分股名单（约 86 个板块，2-5 分钟）">↻ 更新所有成分股</button>

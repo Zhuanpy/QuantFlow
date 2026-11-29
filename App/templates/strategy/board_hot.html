@@ -2,6 +2,13 @@
 {% block content %}
 <div style="padding:1.25rem;max-width:min(1500px,96vw);margin:0 auto;">
 
+  <div class="qf-head">
+    <div class="qf-head-main">
+      <h1 class="qf-head-title">板块热点</h1>
+      <p class="qf-head-sub">近期热点 · 概念热点 · 热度追踪</p>
+    </div>
+  </div>
+
   <div class="ht-tabs">
     <a class="ht-tab {% if tab == 'trend' %}active{% endif %}" href="?tab=trend">📊 近期热点板块</a>
     <a class="ht-tab {% if tab == 'concept' %}active{% endif %}" href="?tab=concept">🔬 概念热点</a>
@@ -10,7 +17,7 @@
 
   <div id="tab-trend" class="ht-pane"{% if tab != 'trend' %} style="display:none;"{% endif %}>
   <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:.6rem;margin-bottom:.4rem;">
-    <h1 style="margin:0;font-size:1.25rem;">近期热点板块</h1>
+    <h2 style="margin:0;font-size:1.1rem;">近期热点板块</h2>
     <span id="meta" style="color:#6b7280;font-size:.84rem;">加载中…</span>
   </div>
   <p style="color:#6b7280;font-size:.8rem;margin:.2rem 0 1rem;">

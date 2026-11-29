@@ -6,6 +6,7 @@
     <title>{{ title }}</title>
     {% include '_favicon.html' %}
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/brand.css') }}">
     <style>
         :root {
             --primary-color: #2563eb;
@@ -18,6 +19,14 @@
             --warning-color: #f59e0b;
             --shadow-sm: 0 1px 3px rgba(0,0,0,0.12);
             --shadow-md: 0 4px 6px rgba(0,0,0,0.1);
+            /* 品牌色（与 static/brand/logo.svg 一致）：深墨底 + 青→靛→玫红流带；红=涨 */
+            --brand-ink: #111827;
+            --brand-ink-2: #1e1b4b;
+            --brand-cyan: #22d3ee;
+            --brand-indigo: #6366f1;
+            --brand-rose: #f43f5e;
+            --brand-bg: linear-gradient(135deg, #111827 0%, #1e1b4b 100%);
+            --brand-flow: linear-gradient(90deg, #22d3ee 0%, #818cf8 55%, #f43f5e 100%);
         }
 
         * {
@@ -37,9 +46,11 @@
         }
 
         .navbar {
-            background-color: var(--card-background);
-            box-shadow: var(--shadow-md);
-            padding: 1rem 2rem;
+            background-color: rgba(255, 255, 255, .92);
+            backdrop-filter: saturate(1.4) blur(8px);
+            border-bottom: 1px solid #e5e7eb;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+            padding: .7rem 2rem;
             position: sticky;
             top: 0;
             z-index: 100;
@@ -78,41 +89,54 @@
             position: relative;
         }
 
-        /* 每个分区一个主题色（--accent 由 nav_config 的 accent 内联注入），顶层标题 + 下拉强调都用它 */
-
-        /* 顶层链接 / 下拉触发 —— 字号加大、用分组主题色 */
+        /* 品牌风格：顶层标题统一深墨色；分区主题色（--accent，由 nav_config 注入）只作小圆点与下拉小标，
+           当前分区用流带下划线标出，与 logo / brand.css 的页头一致 */
         .nav-link {
             display: inline-flex;
             align-items: center;
-            gap: 0.2rem;
-            color: var(--accent, var(--text-primary));
+            gap: 0.45rem;
+            color: #334155;
             text-decoration: none;
             font-weight: 600;
-            font-size: 1.08rem;
-            padding: 0.5rem 1rem;
-            border-radius: 0.5rem;
-            transition: all 0.2s ease;
+            font-size: 1rem;
+            padding: 0.5rem 0.9rem 0.55rem;
+            border-radius: 0.55rem;
+            transition: background-color .2s ease, color .2s ease;
             cursor: pointer;
             white-space: nowrap;
+            background-repeat: no-repeat;
+            background-position: center bottom;
+            background-size: 0 3px;
+        }
+        .nav-link::before {                 /* 分区色小圆点 */
+            content: "";
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--accent, var(--brand-indigo));
+            opacity: .75;
+            flex-shrink: 0;
         }
 
-        /* 悬停：浅色底（主题色 12% 透明）+ 主题色文字 */
         .nav-link:hover {
-            background-color: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent);
-            color: var(--accent, var(--primary-color));
+            background-color: #f1f5f9;
+            color: var(--brand-ink);
         }
 
-        /* 当前所在分组：主题色实底高亮 */
+        /* 当前所在分区：深墨字 + 流带下划线 */
         .nav-link.active {
-            background-color: var(--accent, var(--primary-color));
-            color: #fff;
+            color: var(--brand-ink);
+            background-color: transparent;
+            background-image: var(--brand-flow);
+            background-size: calc(100% - 1.6rem) 3px;
         }
+        .nav-link.active::before { opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #6366f1) 22%, transparent); }
 
         .nav-link.dropdown-toggle::after {
             content: "▾";
             font-size: 0.7em;
-            opacity: 0.7;
-            margin-left: 0.1rem;
+            opacity: 0.5;
+            margin-left: -0.1rem;
         }
 
         /* 下拉面板 —— 选择器统一 .navbar 前缀，提高优先级，避免被页面内
@@ -121,21 +145,34 @@
         .navbar .dropdown-menu {
             display: block;
             position: absolute;
-            top: 100%;
+            top: calc(100% + 6px);
             left: 0;
-            min-width: 200px;
-            background-color: var(--card-background);
+            min-width: 210px;
+            background-color: #fff;
             border: 1px solid #e5e7eb;
-            border-top: 3px solid var(--accent, var(--primary-color));
-            border-radius: 0.6rem;
-            box-shadow: var(--shadow-md);
-            padding: 0.35rem;
+            border-radius: 0.75rem;
+            box-shadow: 0 16px 36px -16px rgba(30, 27, 75, .35), 0 2px 6px rgba(15, 23, 42, .06);
+            padding: 0.4rem;
             list-style: none;
             opacity: 0;
             visibility: hidden;
             transform: translateY(-6px);
             transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
             z-index: 200;
+        }
+        .navbar .dropdown-menu::before {    /* 补上与触发按钮之间的悬停间隙 + 顶部流带细线 */
+            content: "";
+            position: absolute;
+            left: 12px; right: 12px; top: -1px;
+            height: 2px;
+            border-radius: 2px;
+            background: var(--brand-flow);
+        }
+        .navbar .dropdown-menu::after {
+            content: "";
+            position: absolute;
+            left: 0; right: 0; top: -8px;
+            height: 8px;
         }
 
         /* 鼠标悬停或键盘聚焦时展开（无需 JS） */
@@ -148,24 +185,26 @@
 
         .navbar .dropdown-menu li a {
             display: block;
-            padding: 0.55rem 0.8rem;
-            border-radius: 0.4rem;
-            color: var(--text-primary);
+            padding: 0.5rem 0.8rem;
+            border-radius: 0.5rem;
+            color: #334155;
             text-decoration: none;
-            font-size: 0.98rem;
+            font-size: 0.95rem;
             font-weight: 500;
             white-space: nowrap;
-            transition: all 0.15s ease;
+            transition: background-color 0.15s ease, color 0.15s ease;
         }
 
         .navbar .dropdown-menu li a:hover {
-            background-color: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent);
-            color: var(--accent, var(--primary-color));
+            background-color: #f5f5ff;
+            color: var(--brand-ink);
         }
 
         .navbar .dropdown-menu li a.active {
-            background-color: var(--accent, var(--primary-color));
-            color: white;
+            background-color: #eef2ff;
+            color: #3730a3;
+            font-weight: 600;
+            box-shadow: inset 3px 0 0 var(--accent, var(--brand-indigo));
         }
 
         .navbar .dropdown-menu li a.is-real {
@@ -189,8 +228,8 @@
             padding: 0.35rem 0.8rem 0.15rem;
             font-size: 0.72rem;
             font-weight: 700;
-            color: var(--text-secondary);
-            letter-spacing: 0.03em;
+            color: var(--accent, var(--text-secondary));
+            letter-spacing: 0.12em;
             pointer-events: none;
             cursor: default;
         }
@@ -244,13 +283,16 @@
         /* 页内 tab 切换条（训练管理/模型预测等）。原样式只内联在 download_fund_data.html，
            其它页用 class="tab-btn" 却没样式 → 渲染成两个无区分的普通链接。抽到此处共享，
            带明确的 active 高亮。自带内联同名样式的页面（层叠在后）不受影响。 */
-        .page-tabs { display: flex; gap: .25rem; margin-bottom: 1.25rem; background: var(--card-background, #fff); border-radius: .6rem; padding: .35rem; box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.05)); }
-        .tab-btn { padding: .5rem 1.25rem; border: none; background: transparent; color: var(--text-secondary, #6b7280); font-size: .95rem; font-weight: 500; cursor: pointer; border-radius: .45rem; text-decoration: none; transition: all .2s ease; }
-        .tab-btn:hover { background: var(--background-color, #f3f4f6); }
-        .tab-btn.active { background: var(--primary-color, #2563eb); color: #fff; }
+        .page-tabs { display: flex; gap: .25rem; margin-bottom: 1.25rem; border-bottom: 1px solid #e5e7eb; }
+        .tab-btn { position: relative; padding: .6rem 1.1rem; border: none; background: transparent; color: #64748b; font-size: .95rem; font-weight: 600; font-family: inherit; cursor: pointer; border-radius: .5rem .5rem 0 0; text-decoration: none; transition: background-color .2s ease, color .2s ease; }
+        .tab-btn:hover { background: #f1f5f9; color: var(--brand-ink); }
+        .tab-btn.active { color: var(--brand-ink); background: transparent; }
+        .tab-btn.active::after { content: ""; position: absolute; left: .6rem; right: .6rem; bottom: -1px; height: 3px; border-radius: 3px; background: var(--brand-flow); }
     </style>
 </head>
-<body>
+{# 当前导航分区：给 brand.css 的功能页页头提供分区小标与强调色 #}
+{%- set _qf_sec = (nav_sections | selectattr('active') | first) if nav_sections else none -%}
+<body{% if _qf_sec %} style="--qf-section-name: '{{ _qf_sec.title }}'; --qf-accent: {{ _qf_sec.accent }};"{% endif %}>
     <nav class="navbar">
         <div class="nav-container">
             <a href="{{ url_for('main_bp.index') }}" class="nav-logo" title="QuantFlow · 智能股票交易系统">
@@ -288,7 +330,7 @@
     <footer>
         <p>
             {% for it in nav_extra %}<a href="{{ it.href }}" class="footer-link">{{ it.label }}</a> · {% endfor %}
-            © {{ year }} 智能股票交易系统. All rights reserved.
+            © {{ year }} QuantFlow · 智能股票交易系统
         </p>
     </footer>
 </body>

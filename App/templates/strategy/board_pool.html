@@ -2,14 +2,16 @@
 {% block content %}
 <div style="padding:1.25rem;max-width:min(1500px,96vw);margin:0 auto;">
 
-  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:.6rem;">
-    <h1 style="margin:0;font-size:1.25rem;">🎯 L1 候选池</h1>
-    <span id="task" style="color:#6b7280;font-size:.82rem;"></span>
-  </div>
-  <p style="color:#6b7280;font-size:.8rem;margin:.3rem 0 .9rem;">
+  <div class="qf-head">
+    <div class="qf-head-main">
+    <h1 class="qf-head-title">🎯 L1 候选池</h1>
+  <p class="qf-head-sub">
     L0 全量记录 504 个概念的每日热度；评分很贵（拉成分→合成指数→合成15m→打分），
     所以只有进入候选池的板块才跑那条重管线。<b>一级行业全进</b>，<b>概念限额 <span id="cap">50</span> 个</b>动态进出，手工钉选不受出池规则约束。
   </p>
+    </div>
+    <div class="qf-head-actions"><span id="task" style="color:#6b7280;font-size:.82rem;"></span></div>
+  </div>
 
   <div id="stat" class="pool-cards"></div>
 

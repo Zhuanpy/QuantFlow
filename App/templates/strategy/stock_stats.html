@@ -18,9 +18,12 @@
     #ssTable th.ss-sort:hover { filter:brightness(.96); }
   </style>
 
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem;">
-    <h1 style="margin:0;font-size:1.4rem;">个股统计列表 <span style="font-size:.85rem;color:#9ca3af;font-weight:400;">分布快照 + RNN 预测 + 板块趋势</span></h1>
-    <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;">
+  <div class="qf-head">
+    <div class="qf-head-main">
+    <h1 class="qf-head-title">个股统计列表</h1>
+    <p class="qf-head-sub">分布快照 + RNN 预测 + 板块趋势</p>
+    </div>
+    <div class="qf-head-actions">
       <span style="color:#6b7280;font-size:.85rem;">口径:</span>
       <select id="mergeSel" class="ss-sel" onchange="onMergeChange()"
               title="原始=每个信号周期独立；合并<X%=把振幅小于阈值的小周期与前后同向周期合并后再统计(去噪)，与 15m 详情页/screener 一致">

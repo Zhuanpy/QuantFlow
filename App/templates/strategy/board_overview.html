@@ -2,13 +2,13 @@
 
 {% block content %}
 <div class="container">
-    <div class="page-header">
-        <div>
-            <h1>板块整体预览</h1>
-            <p>只读看板：横向汇总每个板块的数据覆盖、成分股数、最新趋势打分与个人偏好分。数据/趋势/偏好的维护分别在对应页面。</p>
+    <div class="page-header qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">板块整体预览</h1>
+            <p class="qf-head-sub">只读看板：横向汇总每个板块的数据覆盖、成分股数、最新趋势打分与个人偏好分。数据/趋势/偏好的维护分别在对应页面。</p>
             <div class="data-dates" id="dataDates"></div>
         </div>
-        <div class="header-actions">
+        <div class="header-actions qf-head-actions">
             <button class="btn-snap" id="btnSnap" onclick="snapshotDistribution()">记录今日分布</button>
             <a class="btn-link" href="/board_overview/distribution">分布趋势 →</a>
         </div>

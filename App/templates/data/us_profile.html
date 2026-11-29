@@ -2,12 +2,12 @@
 {% block content %}
 <div class="up-container">
 
-    <div class="up-header">
-        <div>
-            <h2>🇺🇸 <span id="symTitle"></span> 长期跟踪档案</h2>
-            <div class="up-quote" id="quoteLine">日K加载中…</div>
+    <div class="up-header qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">🇺🇸 <span id="symTitle"></span> 长期跟踪档案</h1>
+            <div class="up-quote qf-head-sub" id="quoteLine">日K加载中…</div>
         </div>
-        <div class="up-actions">
+        <div class="up-actions qf-head-actions">
             <button class="btn ghost" onclick="updateBars()" id="btnBars">更新K线（富途）</button>
             <button class="btn" onclick="secRunOnce()" id="btnSec">立即检查 SEC 披露</button>
         </div>

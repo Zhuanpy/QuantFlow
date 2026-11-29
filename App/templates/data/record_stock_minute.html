@@ -2,9 +2,9 @@
 
 {% block content %}
 <div class="container">
-    <div class="header">
-        <h1>股票分钟数据记录管理</h1>
-        <div class="header-actions">
+    <div class="header qf-head">
+        <h1 class="qf-head-title">股票分钟数据记录管理</h1>
+        <div class="header-actions qf-head-actions">
             <form id="searchForm" method="get" action="{{ url_for('data_bp.record_stock_minute') }}" class="search-inline">
                 <input type="text" id="searchInput" name="search" placeholder="搜索代码/名称..." value="{{ request.args.get('search', '') }}">
                 <button class="btn btn-primary btn-sm" type="submit">搜索</button>

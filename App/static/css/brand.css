@@ -1,0 +1,142 @@
+/* QuantFlow 品牌层：与 static/brand/logo.svg 同源的配色与页头组件。
+ *
+ * 色彩变量（--brand-*）定义在 base.html 的 :root。
+ *
+ * 两种页头：
+ *   入口页  .qf-hero   深墨底 + 右侧流带（首页、/dl 这类「卡片 + 跳转」的入口页）
+ *   功能页  .qf-head   浅色紧凑页头：分区小标 + 标题 + 副标题 + 右侧操作区
+ *
+ * 功能页用法：只给原有页头加 class，原 id / JS / 按钮都不动——
+ *   <div class="qf-head">                     外层（原 .header / .page-header 等）
+ *     <div class="qf-head-main">              标题列（可省略，直接放 h1 也行）
+ *       <h1 class="qf-head-title">…</h1>
+ *       <p class="qf-head-sub">…</p>
+ *     </div>
+ *     <div class="qf-head-actions">…</div>    右侧按钮（可选）
+ *   </div>
+ * 分区小标（数据获取 / 分析研判…）和强调色由 base.html 按当前导航分区自动注入
+ * （body 上的 --qf-section-name / --qf-accent），页面里不用写。
+ *
+ * 选择器用 .qf-head.qf-head 叠加提高优先级，压过各页旧的 .header h1 等样式。
+ */
+
+/* ---------------- 功能页：浅色页头 ---------------- */
+.qf-head.qf-head {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: .75rem 1.25rem;
+    margin: 0 0 1.1rem;
+    padding: 0 0 .85rem;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid #e5e7eb;
+    border-radius: 0;
+    box-shadow: none;
+    text-align: left;
+    color: var(--brand-ink);
+}
+.qf-head.qf-head::after {            /* 左下角一段流带短线 */
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: -2px;
+    width: 64px;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--brand-flow);
+}
+.qf-head.qf-head .qf-head-main { min-width: 0; flex: 1 1 22rem; }
+.qf-head.qf-head .qf-head-title {
+    margin: 0;
+    padding: 0;
+    font-size: 1.45rem;
+    font-weight: 800;
+    line-height: 1.25;
+    letter-spacing: -.01em;
+    color: var(--brand-ink);
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    text-align: left;
+    border: 0;
+}
+.qf-head.qf-head .qf-head-title::before {   /* 分区小标：由 base.html 注入 */
+    content: var(--qf-section-name, "");
+    display: block;
+    margin-bottom: .2rem;
+    font-size: .7rem;
+    font-weight: 700;
+    letter-spacing: .18em;
+    color: var(--qf-accent, var(--brand-indigo));
+}
+.qf-head.qf-head .qf-head-sub {
+    margin: .35rem 0 0;
+    max-width: 62rem;
+    font-size: .86rem;
+    line-height: 1.6;
+    color: var(--text-secondary, #64748b);
+    text-align: left;
+}
+.qf-head.qf-head .qf-head-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin: 0;
+}
+
+/* ---------------- 入口页：深色横幅 ---------------- */
+.qf-hero {
+    position: relative;
+    overflow: hidden;
+    background: var(--brand-bg);
+    border-radius: 18px;
+    padding: 2.1rem 2.4rem;
+    color: #fff;
+    box-shadow: 0 12px 30px -12px rgba(30, 27, 75, .55);
+}
+.qf-hero-flow { position: absolute; right: 0; top: 0; width: 62%; height: 100%; pointer-events: none; }
+.qf-hero-text { position: relative; max-width: 34rem; }
+.qf-hero-eyebrow { font-size: .72rem; letter-spacing: .2em; color: #a5b4fc; font-weight: 600; margin-bottom: .45rem; }
+.qf-hero h1 { font-size: 2rem; font-weight: 800; letter-spacing: -.01em; margin: 0 0 .4rem; color: #fff; }
+.qf-hero p { color: #cbd5e1; font-size: .98rem; margin: 0; }
+@media (max-width: 768px) {
+    .qf-hero { padding: 1.6rem 1.4rem; }
+    .qf-hero h1 { font-size: 1.6rem; }
+    .qf-hero-flow { width: 100%; opacity: .45; }
+}
+
+/* ---------------- 分区小标题（入口页内） ---------------- */
+.qf-section { display: flex; align-items: baseline; gap: .75rem; margin: 2.2rem 0 .9rem; flex-wrap: wrap; }
+.qf-section h2 {
+    position: relative;
+    margin: 0;
+    padding-left: .75rem;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--brand-ink);
+}
+.qf-section h2::before {
+    content: "";
+    position: absolute;
+    left: 0; top: .18em; bottom: .18em;
+    width: 4px;
+    border-radius: 4px;
+    background: linear-gradient(180deg, var(--brand-rose), var(--brand-indigo), var(--brand-cyan));
+}
+.qf-section span { font-size: .84rem; color: var(--text-secondary, #64748b); }
+
+/* ---------------- 按钮 ---------------- */
+.qf-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+    padding: .55rem 1rem; border-radius: 10px; font-size: .9rem; font-weight: 600; font-family: inherit;
+    text-decoration: none; cursor: pointer; border: 1px solid transparent;
+    transition: background .2s ease, border-color .2s ease, box-shadow .2s ease, color .2s ease;
+}
+.qf-btn-primary { background: var(--brand-bg); color: #fff; box-shadow: 0 6px 14px -8px rgba(30, 27, 75, .8); }
+.qf-btn-primary:hover { background: linear-gradient(135deg, #1f2937 0%, #312e81 100%); color: #fff; }
+.qf-btn-secondary { background: #fff; color: var(--brand-ink); border-color: #d4d4f7; }
+.qf-btn-secondary:hover { border-color: var(--brand-indigo); background: #f5f5ff; color: #3730a3; }
+.qf-btn:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }

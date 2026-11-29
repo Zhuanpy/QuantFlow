@@ -22,8 +22,9 @@
             <span class="la-filtered-count" id="laFilteredCount"></span>
         </div>
         <div class="header-right" id="laControlsWrap">
-            <input type="text" id="laSearch" placeholder="搜索..." class="la-search"
-                   oninput="applyAllFilters()">
+            <input type="text" id="laSearch" placeholder="代码/名称，回车打开" class="la-search"
+                   title="输入时筛选全部列表；回车直接打开该股票（代码或名称）"
+                   oninput="applyAllFilters()" onkeydown="if (event.key === 'Enter') openStockFromSearch()">
             <select id="laSort" class="la-sort" onchange="loadLatestAll()">
                 <option value="code">代码</option>
                 <option value="score_desc">RNN高→低</option>
@@ -1270,6 +1271,36 @@ function showToast(msg, type) {
     toast.textContent = msg;
     document.body.appendChild(toast);
     setTimeout(() => toast.remove(), 6000);
+}
+
+/* ===== 顶部搜索框回车：直接打开股票 =====
+ * 这个框原本只是「全部最新」列表的筛选框（oninput 过滤），在个股视图里列表是隐藏的，输入/回车都没反应。
+ * 回车时按「代码完全一致 → 名称完全一致 → 唯一匹配」打开；多只匹配则保留列表筛选并提示。 */
+function openStockFromSearch() {
+    const input = document.getElementById('laSearch');
+    let val = input.value.trim();
+    if (!val) return;
+    const m = val.match(/^(?:sh|sz|bj)?(\d{6})$/i);          // sz002812 / 002812
+    if (m) val = m[1];
+    fetch(`{{ url_for("daily_viewer.get_stocks") }}?page=1&per_page=20&search=${encodeURIComponent(val)}&sort_by=code`)
+        .then(r => r.json())
+        .then(d => {
+            const list = (d && d.stocks) || [];
+            const up = val.toUpperCase();
+            const hit = list.find(s => s.code.toUpperCase() === up)
+                || list.find(s => s.name === val)
+                || (list.length === 1 ? list[0] : null);
+            if (hit) {
+                input.value = '';
+                applyAllFilters();
+                selectStock(hit.code, hit.name);
+            } else if (!list.length) {
+                showToast(`未找到「${val}」（日K库里没有这只股票）`, 'error');
+            } else {
+                showToast(`「${val}」匹配到 ${d.total} 只，请输入完整代码或名称`, 'error');
+            }
+        })
+        .catch(() => showToast('搜索失败：网络错误', 'error'));
 }
 
 /* ===== 快速搜索 ===== */

@@ -1,376 +1,260 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container">
-    <div class="header">
-        <h1>数据下载中心</h1>
-        <p>选择您需要下载的数据类型</p>
-    </div>
+{# 图标：线性 SVG，stroke=currentColor，放在品牌渐变色块里 #}
+{% macro ico(name) -%}
+<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if name == 'download' -%}<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>
+{%- elif name == 'repair' -%}<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>
+{%- elif name == 'layers' -%}<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>
+{%- elif name == 'fund' -%}<path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>
+{%- elif name == 'server' -%}<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>
+{%- elif name == 'check' -%}<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>
+{%- elif name == 'env' -%}<path d="M3 7h18M3 12h18M3 17h10"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+<div class="dlc">
+    <!-- 页头：与 logo 同款深墨底 + 流带 -->
+    <header class="qf-hero">
+        <svg class="qf-hero-flow" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="dlcFlow" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0" stop-color="#22d3ee" stop-opacity="0"/><stop offset=".18" stop-color="#22d3ee"/><stop offset=".6" stop-color="#818cf8"/><stop offset="1" stop-color="#f43f5e"/>
+            </linearGradient></defs>
+            <path d="M0 150 C 140 150, 170 85, 290 85 S 420 120, 600 18" stroke="url(#dlcFlow)" stroke-width="14" fill="none" stroke-linecap="round" opacity=".9"/>
+            <path d="M0 160 C 160 160, 200 110, 320 110 S 450 140, 600 60" stroke="url(#dlcFlow)" stroke-width="3" fill="none" opacity=".35"/>
+        </svg>
+        <div class="qf-hero-text">
+            <div class="qf-hero-eyebrow">数据获取 · DATA</div>
+            <h1>数据下载中心</h1>
+            <p>盘后下载、增量修复与数据处理的统一入口</p>
+        </div>
+    </header>
 
     <!-- ============ 功能区：日常生产 ============ -->
-    <div class="section-title">
-        <h2>📦 数据功能</h2>
+    <div class="qf-section">
+        <h2>数据功能</h2>
         <span>日常盘后运行的生产入口</span>
     </div>
-    <div class="grid">
-        <div class="card">
-            <h2>数据下载</h2>
-            <div class="button-group">
-                <a href="{{ url_for('download_data_bp.download_minute_data_page', mode='download') }}" class="button button-highlight">
-                    <span>📊 盘后数据下载（股票池）</span>
+    <div class="dlc-grid">
+        <section class="dlc-card">
+            <div class="dlc-card-head">
+                <span class="dlc-ico">{{ ico('download') }}</span>
+                <h3>数据下载</h3>
+                <span class="dlc-tag">每日</span>
+            </div>
+            <div class="dlc-actions">
+                <a href="{{ url_for('download_data_bp.download_minute_data_page', mode='download') }}" class="dlc-btn dlc-btn-primary">
+                    盘后数据下载（股票池）<span class="dlc-arrow">→</span>
                 </a>
-                <a href="{{ url_for('download_data_bp.download_minute_data_page', mode='repair') }}" class="button">
-                    <span>🛠 数据修复（补落后1分钟数据）</span>
+                <a href="{{ url_for('download_data_bp.download_minute_data_page', mode='repair') }}" class="dlc-btn dlc-btn-secondary">
+                    数据修复（补落后 1 分钟数据）<span class="dlc-arrow">→</span>
                 </a>
             </div>
-            <p class="card-description">
-                统一流程：下载1分钟数据 → 分季度保存 → 转换为15分钟数据 → 转换为日线数据 → 更新统计表单。<br>
+            <p class="dlc-desc">
+                <span class="dlc-flowline">1 分钟 → 分季度保存 → 15 分钟 → 日线 → 统计表单</span>
                 「盘后数据下载」日常维护股票池；「数据修复」按结束日期找落后个股增量补齐（可一键或按页依次修复）。
             </p>
-        </div>
+        </section>
 
-        <div class="card">
-            <h2>板块历史数据修复</h2>
+        <section class="dlc-card">
+            <div class="dlc-card-head">
+                <span class="dlc-ico">{{ ico('repair') }}</span>
+                <h3>板块历史数据修复</h3>
+            </div>
             <div class="repair-panel">
-                <label class="repair-check" title="修复跑完自动接力重算趋势打分 + 分布快照">
-                    <input type="checkbox" id="brChain" checked> 完成后自动重算趋势/分布
-                </label>
                 <div class="repair-row">
-                    <button id="brAllBtn" class="button button-highlight" onclick="brRepairAll()">🛠 增量补齐·全部板块</button>
-                    <button id="brPauseBtn" class="button button-tool" onclick="brTogglePause()" style="display:none;">⏸ 暂停</button>
+                    <button id="brAllBtn" class="dlc-btn dlc-btn-primary" onclick="brRepairAll()">增量补齐 · 全部板块</button>
+                    <button id="brPauseBtn" class="dlc-btn dlc-btn-ghost" onclick="brTogglePause()" style="display:none;">⏸ 暂停</button>
                 </div>
                 <div class="repair-row">
                     <input type="text" id="brCode" class="repair-code" placeholder="板块代码 如 BK1034">
-                    <button id="brOneBtn" class="button" onclick="brRepairOne()">增量补齐·指定板块</button>
+                    <button id="brOneBtn" class="dlc-btn dlc-btn-secondary" onclick="brRepairOne()">补齐指定板块</button>
                 </div>
+                <label class="repair-check" title="修复跑完自动接力重算趋势打分 + 分布快照">
+                    <input type="checkbox" id="brChain" checked> 完成后自动重算趋势 / 分布
+                </label>
                 <div id="brStatus" class="repair-status"></div>
             </div>
-            <p class="card-description">
-                <b>增量补齐</b>：逐股读取本地 1m 最后日期，只下载「该日 → 市场最新交易日」的缺口，
-                已最新的直接跳过 —— 你日常维护后再点，几乎不下多余数据，不给服务器压力。
-                补完自动重生成 15m / 补日K；「全部板块」可随时暂停/继续。
+            <p class="dlc-desc">
+                <b>增量补齐</b>：逐股读取本地 1m 最后日期，只下载「该日 → 市场最新交易日」的缺口，已最新的直接跳过，
+                日常维护后再点几乎不下多余数据。补完自动重生成 15m / 补日K；「全部板块」可随时暂停 / 继续。
             </p>
-        </div>
+        </section>
 
-        <div class="card">
-            <h2>数据处理</h2>
-            <div class="button-group">
-                <a href="{{ url_for('process_data.process_15m_data_page') }}" class="button button-highlight">
-                    <span>🔧 15分钟数据处理</span>
+        <section class="dlc-card">
+            <div class="dlc-card-head">
+                <span class="dlc-ico">{{ ico('layers') }}</span>
+                <h3>数据处理</h3>
+            </div>
+            <div class="dlc-actions">
+                <a href="{{ url_for('process_data.process_15m_data_page') }}" class="dlc-btn dlc-btn-primary">
+                    15 分钟数据处理<span class="dlc-arrow">→</span>
                 </a>
             </div>
-            <p class="card-description">
-                手动重跑15分钟数据：重采样 → 标准化 → 信号计算（下载流程已自动含此步，此处用于单独补算）
+            <p class="dlc-desc">
+                手动重跑 15 分钟数据：重采样 → 标准化 → 信号计算。下载流程已自动包含此步，这里用于单独补算。
             </p>
-        </div>
+        </section>
 
-        <div class="card">
-            <h2>基金数据</h2>
-            <div class="button-group">
-                <a href="{{ url_for('dl_funds_awkward_bp.download_funds_awake_index') }}" class="button">
-                    <span>下载基金重仓数据</span>
+        <section class="dlc-card">
+            <div class="dlc-card-head">
+                <span class="dlc-ico">{{ ico('fund') }}</span>
+                <h3>基金数据</h3>
+            </div>
+            <div class="dlc-actions">
+                <a href="{{ url_for('dl_funds_awkward_bp.download_funds_awake_index') }}" class="dlc-btn dlc-btn-secondary">
+                    下载基金重仓数据<span class="dlc-arrow">→</span>
                 </a>
             </div>
-        </div>
+            <p class="dlc-desc">下载基金持仓（重仓股）数据。</p>
+        </section>
 
-        <div class="card">
-            <h2>📡 通达信数据</h2>
-            <div class="button-group">
-                <a href="/tdx" class="button button-warning">
-                    <span>通达信数据管理</span>
+        <section class="dlc-card">
+            <div class="dlc-card-head">
+                <span class="dlc-ico">{{ ico('server') }}</span>
+                <h3>通达信数据</h3>
+                <span class="dlc-tag dlc-tag-warn" title="2026-11 起公网 TDX 服务器全部失效，下载已自动改走新浪兜底">服务器失效</span>
+            </div>
+            <div class="dlc-actions">
+                <a href="/tdx" class="dlc-btn dlc-btn-secondary">
+                    通达信数据管理<span class="dlc-arrow">→</span>
                 </a>
             </div>
-            <p class="card-description">
-                使用 pytdx 下载数据或读取本地通达信软件数据
+            <p class="dlc-desc">
+                使用 pytdx 下载数据或读取本地通达信软件数据。公网服务器已失效，日常下载已自动切到新浪兜底。
             </p>
-        </div>
+        </section>
     </div>
 
     <!-- ============ 工具区：测试 / 诊断 ============ -->
-    <div class="section-title">
-        <h2>🧪 测试与诊断工具</h2>
+    <div class="qf-section">
+        <h2>测试与诊断工具</h2>
         <span>验证流程 / 数据完整性 / 环境是否正常，非日常运行</span>
     </div>
-    <div class="grid">
-        <div class="card card-tools">
-            <h2>下载 / 数据校验</h2>
-            <div class="button-group">
-                <a href="{{ url_for('download_data_bp.complete_download_test') }}" class="button button-tool">
-                    <span>🔬 完整下载流程测试（单只/批量抽查）</span>
-                </a>
-                <a href="{{ url_for('stock_detail_bp.stock_onemin_check_page') }}" class="button button-tool">
-                    <span>🔍 1分钟数据完整性检测</span>
-                </a>
+    <div class="dlc-grid">
+        <section class="dlc-card dlc-card-tool">
+            <div class="dlc-card-head">
+                <span class="dlc-ico dlc-ico-muted">{{ ico('check') }}</span>
+                <h3>下载 / 数据校验</h3>
             </div>
-            <p class="card-description">
-                流程测试：对指定代码走一遍完整下载链路，核对各级数据条数；完整性检测：校验1分钟数据是否有缺口。
+            <div class="dlc-actions">
+                <a href="{{ url_for('download_data_bp.complete_download_test') }}" class="dlc-btn dlc-btn-ghost">完整下载流程测试（单只 / 批量抽查）</a>
+                <a href="{{ url_for('stock_detail_bp.stock_onemin_check_page') }}" class="dlc-btn dlc-btn-ghost">1 分钟数据完整性检测</a>
+            </div>
+            <p class="dlc-desc">
+                流程测试：对指定代码走一遍完整下载链路，核对各级数据条数；完整性检测：校验 1 分钟数据是否有缺口。
             </p>
-        </div>
+        </section>
 
-        <div class="card card-tools">
-            <h2>环境 / 渲染自检</h2>
-            <div class="button-group">
-                <a href="{{ url_for('download_eastmoney_data.path_test') }}" class="button button-tool">
-                    <span>📁 路径 / 权限测试</span>
-                </a>
-                <a href="{{ url_for('process_data.test_plotly') }}" class="button button-tool" target="_blank">
-                    <span>📈 Plotly 渲染测试</span>
-                </a>
+        <section class="dlc-card dlc-card-tool">
+            <div class="dlc-card-head">
+                <span class="dlc-ico dlc-ico-muted">{{ ico('env') }}</span>
+                <h3>环境 / 渲染自检</h3>
             </div>
-            <p class="card-description">
+            <div class="dlc-actions">
+                <a href="{{ url_for('download_eastmoney_data.path_test') }}" class="dlc-btn dlc-btn-ghost">路径 / 权限测试</a>
+                <a href="{{ url_for('process_data.test_plotly') }}" class="dlc-btn dlc-btn-ghost" target="_blank">Plotly 渲染测试 ↗</a>
+            </div>
+            <p class="dlc-desc">
                 路径测试：检查数据目录读写权限；Plotly 测试：确认图表库能否正常出图。
             </p>
-        </div>
+        </section>
     </div>
 </div>
 
 <style>
-    .container {
-        max-width: 1200px;
-        margin: 2rem auto;
-        padding: 0 1rem;
+    .dlc { max-width: 1200px; margin: 1.75rem auto 3rem; padding: 0 1rem; }
+
+    /* ---------- 卡片 ---------- */
+    .dlc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 1.25rem; }
+    .dlc-card {
+        position: relative; display: flex; flex-direction: column;
+        background: #fff; border: 1px solid #e5e7eb; border-radius: 14px;
+        padding: 1.3rem 1.35rem 1.2rem;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+        transition: box-shadow .2s ease, border-color .2s ease, transform .2s ease;
+        animation: dlcIn .4s ease-out both;
+    }
+    .dlc-card::before {   /* 顶部流带细线，悬停时出现 */
+        content: ""; position: absolute; left: 14px; right: 14px; top: -1px; height: 3px; border-radius: 0 0 3px 3px;
+        background: var(--brand-flow); opacity: 0; transition: opacity .2s ease;
+    }
+    .dlc-card:hover { border-color: #c7d2fe; box-shadow: 0 10px 24px -14px rgba(30, 27, 75, .35); transform: translateY(-2px); }
+    .dlc-card:hover::before { opacity: 1; }
+    .dlc-grid .dlc-card:nth-child(2) { animation-delay: .05s; }
+    .dlc-grid .dlc-card:nth-child(3) { animation-delay: .1s; }
+    .dlc-grid .dlc-card:nth-child(4) { animation-delay: .15s; }
+    .dlc-grid .dlc-card:nth-child(5) { animation-delay: .2s; }
+    @keyframes dlcIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+    .dlc-card-head { display: flex; align-items: center; gap: .7rem; margin-bottom: 1rem; }
+    .dlc-card-head h3 { font-size: 1.08rem; font-weight: 700; color: var(--brand-ink); margin: 0; }
+    .dlc-ico {
+        width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+        display: inline-flex; align-items: center; justify-content: center;
+        background: var(--brand-bg); color: #e0e7ff;
+        box-shadow: inset 0 -3px 0 rgba(244, 63, 94, .55);
+    }
+    .dlc-ico-muted { background: #f1f5f9; color: #475569; box-shadow: none; }
+    .dlc-tag {
+        margin-left: auto; font-size: .72rem; font-weight: 600; padding: .15rem .55rem; border-radius: 999px;
+        background: #eef2ff; color: #4f46e5; white-space: nowrap;
+    }
+    .dlc-tag-warn { background: #fff7ed; color: #c2410c; }
+
+    /* ---------- 按钮 ---------- */
+    .dlc-actions { display: flex; flex-direction: column; gap: .6rem; }
+    .dlc-btn {
+        display: inline-flex; align-items: center; justify-content: space-between; gap: .5rem;
+        padding: .68rem 1rem; border-radius: 10px; font-size: .92rem; font-weight: 600;
+        text-decoration: none; cursor: pointer; border: 1px solid transparent; font-family: inherit;
+        transition: background .2s ease, border-color .2s ease, box-shadow .2s ease, color .2s ease;
+    }
+    .dlc-btn .dlc-arrow { opacity: .55; transition: transform .2s ease, opacity .2s ease; }
+    .dlc-btn:hover .dlc-arrow { transform: translateX(3px); opacity: 1; }
+    .dlc-btn-primary { background: var(--brand-bg); color: #fff; box-shadow: 0 6px 14px -8px rgba(30, 27, 75, .8); }
+    .dlc-btn-primary:hover { background: linear-gradient(135deg, #1f2937 0%, #312e81 100%); color: #fff; }
+    .dlc-btn-secondary { background: #fff; color: var(--brand-ink); border-color: #d4d4f7; }
+    .dlc-btn-secondary:hover { border-color: var(--brand-indigo); background: #f5f5ff; color: #3730a3; }
+    .dlc-btn-ghost { background: #f8fafc; color: #334155; border-color: #e2e8f0; font-weight: 500; font-size: .88rem; }
+    .dlc-btn-ghost:hover { background: #f1f5f9; border-color: #cbd5e1; color: var(--brand-ink); }
+    .dlc-btn:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
+
+    .dlc-desc {
+        margin-top: auto; padding-top: 1rem;
+        font-size: .84rem; color: var(--text-secondary); line-height: 1.6;
+    }
+    .dlc-actions + .dlc-desc, .repair-panel + .dlc-desc { margin-top: 1rem; border-top: 1px dashed #e5e7eb; }
+    .dlc-desc b { color: #334155; }
+    .dlc-flowline {
+        display: block; margin-bottom: .35rem; font-weight: 600; font-size: .8rem;
+        background: var(--brand-flow); -webkit-background-clip: text; background-clip: text; color: transparent;
     }
 
-    .header {
-        text-align: center;
-        margin-bottom: 3rem;
-        padding: 2rem;
-        background: var(--card-background);
-        border-radius: 1rem;
-        box-shadow: var(--shadow-md);
-    }
+    /* 工具卡：弱化 */
+    .dlc-card-tool { background: #fbfcfd; border-style: dashed; }
+    .dlc-card-tool:hover { transform: none; }
 
-    .header h1 {
-        font-size: 2.5rem;
-        color: var(--primary-color);
-        margin-bottom: 1rem;
-        font-weight: 700;
-    }
-
-    .header p {
-        color: var(--text-secondary);
-        font-size: 1.1rem;
-    }
-
-    .grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-        gap: 2rem;
-        margin-top: 1rem;
-    }
-
-    .section-title {
-        display: flex;
-        align-items: baseline;
-        gap: 0.75rem;
-        margin: 2.5rem 0 0.5rem;
-        padding-bottom: 0.5rem;
-        border-bottom: 2px solid var(--background-color);
-        flex-wrap: wrap;
-    }
-
-    .section-title h2 {
-        font-size: 1.35rem;
-        color: var(--text-primary);
-        font-weight: 700;
-        margin: 0;
-    }
-
-    .section-title span {
-        font-size: 0.85rem;
-        color: var(--text-secondary);
-    }
-
-    /* 工具卡：视觉上比生产功能更弱化 */
-    .card-tools {
-        background: var(--background-secondary);
-        border: 1px dashed var(--border-color, #d1d5db);
-        box-shadow: none;
-    }
-
-    .button-tool {
-        background-color: var(--text-secondary);
-        font-weight: 400;
-        font-size: 0.9rem;
-    }
-
-    .button-tool:hover {
-        background-color: var(--text-primary);
-    }
-
-    /* 板块修复面板 */
-    .repair-panel {
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
-    }
-
-    .repair-row {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        flex-wrap: wrap;
-    }
-
-    .repair-row .button {
-        padding: 0.5rem 1rem;
-    }
-
-    .repair-panel label {
-        color: var(--text-secondary);
-        font-size: 0.9rem;
-        white-space: nowrap;
-    }
-
-    .repair-select,
-    .repair-days,
+    /* ---------- 板块修复面板 ---------- */
+    .repair-panel { display: flex; flex-direction: column; gap: .6rem; }
+    .repair-row { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .repair-row .dlc-btn { justify-content: center; }
+    .repair-row #brAllBtn { flex: 1; }
     .repair-code {
-        padding: 0.5rem 0.6rem;
-        border: 1px solid var(--border-color, #d1d5db);
-        border-radius: 0.5rem;
-        font-size: 0.9rem;
-        background: var(--card-background);
-        color: var(--text-primary);
+        flex: 1; min-width: 8rem; padding: .62rem .75rem; border: 1px solid #d1d5db; border-radius: 10px;
+        font-size: .9rem; background: #fff; color: var(--text-primary); font-family: inherit;
     }
-
-    .repair-days { width: 5rem; }
-    .repair-code { flex: 1; min-width: 8rem; }
-
-    .repair-check {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.35rem;
-        cursor: pointer;
-        font-size: 0.85rem !important;
-    }
-
-    .repair-status {
-        font-size: 0.82rem;
-        color: var(--text-secondary);
-        min-height: 1.1rem;
-        line-height: 1.4;
-        word-break: break-all;
-    }
-
-    .card {
-        background: var(--card-background);
-        border-radius: 1rem;
-        padding: 1.5rem;
-        box-shadow: var(--shadow-md);
-        transition: transform 0.3s ease, box-shadow 0.3s ease;
-    }
-
-    .card:hover {
-        transform: translateY(-5px);
-        box-shadow: var(--shadow-lg);
-    }
-
-    .card h2 {
-        color: var(--primary-color);
-        font-size: 1.5rem;
-        margin-bottom: 1.5rem;
-        padding-bottom: 0.5rem;
-        border-bottom: 2px solid var(--background-color);
-    }
-
-    .button-group {
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-    }
-
-    .button {
-        display: inline-flex;
-        align-items: center;
-        padding: 0.75rem 1.5rem;
-        background-color: var(--primary-color);
-        color: white;
-        text-decoration: none;
-        border-radius: 0.5rem;
-        font-weight: 500;
-        transition: all 0.3s ease;
-    }
-
-    .button:hover {
-        background-color: var(--secondary-color);
-        transform: translateX(5px);
-    }
-
-    .button-highlight {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        color: white;
-        font-weight: bold;
-        animation: pulse 2s infinite;
-    }
-
-    .button-highlight:hover {
-        background: linear-gradient(135deg, #5a6fd8 0%, #6a4190 100%);
-    }
-
-    .button-warning {
-        background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-        color: white;
-        font-weight: bold;
-    }
-
-    .button-warning:hover {
-        background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
-    }
-
-    @keyframes pulse {
-        0% { transform: scale(1); }
-        50% { transform: scale(1.05); }
-        100% { transform: scale(1); }
-    }
-
-    .card-description {
-        margin-top: 1rem;
-        padding: 1rem;
-        background: var(--background-secondary);
-        border-radius: 0.5rem;
-        font-size: 0.9rem;
-        color: var(--text-secondary);
-        line-height: 1.5;
-    }
+    .repair-code:focus { outline: none; border-color: var(--brand-indigo); box-shadow: 0 0 0 3px rgba(99, 102, 241, .15); }
+    .repair-check { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; font-size: .84rem; color: var(--text-secondary); }
+    .repair-check input { accent-color: var(--brand-indigo); }
+    .repair-status { font-size: .82rem; color: #4338ca; min-height: 1.1rem; line-height: 1.4; word-break: break-all; }
+    .repair-status:empty { display: none; }
 
     @media (max-width: 768px) {
-        .container {
-            margin: 1rem auto;
-        }
-
-        .header {
-            padding: 1.5rem;
-        }
-
-        .header h1 {
-            font-size: 2rem;
-        }
-
-        .grid {
-            grid-template-columns: 1fr;
-        }
+        .dlc-grid { grid-template-columns: 1fr; }
     }
-
-    @keyframes fadeIn {
-        from {
-            opacity: 0;
-            transform: translateY(20px);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0);
-        }
-    }
-
-    .card {
-        animation: fadeIn 0.5s ease-out forwards;
-    }
-
-    .card:nth-child(1) { animation-delay: 0.1s; }
-    .card:nth-child(2) { animation-delay: 0.2s; }
-    .card:nth-child(3) { animation-delay: 0.3s; }
-    .card:nth-child(4) { animation-delay: 0.4s; }
-    .card:nth-child(5) { animation-delay: 0.5s; }
 </style>
 
 <script>

@@ -2,12 +2,12 @@
 
 {% block content %}
 <div class="ts-container">
-    <div class="ts-header">
-        <div>
-            <h1>历史交易统计</h1>
-            <p class="ts-sub">按"持仓 0→正→0"周期切分；每个周期 = 一次完整开平仓。数据源：成交记录 trade_records。<br>周期切分在全量记录上完成后再按条件筛选，跨区间的交易不会被切碎。</p>
+    <div class="ts-header qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">历史交易统计</h1>
+            <p class="ts-sub qf-head-sub">按"持仓 0→正→0"周期切分；每个周期 = 一次完整开平仓。数据源：成交记录 trade_records。<br>周期切分在全量记录上完成后再按条件筛选，跨区间的交易不会被切碎。</p>
         </div>
-        <div class="ts-actions">
+        <div class="ts-actions qf-head-actions">
             <a class="ts-btn" href="{{ url_for('trade_plan.real_trade_page') }}">← 返回交易管理</a>
             <button class="ts-btn" onclick="loadTradeStatistics()">刷新</button>
         </div>

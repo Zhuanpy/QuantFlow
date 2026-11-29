@@ -2,9 +2,9 @@
 {% block content %}
 <div style="padding:1.25rem;max-width:min(1860px, 96vw);margin:0 auto;">
 
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem;">
-    <div style="display:flex;align-items:baseline;gap:.75rem;flex-wrap:wrap;">
-      <h1 style="margin:0;font-size:1.4rem;">{{ '历史周期趋势筛选' if mode == 'history' else '当前周期趋势筛选' }}</h1>
+  <div class="qf-head">
+    <div class="qf-head-main" style="display:flex;align-items:flex-end;gap:.75rem;flex-wrap:wrap;">
+      <h1 class="qf-head-title">{{ '历史周期趋势筛选' if mode == 'history' else '当前周期趋势筛选' }}</h1>
       <!-- 两个页面互切：当前=看当下在涨/跌；历史=看历史均值特征 -->
       <nav style="display:flex;gap:.35rem;font-size:.82rem;">
         <a href="/screener/current" style="padding:.2rem .6rem;border-radius:9999px;text-decoration:none;{{ 'background:#2563eb;color:#fff;' if mode != 'history' else 'background:#f3f4f6;color:#374151;' }}">当前周期</a>
