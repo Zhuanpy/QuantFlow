@@ -10,36 +10,6 @@
         </div>
     </div>
 
-    <!-- 数据质量概览 -->
-    <div class="quality-section">
-        <div class="quality-grid">
-            <div class="quality-item">
-                <div class="quality-number" id="totalStocks">-</div>
-                <div class="quality-label">总股票数</div>
-            </div>
-            <div class="quality-item">
-                <div class="quality-number success" id="withData">-</div>
-                <div class="quality-label">有数据</div>
-            </div>
-            <div class="quality-item">
-                <div class="quality-number primary" id="upToDate">-</div>
-                <div class="quality-label">数据最新</div>
-            </div>
-            <div class="quality-item">
-                <div class="quality-number warning" id="outdated">-</div>
-                <div class="quality-label">数据过期</div>
-            </div>
-            <div class="quality-item">
-                <div class="quality-number" id="avgRecords">-</div>
-                <div class="quality-label">平均记录数</div>
-            </div>
-            <div class="quality-item">
-                <div class="quality-number primary" id="coverage">-</div>
-                <div class="quality-label">数据覆盖率</div>
-            </div>
-        </div>
-    </div>
-
     <!-- 主内容区 -->
     <div class="main-content">
         <!-- 数据详情（单列，铺满宽度） -->
@@ -163,44 +133,6 @@
 
 .btn-refresh:hover {
     background: rgba(255,255,255,0.3);
-}
-
-/* 数据质量区域 */
-.quality-section {
-    background: var(--card-background);
-    border-radius: 0.75rem;
-    padding: 1rem;
-    margin-bottom: 1rem;
-    box-shadow: var(--shadow-sm);
-}
-
-.quality-grid {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 1rem;
-}
-
-.quality-item {
-    text-align: center;
-    padding: 0.75rem;
-    background: var(--background-color);
-    border-radius: 0.5rem;
-}
-
-.quality-number {
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--text-primary);
-}
-
-.quality-number.success { color: #10b981; }
-.quality-number.primary { color: var(--primary-color); }
-.quality-number.warning { color: #f59e0b; }
-
-.quality-label {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    margin-top: 0.25rem;
 }
 
 /* 主内容区 */
@@ -431,20 +363,12 @@
     .main-content {
         grid-template-columns: 1fr;
     }
-
-    .quality-grid {
-        grid-template-columns: repeat(3, 1fr);
-    }
 }
 
 @media (max-width: 768px) {
     .viewer-header {
         flex-direction: column;
         gap: 1rem;
-    }
-
-    .quality-grid {
-        grid-template-columns: repeat(2, 1fr);
     }
 
     .summary-grid {
@@ -510,7 +434,6 @@ let searchTimeout = null;
 
 // 页面加载
 document.addEventListener('DOMContentLoaded', function() {
-    loadDataQuality();
     loadYears();
 
     // 检查 URL 参数是否有指定股票
@@ -530,22 +453,6 @@ document.addEventListener('DOMContentLoaded', function() {
         if (code) selectStock(code);
     });
 });
-
-// 加载数据质量统计
-function loadDataQuality() {
-    fetch('{{ url_for("data_viewer.get_data_quality") }}')
-        .then(res => res.json())
-        .then(data => {
-            if (data.error) return;
-            document.getElementById('totalStocks').textContent = data.total_stocks;
-            document.getElementById('withData').textContent = data.with_data;
-            document.getElementById('upToDate').textContent = data.up_to_date;
-            document.getElementById('outdated').textContent = data.outdated;
-            document.getElementById('avgRecords').textContent = data.avg_records.toLocaleString();
-            document.getElementById('coverage').textContent = data.data_coverage + '%';
-        })
-        .catch(err => console.error('加载数据质量失败:', err));
-}
 
 // 加载年份列表
 // selectLatest=true 时强制选最新年份（切换股票时），否则尽量保持当前选择
@@ -606,7 +513,8 @@ function loadStockList(page = 1, callback = null) {
                             <div class="stock-name">${stock.name}</div>
                         </div>
                         <div class="stock-meta">
-                            <div class="stock-records">${stock.records.toLocaleString()} 条</div>
+                            <div class="stock-records">${stock.lag_days == null ? '-'
+                                : (stock.lag_days <= 0 ? '已最新' : `落后 ${stock.lag_days} 天`)}</div>
                             <div>${stock.end_date}</div>
                         </div>
                     </div>
@@ -786,8 +694,6 @@ function openDataFolder() {
 
 // 刷新数据
 function refreshData() {
-    loadDataQuality();
-    loadStockList(currentStockPage);
     if (selectedStock) {
         loadStockSummary(selectedStock);
         loadStockData(currentDataPage);
