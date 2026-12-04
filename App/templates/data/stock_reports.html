@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+{# 「📑 分析报告」视角：原先嵌在 收盘后/盘中 页面里的报告卡片，独立成一个标签页。
+   数据与渲染复用 _stock_reports_panel.html + static/js/stock_reports.js（只读；入库走 save_stock_report.py）。 #}
+<div class="stock-detail" style="padding:1.25rem;max-width:1400px;margin:0 auto;">
+
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:.6rem;margin-bottom:.9rem;">
+    <div style="flex:1 1 auto;min-width:0;">
+      {% include 'data/_stock_view_tabs.html' %}
+    </div>
+    <form method="get" action="/stock/reports" style="display:flex;align-items:center;gap:.4rem;">
+      <input name="code" type="text" autocomplete="off" value=""
+             placeholder="🔍 切换股票：代码或名称，回车"
+             style="width:240px;padding:.42rem .7rem;border:1px solid #d1d5db;border-radius:8px;font-size:.88rem;outline:none;"
+             onfocus="this.style.borderColor='#0f766e'" onblur="this.style.borderColor='#d1d5db'">
+      {% if stock_code %}
+      <a href="/daily_viewer?stock={{ stock_code }}" title="日线查看器：估值带 / 财报标记 / 报价栏"
+         style="font-size:.82rem;color:#2563eb;text-decoration:none;white-space:nowrap;font-weight:600;">📈 日K估值带 ↗</a>
+      {% endif %}
+    </form>
+  </div>
+
+  {% if stock_code %}
+  <div style="display:flex;align-items:baseline;gap:.6rem;margin:0 0 .8rem;">
+    <h1 style="margin:0;font-size:1.35rem;color:#0f172a;">{{ stock_name or stock_code }}</h1>
+    <span style="color:#64748b;font-size:.95rem;">{{ stock_code }}</span>
+    <span style="color:#94a3b8;font-size:.8rem;margin-left:.4rem;">
+      报告由 Claude 在对话里分析后入库 · 对 Claude 说「分析 {{ stock_code }} 某期财报的估值并入库」即可新增
+    </span>
+  </div>
+  {% set reports_expand_first = true %}
+  {% include 'data/_stock_reports_panel.html' %}
+  {% else %}
+  <div style="padding:3rem;text-align:center;color:#94a3b8;background:#fff;border:1px dashed #e5e7eb;border-radius:8px;">
+    在右上角输入股票代码或名称查看分析报告
+  </div>
+  {% endif %}
+</div>
+<script src="{{ url_for('static', filename='js/plotly.min.js') }}"></script>
+{% endblock %}

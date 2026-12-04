@@ -3,14 +3,14 @@
 <div class="oc" style="padding:1.25rem;max-width:1300px;margin:0 auto;">
 
   <!-- ===== 顶部：标题 + 搜索 + 年份 ===== -->
-  <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:.6rem;margin-bottom:1rem;">
-    <div>
-      <h1 style="margin:0;font-size:1.4rem;">1 分钟数据完整性检测</h1>
-      <div style="color:#6b7280;font-size:.85rem;margin-top:.2rem;">
+  <div class="qf-head">
+    <div class="qf-head-main">
+      <h1 class="qf-head-title">1 分钟数据完整性检测</h1>
+      <div class="qf-head-sub">
         按年份核查每个交易日的 1m 数据是否齐全（整日 ≈ 240 根）。参照"交易日"取自日 K（data_stock_daily）。
       </div>
     </div>
-    <div style="display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;">
+    <div class="qf-head-actions">
       <div style="position:relative;flex:0 0 240px;">
         <input id="stockSearch" type="text" autocomplete="off" placeholder="🔍 切换股票：代码或名称"
                style="width:100%;padding:.42rem .7rem;border:1px solid #d1d5db;border-radius:8px;font-size:.88rem;outline:none;box-sizing:border-box;"

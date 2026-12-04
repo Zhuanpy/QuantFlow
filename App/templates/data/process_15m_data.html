@@ -5,9 +5,12 @@
 <script src="{{ url_for('static', filename='js/plotly.min.js') }}"></script>
 
 <div class="container">
-    <div class="header">
-        <h1>15分钟数据处理</h1>
-        <a href="{{ url_for('main_bp.index') }}" class="back-link">返回首页</a>
+    <div class="header qf-head">
+        <div class="qf-head-main">
+        <h1 class="qf-head-title">15分钟数据处理</h1>
+        <p class="qf-head-sub">重采样 → 标准化 → 信号计算；下载流程已自动包含，这里用于单独补算</p>
+        </div>
+        <div class="qf-head-actions"><a href="{{ url_for('main_bp.index') }}" class="back-link">返回首页</a></div>
     </div>
 
     <div class="card">

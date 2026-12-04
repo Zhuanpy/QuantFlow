@@ -1,0 +1,5 @@
+{# 站点图标：SVG 优先（任意尺寸清晰），ico 兜底（含 16/32/48/64），苹果触摸图标。源文件 static/brand/logo.svg #}
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/logo.svg') }}">
+<link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64" href="{{ url_for('static', filename='quant.ico') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apple-touch-icon.png') }}">
+<meta name="theme-color" content="#111827">

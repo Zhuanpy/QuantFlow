@@ -1,0 +1,36 @@
+{# 分析报告卡片 —— /stock 与 /stock/live 共用。数据：/stock/api/<code>/reports；入库：scripts/Others/save_stock_report.py
+   回放视角（view_mode=replay）只显示 as_of 当天及之前做的分析。 #}
+<style>
+  .sr-row { display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.55rem .7rem;border:1px solid #eef2f7;border-radius:6px;margin-top:.5rem;cursor:pointer;background:#fafbfc; }
+  .sr-row:hover { background:#f3f4f6; }
+  .sr-tag { font-size:.72rem;padding:.08rem .45rem;border-radius:9999px;font-weight:600;white-space:nowrap; }
+  .sr-num { font-family:monospace;font-size:.82rem;color:#374151;white-space:nowrap; }
+  .sr-body { display:none;border:1px solid #eef2f7;border-top:none;border-radius:0 0 6px 6px;padding:.9rem 1.1rem;margin-top:.3rem; }
+  .sr-md { font-size:.88rem;line-height:1.7;color:#1f2937;max-width:980px; }
+  .sr-md h1,.sr-md h2 { font-size:1.02rem;margin:1rem 0 .4rem; }
+  .sr-md h3 { font-size:.95rem;margin:.8rem 0 .3rem; }
+  .sr-md table { border-collapse:collapse;margin:.4rem 0 .7rem;font-size:.84rem; }
+  .sr-md th,.sr-md td { border:1px solid #e5e7eb;padding:.25rem .6rem;text-align:left; }
+  .sr-md th { background:#f9fafb; }
+  .sr-md code { background:#f3f4f6;padding:.05rem .3rem;border-radius:3px;font-size:.82rem; }
+  .sr-md pre { background:#f3f4f6;padding:.5rem .7rem;border-radius:5px;overflow-x:auto; }
+  .sr-md a { color:#2563eb; }
+  .sr-md ul,.sr-md ol { padding-left:1.4rem;margin:.3rem 0; }
+</style>
+<div class="card" id="stockReportsPanel" data-code="{{ stock_code }}" data-view-mode="{{ view_mode | default('after_close') }}"
+     data-expand-first="{{ '1' if reports_expand_first else '' }}"
+     style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1rem 1.25rem;margin-bottom:1rem;">
+  <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;">
+    <h2 style="margin:0;font-size:1.125rem;color:#0f766e;">📑 分析报告</h2>
+    <span id="srHint" style="color:#9ca3af;font-size:.78rem;">加载中…</span>
+  </div>
+  <div id="srKey" style="display:none;color:#6b7280;font-size:.76rem;margin-top:.35rem;">
+    灰线 = 日收盘 · 色带 = 该报告的合理区间（画到下一份报告；最新一份往后 45 天）· 虚线 = 中性价 ·
+    ● 分析日价格 / ◆ 回溯报告 · 颜色 = 结论（红 高估 → 蓝 合理 → 绿 低估）· 点击价格点看全文
+  </div>
+  <div id="srChart" style="width:100%;height:{{ '420px' if reports_expand_first else '340px' }};display:none;margin-top:.4rem;"></div>
+  <div id="srList"></div>
+</div>
+<script src="{{ url_for('static', filename='js/marked.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/purify.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/stock_reports.js') }}"></script>

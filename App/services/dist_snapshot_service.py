@@ -14,9 +14,10 @@
   - 当前周期：取最新 cycle（无论是否完成），按其方向归到对应指标
     * 如果它在 inprogress_sidx 集合里（源数据里跨过 snapshot_date 才结束）
       → cycle_length_max 用 len(g)-1 重算（不引入未来）
-  - amplitude_max 用 close 口径：(本周期最后一根 close − StartPrice)/StartPrice 取绝对值
-    与 stock_detail_route.api_cycles 的 amp_close 字段保持一致，
+  - amplitude_max 用极值口径：周期内 high.max(上涨)/low.min(下跌) 对比 flip 行起点价取绝对值
+    与 stock_detail_route.api_cycles 的 amplitude_max(=amp_extreme) 保持一致，
     确保 /screener/ 和 /stock/ 详情页 renderDist 算出来的分位/z 是同一个序列。
+    （注：合并口径 _build_cycles_merged 一直就是极值口径，此处统一原始口径）
 """
 from __future__ import annotations
 
@@ -35,6 +36,14 @@ logger = logging.getLogger(__name__)
 
 MAX_HIST = 60       # 拟合最多用最近 60 个完成周期
 MIN_FIT = 8         # 样本 < 8 不拟合（与前端 renderDist 一致）
+
+# 多周期趋势 → 分位 P（与 stock_live.html 的 MTF_P_TABLE_AMP/LEN 完全一致）。
+# 以 15m 方向为当前波基准，数更高周期(30m/60m)同向确认数 0/1/2 → 取表值。
+MTF_P_AMP = {1: {0: 55, 1: 65, 2: 80}, -1: {0: 65, 1: 80, 2: 90}}   # 上涨 / 下跌
+MTF_P_LEN = {1: {0: 50, 1: 65, 2: 75}, -1: {0: 50, 1: 65, 2: 75}}
+# A 股 15m K 线每交易日 16 个收盘时点（与前端 BAR_TIMES 一致）
+_BAR_TIMES = ['09:45', '10:00', '10:15', '10:30', '10:45', '11:00', '11:15', '11:30',
+              '13:15', '13:30', '13:45', '14:00', '14:15', '14:30', '14:45', '15:00']
 
 
 # -----------------------------------------------------------------
@@ -78,6 +87,8 @@ def _build_cycles(df: pd.DataFrame, as_of_ts: Optional[pd.Timestamp]) -> list:
     has_v5 = 'Cycle1mVolMax5' in df.columns
     has_sp = 'StartPrice' in df.columns
     has_close = 'close' in df.columns
+    has_high = 'high' in df.columns
+    has_low = 'low' in df.columns
 
     cycles = []
     for sidx, g in df.groupby('SignalStartIndex', sort=True):
@@ -97,20 +108,33 @@ def _build_cycles(df: pd.DataFrame, as_of_ts: Optional[pd.Timestamp]) -> list:
             clen = pd.to_numeric(g['CycleLengthMax'], errors='coerce').max()
             clen = None if pd.isna(clen) else int(clen)
 
-        # 周期振幅（close 口径，绝对值）：(本周期最后一根 close − StartPrice) / StartPrice
-        # 已完成周期 → 周期收盘价对比上一极值（实际兑现）
-        # 进行中周期 → 最新 close 对比上一极值（当前 P&L）
-        # 与 stock_detail_route.api_cycles 的 amp_close 一致，避免 screener 和详情页量纲不同
+        # 周期振幅（极值口径，绝对值）：周期内 high.max(上涨) / low.min(下跌) 对比起点价。
+        # 与 stock_detail_route.api_cycles 的 amplitude_max(=amp_extreme) 完全一致，
+        # 确保 /screener/ 历史页与 /stock/ 详情页分布图同口径（极值 ≥ 收盘）。
+        # 起点价用 flip 行(组首)的 StartPrice 首个非空值——不要 iloc[-1]，周期边界处
+        # StartPrice 会被相邻周期的 ffill 值污染，抓到下一周期起点导致振幅算错。
         amp = None
-        if has_close and has_sp:
-            sp_series = pd.to_numeric(g['StartPrice'], errors='coerce').dropna()
+        sp_at_flip = None
+        if has_sp:
+            _sp = pd.to_numeric(g['StartPrice'], errors='coerce').dropna()
+            if len(_sp):
+                sp_at_flip = float(_sp.iloc[0])
+        if sp_at_flip and sp_at_flip != 0 and has_high and has_low:
+            hi = float(pd.to_numeric(g['high'], errors='coerce').max())
+            lo = float(pd.to_numeric(g['low'], errors='coerce').min())
+            if direction > 0:
+                amp = abs(round((hi - sp_at_flip) / sp_at_flip, 4))
+            elif direction < 0:
+                amp = abs(round((lo - sp_at_flip) / sp_at_flip, 4))
+            else:
+                amp = round(max(abs((hi - sp_at_flip) / sp_at_flip),
+                                abs((lo - sp_at_flip) / sp_at_flip)), 4)
+        # 回退1：无 high/low 时退到收盘口径 (末根 close vs 起点)
+        if amp is None and has_close and sp_at_flip and sp_at_flip != 0:
             close_series = pd.to_numeric(g['close'], errors='coerce').dropna()
-            if len(sp_series) and len(close_series):
-                sp = float(sp_series.iloc[-1])
-                cl = float(close_series.iloc[-1])
-                if sp != 0:
-                    amp = abs(round((cl - sp) / sp, 4))
-        # 回退：旧数据无 close/StartPrice 时退到 CycleAmplitudeMax 极值口径
+            if len(close_series):
+                amp = abs(round((float(close_series.iloc[-1]) - sp_at_flip) / sp_at_flip, 4))
+        # 回退2：旧数据无 close/StartPrice 时退到 CycleAmplitudeMax 极值口径
         if amp is None and has_amp:
             a = pd.to_numeric(g['CycleAmplitudeMax'], errors='coerce').dropna()
             amp = float(a.abs().max()) if len(a) else None
@@ -129,6 +153,13 @@ def _build_cycles(df: pd.DataFrame, as_of_ts: Optional[pd.Timestamp]) -> list:
         else:
             completed = None
 
+        # 起点价 / 最新价（供"预估目标价"用）：起点=flip行StartPrice；最新=末根 close
+        last_price = None
+        if has_close:
+            _cl = pd.to_numeric(g['close'], errors='coerce').dropna()
+            if len(_cl):
+                last_price = float(_cl.iloc[-1])
+
         cycles.append({
             'direction': direction,
             'signal_start': sidx,          # 该周期的 SignalStartIndex（起始时间），用于拼趋势名
@@ -136,6 +167,8 @@ def _build_cycles(df: pd.DataFrame, as_of_ts: Optional[pd.Timestamp]) -> list:
             'amplitude_max': amp,
             'cycle_1m_vol_max5': v5,
             'completed': completed,
+            'start_price': sp_at_flip,
+            'last_price': last_price,
         })
     return cycles
 
@@ -256,6 +289,16 @@ def _build_cycles_merged(df: pd.DataFrame, as_of_ts: Optional[pd.Timestamp],
             completed = bool(g['SignalChoice'].notna().any())
         else:
             completed = None
+        # 起点价 / 最新价（供"预估目标价"用）
+        start_price = None
+        if has_sp:
+            _sp2 = pd.to_numeric(g['StartPrice'], errors='coerce').dropna()
+            if len(_sp2):
+                start_price = float(_sp2.iloc[0])
+        last_price = None
+        _cl = pd.to_numeric(g['close'], errors='coerce').dropna() if 'close' in g.columns else []
+        if len(_cl):
+            last_price = float(_cl.iloc[-1])
         cycles.append({
             'direction': direction,
             'signal_start': df['SignalStartIndex'].iloc[a],
@@ -263,6 +306,8 @@ def _build_cycles_merged(df: pd.DataFrame, as_of_ts: Optional[pd.Timestamp],
             'amplitude_max': amp,
             'cycle_1m_vol_max5': v5,
             'completed': completed,
+            'start_price': start_price,
+            'last_price': last_price,
         })
     return cycles
 
@@ -310,6 +355,100 @@ def _fit_direction(cycles: list, direction: int, value_getter, current_cycle: Op
             le = sum(1 for v in hist if v <= cur)
             out['pct'] = round(le / n, 3)
     return out
+
+
+# -----------------------------------------------------------------
+# 盘中预估：多周期方向 → 分位P → 预估目标价/结束时间（服务端复刻 stock_live.html）
+# -----------------------------------------------------------------
+def _tf_direction(df15: pd.DataFrame, period: str, as_of_ts) -> int:
+    """某周期(15m/30m/60m)截至 as_of 的「当前波方向」：+1/-1/0。
+
+    15m 直接用已有 Signal；30m/60m 由 15m 重采样后跑 v2 信号管线取末根 Signal 符号。
+    """
+    try:
+        d = df15.copy()
+        d['date'] = pd.to_datetime(d['date'])
+        if as_of_ts is not None:
+            d = d[d['date'] <= as_of_ts]
+        if d.empty:
+            return 0
+        if period != '15m':
+            from App.codes.utils.timeframe_resample import resample_15m
+            from App.codes.Signals.MacdSignalV2 import compute_v2_signals_pipeline
+            d = resample_15m(d, period)
+            d = compute_v2_signals_pipeline(d, n=7)
+        sv = pd.to_numeric(d.get('Signal'), errors='coerce').dropna() if 'Signal' in d.columns else []
+        if len(sv) == 0:
+            return 0
+        v = sv.iloc[-1]
+        return 1 if v > 0 else -1 if v < 0 else 0
+    except Exception:
+        logger.debug(f'[fc] {period} 方向计算失败', exc_info=True)
+        return 0
+
+
+def _invnorm(p: float) -> float:
+    """标准正态分位（P/100 → z）。用标准库 NormalDist，避免引 scipy。"""
+    from statistics import NormalDist
+    p = min(0.999, max(0.001, float(p)))
+    return NormalDist().inv_cdf(p)
+
+
+def _add_trading_bars(start_ts, bars: int):
+    """从某 15m 收盘时点按交易时段(跳午休/周末，不计节假日)顺推 N 根，返回 datetime。
+    与 stock_live.html 的 addTradingBars 同口径。"""
+    if start_ts is None:
+        return None
+    ts = pd.Timestamp(start_ts)
+    hhmm = ts.strftime('%H:%M')
+    idx = _BAR_TIMES.index(hhmm) if hhmm in _BAR_TIMES else next(
+        (i for i, t in enumerate(_BAR_TIMES) if t >= hhmm), len(_BAR_TIMES) - 1)
+    total = idx + max(0, int(round(bars)))
+    day_adv, slot = divmod(total, 16)
+    d = ts.normalize()
+    advanced = 0
+    while advanced < day_adv:
+        d = d + pd.Timedelta(days=1)
+        if d.weekday() < 5:      # 跳周末（不计节假日）
+            advanced += 1
+    eh, em = _BAR_TIMES[slot].split(':')
+    return d.replace(hour=int(eh), minute=int(em), second=0)
+
+
+def _compute_forecast(df, current_direction, current_cycle,
+                      amp_stats, len_stats, last_bar_date, as_of_ts) -> dict:
+    """按多周期趋势定 P，投影当前周期的整段振幅/目标价/长度/结束时间。"""
+    fc = {'fc_dir_15m': None, 'fc_dir_30m': None, 'fc_dir_60m': None, 'fc_confirm': None,
+          'fc_amp_p': None, 'fc_len_p': None, 'fc_proj_amp_pct': None,
+          'fc_proj_target_price': None, 'fc_proj_len_bars': None, 'fc_proj_end_date': None}
+    base = 1 if current_direction > 0 else -1 if current_direction < 0 else 0
+    d15 = base                                     # 15m 方向即当前周期方向（无需重算）
+    d30 = _tf_direction(df, '30m', as_of_ts)
+    d60 = _tf_direction(df, '60m', as_of_ts)
+    fc.update(fc_dir_15m=d15, fc_dir_30m=d30, fc_dir_60m=d60)
+    if base == 0:
+        return fc
+    confirm = (1 if d30 == base else 0) + (1 if d60 == base else 0)
+    p_amp = MTF_P_AMP[base][confirm]
+    p_len = MTF_P_LEN[base][confirm]
+    fc.update(fc_confirm=confirm, fc_amp_p=p_amp, fc_len_p=p_len)
+
+    # 振幅投影：proj = mean + z(P)·std（fraction），目标价 = 起点×(1±proj)
+    start = current_cycle.get('start_price')
+    if amp_stats.get('mean') is not None and amp_stats.get('std') is not None and start:
+        proj = max(0.0, amp_stats['mean'] + _invnorm(p_amp / 100) * amp_stats['std'])
+        fc['fc_proj_amp_pct'] = round(proj * 100, 2)
+        fc['fc_proj_target_price'] = round(start * (1 + proj if base > 0 else 1 - proj), 4)
+
+    # 长度投影：proj 根数 = mean + z(P)·std；结束时间 = 从最新根顺推剩余根数
+    if len_stats.get('mean') is not None and len_stats.get('std') is not None:
+        proj_len = max(1, int(round(len_stats['mean'] + _invnorm(p_len / 100) * len_stats['std'])))
+        fc['fc_proj_len_bars'] = proj_len
+        elapsed = current_cycle.get('cycle_length_max') or 0
+        remaining = max(0, proj_len - int(elapsed))
+        end = _add_trading_bars(last_bar_date, remaining)
+        fc['fc_proj_end_date'] = end.to_pydatetime() if end is not None else None
+    return fc
 
 
 # -----------------------------------------------------------------
@@ -399,6 +538,9 @@ def compute_dist_snapshot(code: str,
     row.current_direction = current_direction
     # 当前周期趋势名（与 15m 页「当前趋势」一致）：方向词 + #起始时间(YYMMDD-HHMM)
     row.current_signal_name = _signal_name_of(current_direction, current_cycle.get('signal_start'))
+    # 当前周期起点价/最新价（供股票池"预估目标价"用）
+    row.cur_start_price = current_cycle.get('start_price')
+    row.cur_last_price = current_cycle.get('last_price')
 
     _assign(row, 'len_up', len_up)
     _assign(row, 'len_dn', len_dn)
@@ -406,6 +548,14 @@ def compute_dist_snapshot(code: str,
     _assign(row, 'amp_dn', amp_dn)
     _assign(row, 'v5_up', v5_up)
     _assign(row, 'v5_dn', v5_dn)
+
+    # ---- 盘中预估快照（多周期定P → 目标价/结束时间）----
+    amp_cur = amp_up if current_direction > 0 else amp_dn
+    len_cur = len_up if current_direction > 0 else len_dn
+    fc = _compute_forecast(df, current_direction, current_cycle,
+                           amp_cur, len_cur, last_bar_date, as_of_ts)
+    for k, v in fc.items():
+        setattr(row, k, v)
 
     if commit:
         db.session.commit()

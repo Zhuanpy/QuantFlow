@@ -241,10 +241,22 @@ class StockDownloader:
             except Exception as e:
                 logger.warning(f"pytdx 获取失败: {e}")
 
-            # 第二阶段：使用东方财富 klines API（返回正确的OHLC数据）
+            # 第二阶段：新浪 1m（2026-11 TDX / 东财均失效后的主力兜底；只有最近约 8 个交易日）
+            try:
+                from App.codes.downloads.DlSina import sina_1m
+                df_sina = sina_1m(code)
+                if not df_sina.empty:
+                    logger.info(f"新浪 1m 成功获取 {len(df_sina)} 条（{df_sina['date'].dt.date.nunique()} 个交易日）")
+                    show_download('1m', code)
+                    return df_sina
+                logger.warning("新浪 1m 返回空数据，尝试东方财富")
+            except Exception as e:
+                logger.warning(f"新浪 1m 获取失败: {e}")
+
+            # 第三阶段：使用东方财富 klines API（返回正确的OHLC数据）
             logger.info("")
             logger.info("=" * 60)
-            logger.info("第二阶段：使用东方财富 klines API（备用方案）")
+            logger.info("第三阶段：使用东方财富 klines API（备用方案）")
             logger.info("=" * 60)
 
             df = cls._get_klines_data(code, days)

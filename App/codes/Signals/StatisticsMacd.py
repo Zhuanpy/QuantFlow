@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import numpy as np
 import pandas as pd
 from .MacdSignal import calculate_MACD
 
@@ -238,6 +239,21 @@ class StatisticsMACD:
         # 删除'SignalChoice'列为空的行
         drops = data.dropna(subset=[SignalChoice])
 
+        # 预置结束价相关列：下面循环仅在 i>0（第二个信号起）才创建它们，
+        # 若信号数≤1（数据很短/新股只有几天）循环不建列，后面
+        # StartPrice = EndPrice.shift(1) 会因缺列抛 KeyError。先建空列兜底。
+        # 注意 dtype：EndPrice/EndDaily1mVolMax5 是数值(float)；
+        # 而 EndPriceIndex 存的是时间戳索引，必须用 datetime64/NaT——
+        #   · float64 列写 Timestamp 会抛 "Invalid value ... for dtype 'float64'"；
+        #   · object 列的空值是 float nan，下游 `data['date'] < ed_time` 会抛
+        #     "Invalid comparison between datetime64 and float"。
+        # 用 NaT：既能接纳 Timestamp 赋值，未填处又是 NaT（与 date 比较安全，全 False）。
+        for _col in (EndPrice, 'EndDaily1mVolMax5'):
+            if _col not in data.columns:
+                data[_col] = float('nan')
+        if EndPriceIndex not in data.columns:
+            data[EndPriceIndex] = pd.Series(pd.NaT, index=data.index)
+
         for i, index in zip(range(len(drops)), drops.index):
 
             if i > 0:  # 从第二个信号开始处理
@@ -410,9 +426,10 @@ class StatisticsMACD:
             # 筛选出当天的1分钟成交量数据
             select = data1m[(data1m['date'] > st_date) & (data1m['date'] < ed_date)]
 
-            # 计算出最大num个成交量的平均值，并取整
+            # 计算出最大num个成交量的平均值，并取整。
+            # 当天没有 1m（如由新浪 15m 直接补入的日子，见 App/services/m15_patch.py）→ 空值，不报错
             max_volume = select.sort_values(by=['volume'])['volume'].tail(num).mean()
-            return int(max_volume)
+            return int(max_volume) if pd.notna(max_volume) else np.nan
 
         # 找到当天09:45:00的记录，并对其应用find_Daily1mMax函数，分别计算最大1, 5, 15分钟的成交量
         con = data['minute_date'] == pd.to_datetime('09:45:00').time()
@@ -420,8 +437,9 @@ class StatisticsMACD:
         data.loc[con, Daily1mVolMax5] = data.loc[con, 'date'].apply(find_Daily1mMax, args=(5, data1m,))
         data.loc[con, Daily1mVolMax15] = data.loc[con, 'date'].apply(find_Daily1mMax, args=(15, data1m,))
 
-        # 对计算出来的最大成交量进行前向填充，填充空值
-        data[fills] = data[fills].ffill()
+        # 把每天 09:45 算出的值向当天其余 15m 填充。按日分组：09:45 是每天第一根，
+        # 对正常日子等价于原先的全列 ffill；但没有 1m 的日子不会被前一天的值「顺延」成假数据。
+        data[fills] = data.groupby(data['date'].dt.date)[fills].ffill()
 
         return data
 

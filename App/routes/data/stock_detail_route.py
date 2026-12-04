@@ -19,10 +19,12 @@ API：
     GET  /stock/api/<code>/metrics?month=       指标摘要
     GET  /stock/api/<code>/predictions?limit=   预测记录
     GET  /stock/api/<code>/fund_holdings?days=  基金持仓时序
+    GET  /stock/api/<code>/reports?as_of=       分析报告（估值等，脚本入库）
 """
 import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -57,25 +59,85 @@ def _read_period_arg() -> str:
     return p if p in ('15m', '30m', '60m', 'daily') else '15m'
 
 
+def _resolve_stock_code(raw: str) -> str:
+    """把用户输入的标识符规整成股票代码（详情页 / 各 API 都按代码取数）。
+
+    用户可能输入名称（如「恩捷股份」）而非代码（002812）。详情页底层
+    （15m parquet / overview）一律按代码取数，名称会查不到数据。
+    含中文字符时反查 data_stock_info(name→code)，优先个股(sz/sh/bj)。
+    纯代码或查不到时原样返回。
+    """
+    if not raw:
+        return raw
+    raw = raw.strip()
+    if not any('一' <= ch <= '鿿' for ch in raw):
+        return _valid_page_code(raw)
+    try:
+        rows = StockInfo.query.filter_by(name=raw).all()
+        for r in rows:
+            mc = (r.MarketCode or '').lower()
+            if mc.startswith(('sz', 'sh', 'bj')) and r.code:
+                return r.code
+        if rows and rows[0].code:
+            return rows[0].code
+    except Exception:
+        logger.exception(f'按名称反查代码失败: {raw}')
+    return ''   # 中文名查不到 → 按「未选股票」处理
+
+
+_PAGE_CODE_RE = re.compile(r'^(\d{6}|BK\d{4}S?)$')
+
+
+def _valid_page_code(raw: str) -> str:
+    """页面用：只放行 A 股 6 位代码 / 板块 BKxxxx(S)，sz002812 这类带市场前缀的去掉前缀。
+
+    不是代码的一律当「未选股票」——否则像 /stock/reports 在路由未加载时会被
+    /stock/<code> 接住，'reports' 被当代码渲染整页，还会把 ?code=reports 带进各标签链接。
+    """
+    s = raw.strip()
+    m = re.match(r'^(?:sh|sz|bj)(\d{6})$', s, re.I)
+    if m:
+        s = m.group(1)
+    s = s.upper() if s[:2].lower() == 'bk' else s
+    return s if _PAGE_CODE_RE.match(s) else ''
+
+
 @stock_detail_bp.route('/')
 @stock_detail_bp.route('/<code>')
 def stock_detail_page(code: str = None):
     if not code:
         code = (request.args.get('code') or '').strip()
+    code = _resolve_stock_code(code)
     return render_template('data/stock_view.html', stock_code=code,
                            view_mode='after_close', period=_read_period_arg())
 
 
 @stock_detail_bp.route('/live')
 def stock_live_page():
-    code = (request.args.get('code') or '').strip()
+    code = _resolve_stock_code((request.args.get('code') or '').strip())
     return render_template('data/stock_live.html', stock_code=code,
                            period=_read_period_arg())
 
 
+@stock_detail_bp.route('/reports')
+def stock_reports_page():
+    """「📑 分析报告」视角：该股全部估值报告（Claude 分析后入库，见 scripts/Others/save_stock_report.py）。"""
+    code = _resolve_stock_code((request.args.get('code') or '').strip())
+    name = None
+    if code:
+        try:
+            from App.models.data.basic_info import StockInfo
+            info = StockInfo.query.filter_by(code=code).first()
+            name = info.name if info else None
+        except Exception:
+            db.session.rollback()
+    return render_template('data/stock_reports.html', stock_code=code, stock_name=name,
+                           view_mode='reports', period=_read_period_arg())
+
+
 @stock_detail_bp.route('/replay')
 def stock_replay_page():
-    code = (request.args.get('code') or '').strip()
+    code = _resolve_stock_code((request.args.get('code') or '').strip())
     return render_template('data/stock_view.html', stock_code=code,
                            view_mode='replay', period=_read_period_arg())
 
@@ -83,7 +145,7 @@ def stock_replay_page():
 @stock_detail_bp.route('/onemin')
 def stock_onemin_check_page():
     """个股 1 分钟数据完整性检测页（按年份）。静态路径，优先于 /stock/<code>。"""
-    code = (request.args.get('code') or '').strip()
+    code = _resolve_stock_code((request.args.get('code') or '').strip())
     return render_template('data/onemin_check.html', stock_code=code)
 
 
@@ -125,6 +187,29 @@ def _parse_as_of(raw):
 
 
 # ==================== API ====================
+# A股交易费用（估算口径，用于把手续费折进持仓成本）：
+#   券商佣金 万2.5，单笔最低 5 元；过户费 0.001%（双向）；印花税 0.05%（仅卖出）。
+# 当前「浮盈」口径 = 买入费计入成本，卖出费不预扣，故这里只用到买入侧(佣金+过户费)。
+# 指定时间段时的返回上限（根）。区间模式不按 limit 截断，但仍需防止一次吐几万根
+# 把前端画卡死。15m 一年约 4000 根，30000 根 ≈ 7 年，正常复盘区间够用。
+RANGE_MAX_BARS = 30000
+
+COMMISSION_RATE = 0.00025   # 佣金费率
+COMMISSION_MIN = 5.0        # 单笔最低佣金
+TRANSFER_FEE_RATE = 0.00001  # 过户费费率（双向）
+STAMP_TAX_RATE = 0.0005      # 印花税（仅卖出，预留）
+
+
+def _estimate_trade_fee(amount: float, side: str = 'buy') -> float:
+    """按标准费率估算单边交易费用。amount=成交金额，side='buy'/'sell'。"""
+    if not amount or amount <= 0:
+        return 0.0
+    commission = max(amount * COMMISSION_RATE, COMMISSION_MIN)
+    transfer = amount * TRANSFER_FEE_RATE
+    stamp = amount * STAMP_TAX_RATE if side == 'sell' else 0.0
+    return round(commission + transfer + stamp, 2)
+
+
 def _query_trade_info(code: str, latest_close):
     """汇总该股票的交易信息：持仓 / 模式 / 当前状态。
 
@@ -218,6 +303,11 @@ def _query_trade_info(code: str, latest_close):
     info['quantity'] = qty
     info['avg_cost'] = avg_cost
 
+    # 买入手续费估算（佣金+过户费）：折进持仓成本，让浮盈与真实账户对齐
+    buy_amount = (avg_cost * qty) if (avg_cost and qty > 0) else 0.0
+    buy_fee = _estimate_trade_fee(buy_amount, 'buy')
+    info['buy_fee'] = buy_fee
+
     if plan:
         info['active_plan'] = {
             'plan_id': plan.plan_id,
@@ -246,10 +336,12 @@ def _query_trade_info(code: str, latest_close):
         if manual.take_profit_price is not None:
             info['active_plan']['take_profit_price'] = float(manual.take_profit_price)
 
-    # 4) 浮盈/浮亏（持仓 + 有均价 + 有最新价时）
+    # 4) 浮盈/浮亏（持仓 + 有均价 + 有最新价时）：买入费计入成本
+    #    浮盈 = 市值 − (买入金额 + 买入费)；收益率 = 浮盈 / (买入金额 + 买入费)
     if qty > 0 and avg_cost and latest_close:
-        pnl = (float(latest_close) - avg_cost) * qty
-        rate = (float(latest_close) - avg_cost) / avg_cost
+        cost_with_fee = avg_cost * qty + buy_fee
+        pnl = float(latest_close) * qty - cost_with_fee
+        rate = pnl / cost_with_fee if cost_with_fee else 0.0
         info['unrealized_pnl'] = round(pnl, 2)
         info['unrealized_return_rate'] = round(rate, 4)
 
@@ -330,6 +422,37 @@ def _query_boards_and_caps(code: str):
     return boards, total_cap, circ_cap, cap_source
 
 
+def _resolve_stock_name(code, info):
+    """名称兜底：data_stock_info → 板块成分股名单(industry_eastmoney) → 股票池。
+
+    新股/未登记进 data_stock_info 的代码（如 301358）在主表查不到名字，
+    但板块成分股名单/股票池里通常有，回退取用，避免详情页显示「—」。
+    """
+    if info and info.name:
+        return info.name
+    try:
+        with db.engines['quanttradingsystem'].connect() as conn:
+            r = conn.execute(text(
+                "SELECT stock_name FROM industry_eastmoney "
+                "WHERE stock_code = :c AND stock_name IS NOT NULL AND stock_name <> '' "
+                "ORDER BY date DESC LIMIT 1"), {'c': code}).fetchone()
+            if r and r[0]:
+                return r[0]
+    except Exception:
+        logger.debug(f'{code} 板块名单取名失败', exc_info=True)
+    try:
+        from App.models.strategy.StockPool import StockPool
+        p = (StockPool.query
+             .filter(StockPool.stock_code == code, StockPool.stock_name.isnot(None),
+                     StockPool.stock_name != '')
+             .first())
+        if p and p.stock_name:
+            return p.stock_name
+    except Exception:
+        logger.debug(f'{code} 股票池取名失败', exc_info=True)
+    return None
+
+
 @stock_detail_bp.route('/api/<code>/overview', methods=['GET'])
 def api_overview(code):
     """股票基础信息 + 最新价 + 基金持仓数 + 所属板块 + 市值"""
@@ -348,7 +471,7 @@ def api_overview(code):
         'success': True,
         'data': {
             'code': code,
-            'name': info.name if info else None,
+            'name': _resolve_stock_name(code, info),
             'classification': classification.classification if classification else None,
             'es_code': info.EsCode if info else None,
             'market_code': info.MarketCode if info else None,
@@ -548,6 +671,11 @@ def _merge_small_segments(df, seg_bounds, merge_below,
 def api_15m(code):
     """15m K 线数据，可按时间范围过滤。
 
+    取数范围二选一（互斥）：
+    - 不传 start/end：取最近 limit 根（默认 2000）
+    - 传 start 和/或 end：取该时间段内的**全部**根，limit 不再生效；
+      仅在超过 RANGE_MAX_BARS 时截断头部并置 truncated=True
+
     三种视角：
     - 默认（收盘后）：直接读 15m parquet
     - mode=live：把今天的 1m（盘中临时 + 历史归档）重采样成 15m，append 到尾部
@@ -603,18 +731,45 @@ def api_15m(code):
         df = StatisticsMACD.s_CycleAmplitude(df)
         df = StatisticsMACD.s_CycleLength(df)
 
+    # 时间段筛选。start/end 支持 YYYY-MM-DD 或带时分；end 只给日期时含当天整日。
+    # 与 api_15m_rows 的 has_range 语义保持一致。
+    has_range = False
     if start:
-        df = df[df['date'] >= pd.to_datetime(start)]
+        try:
+            df = df[df['date'] >= pd.to_datetime(start)]
+            has_range = True
+        except Exception:
+            logger.warning(f'{code} 15m start 参数无法解析，已忽略: {start}')
     if end:
-        df = df[df['date'] <= pd.to_datetime(end)]
+        try:
+            end_ts = pd.to_datetime(end)
+            if end_ts == end_ts.normalize():      # 只给了日期 → 含当天 23:59:59
+                end_ts = end_ts + pd.Timedelta(hours=23, minutes=59, seconds=59)
+            df = df[df['date'] <= end_ts]
+            has_range = True
+        except Exception:
+            logger.warning(f'{code} 15m end 参数无法解析，已忽略: {end}')
     if as_of_ts is not None:
         df = df[df['date'] <= as_of_ts]
         if df.empty:
             return jsonify({'success': False,
                             'message': f'as_of={as_of_ts.strftime("%Y-%m-%d %H:%M")} 之前无 {period} 数据'}), 404
 
-    # 取最后 limit 行（避免一次返回几万条）
-    df = df.tail(limit).reset_index(drop=True)
+    if has_range and df.empty:
+        return jsonify({'success': False,
+                        'message': f'{start or "最早"} ~ {end or "最新"} 区间内无 {period} 数据'}), 404
+
+    # 指定了时间段 → 返回整段，不再按"最近 limit 根"截断（否则用户选了长区间却
+    # 只拿到尾部 limit 根，图上看不出被截过，是隐性的数据错觉）。
+    # 仍留一个硬上限兜底，防止一次吐几万根把前端画卡死；截断时用 truncated 明示。
+    truncated = False
+    if has_range:
+        if len(df) > RANGE_MAX_BARS:
+            df = df.tail(RANGE_MAX_BARS)
+            truncated = True
+    else:
+        df = df.tail(limit)
+    df = df.reset_index(drop=True)
 
     has_signal = 'Signal' in df.columns
     has_sidx = 'SignalStartIndex' in df.columns
@@ -752,6 +907,8 @@ def api_15m(code):
         'mode': mode if mode in ('live',) else 'after_close',
         'period': period,
         'live_bars': live_bars,
+        'range': has_range,        # True = 按时间段取的整段，未受 limit 截断
+        'truncated': truncated,    # True = 区间太长，被 RANGE_MAX_BARS 截掉了头部
         'data': records,
     })
 
@@ -760,8 +917,8 @@ def api_15m(code):
 def api_1m_refresh(code):
     """盘中拉一次当天的 1m 数据，写到 data/quarters_live/<today>/<code>.parquet。
 
-    前端 live 模式每 15min 调一次。复用现有 download_1m_by_type（pytdx → 东方财富 → selenium
-    三级策略），覆盖式写入临时目录，不污染历史 quarters。
+    前端 live 模式每 15min 调一次。源：新浪盘中 1m（sina_1m_today）→ pytdx，
+    覆盖式写入临时目录，不污染历史 quarters。
 
     返回：
       - written:    本次写入的 1m 根数
@@ -772,27 +929,34 @@ def api_1m_refresh(code):
     if not StockData1m._validate_stock_code(code):
         return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
 
-    try:
-        from App.codes.downloads.DlStockData import download_1m_by_type, StockType
-    except Exception as e:
-        return jsonify({'success': False, 'message': f'下载模块不可用: {e}'}), 500
-
     today = pd.Timestamp.now().normalize()
+    # 源：新浪盘中 1m → pytdx（兜底）。
+    # 不能走 download_1m_by_type：TDX 失效后它落到 sina_1m，而 sina_1m 在 15:05 前会丢掉今天
+    # （防止盘后把半天当整天入库），盘中永远拿不到当天 → 2026-12 live 页盘中一直不更新。
+    # 新浪放前面：TDX 熔断只有 600s，比 15min 轮询短，TDX 在前每次刷新都要白等 ~30s 探服务器。
+    # quarters_live 只是盘中临时数据，收盘后由正式 1m 取代，新浪分钟边界口径差异无妨。
+    df, source = None, None
     try:
-        df, _end = download_1m_by_type(code, days=1, stock_type=StockType.STOCK_1M)
+        from App.codes.downloads.DlSina import sina_1m_today
+        df, source = sina_1m_today(code), 'sina'
     except Exception:
-        logger.exception(f'{code} 1m refresh 下载失败')
-        return jsonify({'success': False, 'message': '下载异常，看后端日志'}), 500
+        logger.warning(f'{code} 1m refresh 新浪失败', exc_info=True)
+    if df is None or df.empty:
+        try:
+            from App.codes.downloads.DlPytdx import download_stock_1m_pytdx
+            df, _end = download_stock_1m_pytdx(code, 1)
+            if df is not None and not df.empty:
+                df = df.copy()
+                df['date'] = pd.to_datetime(df['date'])
+                df = df[df['date'].dt.date == today.date()]
+                source = 'pytdx'
+        except Exception:
+            logger.exception(f'{code} 1m refresh pytdx 失败')
+            return jsonify({'success': False, 'message': '下载异常，看后端日志'}), 500
 
     if df is None or df.empty:
-        return jsonify({'success': False, 'message': '下载结果为空（非交易时段或代码无效）'}), 404
-
-    df = df.copy()
-    df['date'] = pd.to_datetime(df['date'])
-    df = df[df['date'].dt.date == today.date()]
-    if df.empty:
         return jsonify({'success': False,
-                        'message': f'下载到数据但没有今天 {today.date()} 的行（盘前/非交易日？）'}), 404
+                        'message': f'没取到今天 {today.date()} 的 1m（盘前/非交易日/停牌？）'}), 404
 
     df = df.sort_values('date').drop_duplicates(subset=['date']).reset_index(drop=True)
 
@@ -821,6 +985,7 @@ def api_1m_refresh(code):
         'code': code,
         'date': today.strftime('%Y-%m-%d'),
         'written': len(df),
+        'source': source,
         'last_ts': df['date'].iloc[-1].strftime('%Y-%m-%d %H:%M:%S'),
         'bars_15m': bars_15m,
         'path': str(out_path.relative_to(root)).replace('\\', '/'),
@@ -890,6 +1055,211 @@ def api_set_sl_tp(code):
         'stop_loss_price': sl,
         'take_profit_price': tp,
     }})
+
+
+# ===================== 周期预估（trading plan 的前一步）=====================
+# 面板算出来的"预估幅度/目标价"和"预估周期/结束时间"原本刷新即丢；这里把它连同
+# 分位 P、拟合均值σ、段起点价一起存下来，既能当交易计划挂着等触达，也是日后校准
+# 「多周期自动定 P」那张硬编码表的样本。口径见 models/evaluation/CycleForecast.py。
+
+@stock_detail_bp.route('/api/<code>/forecast', methods=['POST'])
+def api_forecast_create(code):
+    """保存一条周期预估。body 见 cycle_forecast_service.create 的字段。"""
+    from App.services.cycle_forecast_service import create
+    body = request.get_json(silent=True) or {}
+    body['stock_code'] = code
+    if not body.get('stock_name'):
+        info = StockInfo.find_stock(code)
+        body['stock_name'] = info.name if info else code
+    try:
+        return jsonify({'success': True, 'data': create(body)})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'{code} 保存周期预估失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/forecasts', methods=['GET'])
+def api_forecast_list(code):
+    """该股票的预估列表（顺带刷新状态、回填已结束段的复盘）+ 当前段信息。"""
+    from App.services.cycle_forecast_service import list_for_stock, current_segment
+    try:
+        limit = max(1, min(100, int(request.args.get('limit', 20))))
+    except (TypeError, ValueError):
+        limit = 20
+    try:
+        seg = current_segment(code)
+        if seg:
+            for k in ('seg_start_at', 'extreme_at', 'last_bar_at'):
+                if seg.get(k):
+                    seg[k] = seg[k].strftime('%Y-%m-%d %H:%M:%S')
+        return jsonify({'success': True, 'data': {
+            'current_segment': seg,
+            'forecasts': list_for_stock(code, limit=limit),
+        }})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'{code} 读取周期预估失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/reports', methods=['GET'])
+def api_stock_reports(code):
+    """该股的分析报告（只读；入库走 scripts/Others/save_stock_report.py）。?as_of= 回放视角截断。"""
+    from App.services.stock_report_service import list_for_stock
+    try:
+        return jsonify({'success': True,
+                        'data': list_for_stock(code, request.args.get('as_of') or None)})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'{code} 读取分析报告失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecast/<int:fc_id>/convert', methods=['POST'])
+def api_forecast_convert(fc_id):
+    """把预估转成 TradePlan（目标价即计划买入价）。"""
+    from App.services.cycle_forecast_service import convert_to_plan
+    body = request.get_json(silent=True) or {}
+    try:
+        qty = int(body.get('quantity') or 100)
+    except (TypeError, ValueError):
+        qty = 100
+    try:
+        data = convert_to_plan(fc_id, quantity=qty,
+                               trade_mode=(body.get('trade_mode') or 'simulate'),
+                               stop_loss_price=body.get('stop_loss_price'),
+                               note=body.get('note'))
+        return jsonify({'success': True, 'data': data})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 404
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'预估 {fc_id} 转交易计划失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecast/<int:fc_id>/cancel', methods=['POST'])
+def api_forecast_cancel(fc_id):
+    """手工作废一条预估（不删，保留为校准样本）。"""
+    from App.services.cycle_forecast_service import cancel
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify({'success': True, 'data': cancel(fc_id, body.get('reason'))})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 404
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'预估 {fc_id} 作废失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/forecasts')
+def forecasts_page():
+    """「我的预估」总表：跨股票汇总 + 分位 P 校准统计。"""
+    return render_template('data/stock_forecasts.html')
+
+
+@stock_detail_bp.route('/api/forecasts/all', methods=['GET'])
+def api_forecasts_all():
+    """跨股票预估列表 + 汇总。
+
+    query: status=open|all|reviewed|<具体状态>, direction=up|down, code=, limit=
+    """
+    from App.services.cycle_forecast_service import list_all
+    status = (request.args.get('status') or 'open').strip()
+    direction = (request.args.get('direction') or '').strip()
+    code = (request.args.get('code') or '').strip()
+    try:
+        limit = max(1, min(1000, int(request.args.get('limit', 300))))
+    except (TypeError, ValueError):
+        limit = 300
+    try:
+        return jsonify({'success': True, 'data': list_all(
+            status_group=status, code=(code or None),
+            direction=(direction or None), limit=limit)})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception('读取预估总表失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecast/<int:fc_id>', methods=['PATCH', 'POST'])
+def api_forecast_update(fc_id):
+    """编辑一条预估：目标价 / 预估结束时间 / 预估长度 / 备注。
+
+    分位 P 不可直接改 —— 目标价是由 P 算出来的，只改 P 会让记录自相矛盾。
+    """
+    from App.services.cycle_forecast_service import update
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify({'success': True, 'data': update(fc_id, body)})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'预估 {fc_id} 编辑失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/volume_context', methods=['GET'])
+def api_volume_context(code):
+    """当前量能状态（个股/板块相对量、振幅与量能分位、是否命中底部放量）。
+
+    给盘中页在**保存预估之前**当参考用 —— 与保存时落库的是同一个采集函数，
+    所以"看到的"和"存下来的"必然一致。
+    """
+    from App.services.forecast_volume_context import collect
+    direction = (request.args.get('direction') or '').strip().lower() or None
+    try:
+        return jsonify({'success': True, 'data': collect(code, direction)})
+    except Exception as e:
+        logger.exception(f'{code} 量能状态读取失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecasts/backfill_volume', methods=['POST'])
+def api_forecast_backfill_volume():
+    """给量能字段为空的老预估回补（用下预估当时的 15m 与分位快照重建）。"""
+    from App.services.cycle_forecast_service import backfill_volume
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify({'success': True,
+                        'data': backfill_volume(force=bool(body.get('force')))})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception('量能回补失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecast/<int:fc_id>/unconvert', methods=['POST'])
+def api_forecast_unconvert(fc_id):
+    """撤销「转计划」，预估退回可编辑状态（原 TradePlan 保留不动）。"""
+    from App.services.cycle_forecast_service import unconvert
+    try:
+        return jsonify({'success': True, 'data': unconvert(fc_id)})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'预估 {fc_id} 撤销转计划失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecast/<int:fc_id>', methods=['DELETE'])
+def api_forecast_delete(fc_id):
+    """彻底删除一条预估（与「作废」不同：作废留样本，删除是真没了）。"""
+    from App.services.cycle_forecast_service import delete
+    try:
+        return jsonify({'success': True, 'data': delete(fc_id)})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 404
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'预估 {fc_id} 删除失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @stock_detail_bp.route('/api/<code>/trades', methods=['GET'])
@@ -964,6 +1334,121 @@ def api_15m_schema(code):
         'total_rows': total,
         'column_count': len(cols),
         'columns': cols,
+    })
+
+
+@stock_detail_bp.route('/api/<code>/15m/rows', methods=['GET'])
+def api_15m_rows(code):
+    """以表格形式分页返回「最近 N 根」15m(或 resample 周期)的原始数据行(全字段)。
+
+    query:
+      limit:     取最近多少根(与 K 线选择一致，默认 1000)
+      page/page_size: 分页(默认 1 / 20)
+      period:    15m / 30m / 60m ...(非 15m 会 resample + 重算信号)
+      as_of:     时光机视角，截断到该时刻
+      mode=live: 拼接当日 1m
+    展示顺序：按时间倒序(最新在最前)。
+    """
+    as_of_ts, err = _parse_as_of(request.args.get('as_of'))
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    mode = (request.args.get('mode') or '').strip().lower()
+    period = (request.args.get('period') or '15m').strip().lower()
+    from App.codes.utils.timeframe_resample import SUPPORTED_PERIODS
+    if period not in SUPPORTED_PERIODS:
+        period = '15m'
+    try:
+        limit = max(10, min(int(request.args.get('limit', 1000)), 30000))
+    except ValueError:
+        limit = 1000
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+    except ValueError:
+        page = 1
+    try:
+        page_size = max(5, min(int(request.args.get('page_size', 20)), 200))
+    except ValueError:
+        page_size = 20
+
+    df = StockData15m.load_15m(code)
+    if df.empty:
+        return jsonify({'success': False, 'message': f'未找到 {code} 的 15m 数据'}), 404
+    df['date'] = pd.to_datetime(df['date'])
+
+    if mode == 'live' and as_of_ts is None:
+        today = pd.Timestamp.now().normalize()
+        df, _ = _append_live_15m(df, code, today)
+
+    if period != '15m':
+        from App.codes.utils.timeframe_resample import resample_15m
+        from App.codes.Signals.MacdSignalV2 import compute_v2_signals_pipeline
+        from App.codes.Signals.StatisticsMacd import StatisticsMACD
+        df = resample_15m(df, period)
+        if df.empty:
+            return jsonify({'success': False, 'message': f'resample 到 {period} 后无数据'}), 404
+        df = compute_v2_signals_pipeline(df, n=7)
+        if 'Daily1mVolMax5' not in df.columns:
+            df['Daily1mVolMax5'] = pd.NA
+        df = StatisticsMACD.s_StartEndIndex(df)
+        df = StatisticsMACD.s_CycleAmplitude(df)
+        df = StatisticsMACD.s_CycleLength(df)
+
+    if as_of_ts is not None:
+        df = df[df['date'] <= as_of_ts]
+
+    # 时间段筛选(可选)：start/end 支持 YYYY-MM-DD 或带时分；end 仅到日期时含当天整日。
+    # 一旦指定时间段，就返回该段内全部行(分页)，不再受"最近 limit 根"限制。
+    has_range = False
+    start_raw = (request.args.get('start') or '').strip()
+    end_raw = (request.args.get('end') or '').strip()
+    if start_raw:
+        try:
+            df = df[df['date'] >= pd.to_datetime(start_raw)]
+            has_range = True
+        except Exception:
+            pass
+    if end_raw:
+        try:
+            end_ts = pd.to_datetime(end_raw)
+            if end_ts == end_ts.normalize():        # 只给了日期 → 含当天 23:59:59
+                end_ts = end_ts + pd.Timedelta(hours=23, minutes=59, seconds=59)
+            df = df[df['date'] <= end_ts]
+            has_range = True
+        except Exception:
+            pass
+
+    if df.empty:
+        return jsonify({'success': True, 'columns': [], 'count': 0, 'range': has_range,
+                        'pagination': {'page': 1, 'total_pages': 1, 'total_items': 0}, 'data': []})
+
+    # 无时间段：取最近 limit 根(与 K 线窗口一致)；有时间段：用整段。再按时间倒序(最新在前)
+    df = df.sort_values('date')
+    if not has_range:
+        df = df.tail(limit)
+    df = df.iloc[::-1].reset_index(drop=True)
+
+    total = len(df)
+    columns = [str(c) for c in df.columns]
+    s = (page - 1) * page_size
+    page_df = df.iloc[s:s + page_size]
+    records = []
+    for _, row in page_df.iterrows():
+        rec = {}
+        for col in columns:
+            val = row[col]
+            if col == 'date' and pd.notna(val):
+                rec[col] = pd.Timestamp(val).strftime('%Y-%m-%d %H:%M')
+            else:
+                rec[col] = _safe_jsonable(val)
+        records.append(rec)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return jsonify({
+        'success': True,
+        'columns': columns,
+        'count': len(records),
+        'range': has_range,
+        'pagination': {'page': page, 'total_pages': total_pages, 'total_items': total},
+        'data': records,
     })
 
 
@@ -1340,10 +1825,9 @@ def api_15m_daily_summary(code):
 
 
 def _list_1m_dates(code: str):
-    """扫描 data/data/quarters 和 data/quarters，返回该股票所有可用 1m 日期"""
+    """扫描 data/quarters，返回该股票所有可用 1m 日期"""
     root = _project_root()
     candidates = [
-        root / 'data' / 'data' / 'quarters',
         root / 'data' / 'quarters',
     ]
     dates = set()
@@ -1399,9 +1883,8 @@ def api_1m(code):
     year = target.year
     root = _project_root()
     candidates = [
-        root / 'data' / 'data' / 'quarters' / str(year) / f'Q{quarter}' / f'{code}.parquet',
         root / 'data' / 'quarters' / str(year) / f'Q{quarter}' / f'{code}.parquet',
-        root / 'data' / 'data' / 'quarters' / str(year) / f'Q{quarter}' / f'{code}.csv',
+        root / 'data' / 'quarters' / str(year) / f'Q{quarter}' / f'{code}.csv',
     ]
     df = None
     for path in candidates:
@@ -1445,7 +1928,7 @@ _ONEMIN_FULL_MIN = 238       # ≥ 此值视为"完整"（容忍个别缺分钟�
 
 def _onemin_quarter_bases():
     root = _project_root()
-    return [root / 'data' / 'data' / 'quarters', root / 'data' / 'quarters']
+    return [root / 'data' / 'quarters']
 
 
 def _onemin_years(code: str):
@@ -1564,6 +2047,70 @@ def api_1m_completeness(code):
     except Exception as e:
         logger.exception('1m 完整性检测失败')
         return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/1m/health', methods=['GET'])
+def api_1m_health(code):
+    """1m 历史数据体检：尾部缺失 / 中间断档 / 不足日 / 跨季度错放（按交易日历）。"""
+    if not StockData1m._validate_stock_code(code):
+        return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
+    from App.services.stock_1m_health import scan, get_status
+    try:
+        return jsonify({'success': True, 'data': scan(code), 'repair': get_status(code)})
+    except Exception as e:
+        logger.exception(f'{code} 1m 体检失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/1m/repair', methods=['POST', 'GET'])
+def api_1m_repair(code):
+    """POST 启动单只 1m 修复（后台）；GET 查进度。"""
+    if not StockData1m._validate_stock_code(code):
+        return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
+    from App.services.stock_1m_health import start_repair, get_status
+    if request.method == 'GET':
+        return jsonify({'success': True, 'status': get_status(code)})
+    from flask import current_app
+    ok, msg = start_repair(current_app._get_current_object(), code)
+    return jsonify({'success': ok, 'message': msg, 'status': get_status(code)}), (200 if ok else 409)
+
+
+@stock_detail_bp.route('/api/<code>/1m/backfill', methods=['GET', 'POST'])
+def api_1m_backfill(code):
+    """补历史 1m（TDX 分笔聚合，最近 3 年）。GET ?start=&end= 覆盖情况 + 进度；POST {start,end} 启动。"""
+    if not StockData1m._validate_stock_code(code):
+        return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
+    from datetime import date as _date
+    from App.services import stock_1m_backfill as bf
+    src = request.args if request.method == 'GET' else (request.get_json(silent=True) or {})
+    try:
+        start = _date.fromisoformat(src['start']) if src.get('start') else None
+        end = _date.fromisoformat(src['end']) if src.get('end') else None
+    except ValueError:
+        return jsonify({'success': False, 'message': '日期格式应为 YYYY-MM-DD'}), 400
+    if request.method == 'GET':
+        if request.args.get('status_only'):
+            return jsonify({'success': True, 'status': bf.get_status(code)})
+        try:
+            return jsonify({'success': True, 'coverage': bf.coverage(code, start, end),
+                            'status': bf.get_status(code)})
+        except Exception as e:
+            logger.exception(f'{code} 补历史覆盖统计失败')
+            return jsonify({'success': False, 'message': str(e)}), 500
+    cov = bf.coverage(code, start, end)            # 用它夹好的区间
+    if cov.get('error'):
+        return jsonify({'success': False, 'message': cov['error']}), 400
+    from flask import current_app
+    ok, msg = bf.start(current_app._get_current_object(), code,
+                       _date.fromisoformat(cov['start']), _date.fromisoformat(cov['end']))
+    return jsonify({'success': ok, 'message': msg, 'status': bf.get_status(code)}), (200 if ok else 409)
+
+
+@stock_detail_bp.route('/api/<code>/1m/backfill/cancel', methods=['POST'])
+def api_1m_backfill_cancel(code):
+    from App.services import stock_1m_backfill as bf
+    ok, msg = bf.cancel(code)
+    return jsonify({'success': ok, 'message': msg})
 
 
 def _list_param_months(code: str):

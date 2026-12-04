@@ -1,12 +1,17 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="download-container">
+<div class="download-container" data-mode="{{ mode }}">
+    <!-- 模式切换：盘后数据下载 / 数据修复（路由参数 ?mode= 区分，共用本页）-->
+    <div class="mode-tabs">
+        <a href="?mode=download" class="mode-tab {% if mode != 'repair' %}active{% endif %}">📥 盘后数据下载</a>
+        <a href="?mode=repair" class="mode-tab {% if mode == 'repair' %}active{% endif %}">🛠 数据修复</a>
+    </div>
     <!-- 顶部标题和按钮 -->
     <div class="download-header-bar">
         <div class="header-left">
-            <h2>盘后数据下载(日K + 1分钟 + 15分钟)</h2>
+            <h2>{% if mode == 'repair' %}数据修复（补落后的 1 分钟数据）{% else %}盘后数据下载(日K + 1分钟 + 15分钟){% endif %}</h2>
             <span id="tradingDayBadge" class="trading-day-badge" title="点击刷新" onclick="checkTradingDay()" style="cursor:pointer;"></span>
-            <div class="days-selector">
+            <div class="days-selector download-only">
                 <label for="downloadDays">下载天数：</label>
                 <select id="downloadDays" class="days-select">
                     <option value="1">最近1天</option>
@@ -16,17 +21,17 @@
                     <option value="5" selected>最近5天</option>
                 </select>
             </div>
-            <label class="force-check" title="勾选后会重置当天已下载成功的记录，重新下载全部股票">
+            <label class="force-check download-only" title="勾选后会重置当天已下载成功的记录，重新下载全部股票">
                 <input type="checkbox" id="forceDownload"> 强制重下
             </label>
         </div>
         <div class="button-group">
-            <button id="startBtn" class="btn btn-primary">开始下载</button>
-            <button id="stopBtn" class="btn btn-danger" disabled>暂停下载</button>
-            <button id="setDateBtn" class="btn btn-warning">设置下载日期</button>
-            <button id="resampleBtn" class="btn btn-success">重新采样</button>
+            <button id="startBtn" class="btn btn-primary download-only">开始下载</button>
+            <button id="stopBtn" class="btn btn-danger download-only" disabled>暂停下载</button>
+            <button id="setDateBtn" class="btn btn-warning download-only">设置下载日期</button>
+            <button id="resampleBtn" class="btn btn-success download-only">重新采样</button>
             <button id="openFolderBtn" class="btn btn-info">打开文件夹</button>
-            <button id="refreshBasicsBtn" class="btn btn-success" onclick="refreshBasics()"
+            <button id="refreshBasicsBtn" class="btn btn-success download-only" onclick="refreshBasics()"
                     title="批量刷新所有 A 股的最新价/PE/PB/总市值/流通市值（盘后跑一次即可，下载完成时也会自动跑）">
                 刷新基本面
             </button>
@@ -42,8 +47,13 @@
         <div class="left-panel">
             <!-- 统计数据 -->
             <div class="panel-card">
-                <h3>下载统计</h3>
-                <div class="stats-grid">
+                <h3>{% if mode == 'repair' %}🛠 待修复统计{% else %}下载统计{% endif %}
+                    <span style="font-size:.72rem;font-weight:400;color:#6b7280;">
+                        {% if mode == 'repair' %}范围：全市场·仅落后(end_date &lt; 最新交易日){% else %}范围：股票池{% endif %}
+                    </span>
+                </h3>
+                <!-- 下载页：下载状态统计 -->
+                <div class="stats-grid download-only">
                     <div class="stat-item">
                         <div class="stat-number stat-total" id="totalCount">-</div>
                         <div class="stat-label">总股票数</div>
@@ -51,6 +61,7 @@
                     <div class="stat-item">
                         <div class="stat-number stat-pending" id="pendingCount">-</div>
                         <div class="stat-label">等待下载</div>
+                        <div class="stat-sub" id="pendingBreakdown" title="日常「开始下载」只处理股票池；非池板块成分股靠「数据修复」里的「一键修复（按页下载）」补"></div>
                     </div>
                     <div class="stat-item">
                         <div class="stat-number stat-success" id="successCount">-</div>
@@ -65,6 +76,35 @@
                         <div class="stat-label">正在下载</div>
                     </div>
                 </div>
+                <!-- 修复页：按落后程度分档（比下载状态更能反映“欠多少、欠多狠”）-->
+                <div class="stats-grid stats-repair repair-only">
+                    <div class="stat-item">
+                        <div class="stat-number stat-total" id="repairTotal">-</div>
+                        <div class="stat-label">待修复</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-number stat-success" id="lagLe7">-</div>
+                        <div class="stat-label">落后≤7天</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-number stat-pending" id="lag830">-</div>
+                        <div class="stat-label">落后8-30天</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-number stat-failed" id="lagGt30">-</div>
+                        <div class="stat-label">严重&gt;30天</div>
+                    </div>
+                    <div class="stat-item stat-wide" title="当前筛选范围内，结束日期最早的那一条（欠得最狠的）">
+                        <div class="stat-label">最落后日期</div>
+                        <div class="stat-number stat-total" id="oldestEnd">-</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 修复进度（数据修复页专属；从工具栏移到此处，避免挤压按钮） -->
+            <div class="panel-card repair-only">
+                <h3>🛠 修复进度</h3>
+                <div id="staleRepairStatus" style="font-size:.8rem;color:#374151;line-height:1.7;word-break:break-word;">尚未开始（点右侧「一键修复（按页下载）」启动）</div>
             </div>
 
             <!-- 进度信息 -->
@@ -110,8 +150,8 @@
                 </div>
             </div>
 
-            <!-- 今日数据状态 -->
-            <div class="panel-card task-status-card">
+            <!-- 今日数据状态（日常下载流水线专属） -->
+            <div class="panel-card task-status-card download-only">
                 <h3>今日数据状态 <span id="taskDate" class="task-date"></span></h3>
                 <div class="task-grid" id="taskGrid">
                     <div class="task-row">
@@ -174,56 +214,82 @@
                     <div class="pending-header all-records-toolbar">
                         <div class="all-records-filters">
                             <input type="text" id="allSearchInput" class="all-search"
-                                   placeholder="按代码搜索..." onkeydown="if(event.key==='Enter')loadAllRecords(1)">
-                            <select id="allCodeTypeFilter" class="all-status-select" onchange="loadAllRecords(1)">
-                                <option value="stock" selected>个股</option>
+                                   placeholder="按代码搜索..." onkeydown="if(event.key==='Enter')refreshAllAndStats()">
+                            <select id="allCodeTypeFilter" class="all-status-select" onchange="refreshAllAndStats()">
+                                <option value="" selected>全部</option>
+                                <option value="stock">个股</option>
                                 <option value="board">板块</option>
-                                <option value="">全部</option>
                             </select>
-                            <select id="allStatusFilter" class="all-status-select" onchange="loadAllRecords(1)">
-                                <option value="">全部状态</option>
-                                <option value="pending">pending</option>
+                            <select id="allStatusFilter" class="all-status-select" onchange="loadAllRecords(1)"
+                                    title="{% if mode == 'repair' %}按修复状态筛选{% else %}按下载状态筛选{% endif %}">
+                                <option value="">{% if mode == 'repair' %}全部修复状态{% else %}全部状态{% endif %}</option>
+                                <option value="pending">pending{% if mode == 'repair' %}（排队中/可续修）{% endif %}</option>
                                 <option value="processing">processing</option>
                                 <option value="success">success</option>
                                 <option value="failed">failed</option>
+                                {% if mode == 'repair' %}<option value="skipped">skipped（已最新，无需修）</option>{% endif %}
                             </select>
-                            <button class="btn-small" onclick="loadAllRecords(1)">查询</button>
-                        </div>
-                        <div class="pending-pagination">
-                            <span id="allInfo">加载中...</span>
-                            <select id="allPerPage" class="all-status-select" onchange="loadAllRecords(1)">
-                                <option value="20" selected>20/页</option>
-                                <option value="50">50/页</option>
-                                <option value="100">100/页</option>
+                            <select id="allSortSel" class="all-status-select" onchange="loadAllRecords(1)" title="排序方式">
+                                <option value="updated_at:desc" selected>排序:更新时间</option>
+                                <option value="end_date:asc">结束日期 ↑(旧→新/找落后)</option>
+                                <option value="end_date:desc">结束日期 ↓(新→旧)</option>
                             </select>
-                            <button id="allPrevBtn" class="btn-small" onclick="loadAllRecords(currentAllPage - 1)" disabled>上一页</button>
-                            <span id="allPageInfo">第 1 页</span>
-                            <button id="allNextBtn" class="btn-small" onclick="loadAllRecords(currentAllPage + 1)" disabled>下一页</button>
+                            <label style="font-size:.75rem;color:#6b7280;display:inline-flex;align-items:center;gap:2px;" title="只看结束日期早于/等于此日的记录(找落后股票)">结束≤
+                                <input type="date" id="allEndBefore" class="all-status-select" onchange="refreshAllAndStats()">
+                            </label>
+                            <label style="font-size:.75rem;color:#6b7280;display:inline-flex;align-items:center;gap:2px;" title="只看结束日期 ≥ 此日的记录（例：≥2026-05-22，挑出落后但没落后太多、可修复的；配合「结束≤」可框出区间）">结束≥
+                                <input type="date" id="allEndAfter" class="all-status-select" onchange="refreshAllAndStats()">
+                            </label>
+                            <label class="repair-only" style="font-size:.75rem;color:#6b7280;display:inline-flex;align-items:center;gap:3px;" title="勾选=只看结束日期落后于最新交易日的记录（修复口径，与一键修复一致）；取消=按日期区间看全部记录（含已到最新交易日的）">
+                                <input type="checkbox" id="allStaleOnly" checked onchange="refreshAllAndStats()">只看落后
+                            </label>
+                            <button class="btn-small" onclick="refreshAllAndStats()">查询</button>
+                            <button class="btn-small" style="background:#6b7280;" onclick="resetAllFilters()" title="清空搜索/状态/排序/结束日期等全部筛选">重置</button>
+                            <button class="btn-small repair-only" style="background:#7c3aed;" onclick="repairByPage()"
+                                    title="一键修复：按当前全部筛选条件(搜索/个股板块/修复状态/只看落后/结束日期区间)取出清单——所见即所修。先把整批标成 pending(排队中)，再按每页条数逐批下载，列表实时显示 pending→processing→success/failed/skipped。中途可停；没修完的仍是 pending，下次把「修复状态」筛成 pending 再点本按钮即可续修。">🛠 一键修复（按页下载）</button>
+                            <button id="byPageStop" class="btn-small repair-only" style="background:#dc2626;display:none;" onclick="stopRepairByPage()">停止</button>
+                            <button id="ignoreBtn" class="btn-small repair-only" style="background:#475569;" onclick="ignoreSelected()" disabled
+                                    title="不再跟踪：把勾选的股票标成「忽略」，之后不再出现在下载/修复列表，一键修复和盘后下载也会跳过它（适合长期停牌、实际已退市的 *ST 股）">🚫 不再跟踪<span id="ignoreCount"></span></button>
                         </div>
                     </div>
                     <div class="records-table-wrap">
                         <table class="records-table">
                             <thead>
                                 <tr>
+                                    <th class="repair-only sel-col"><input type="checkbox" id="selAll" onchange="toggleSelAll(this.checked)" title="全选本页"></th>
                                     <th>ID</th>
                                     <th>代码</th>
                                     <th>名称</th>
-                                    <th>状态</th>
+                                    {# 状态/进度/时间/错误四列按页面模式切换：下载页看 download_*，修复页看 repair_* #}
+                                    <th title="{% if mode == 'repair' %}数据修复流程的状态，与盘后下载状态各记各的{% else %}盘后数据下载流程的状态{% endif %}">{% if mode == 'repair' %}修复状态{% else %}状态{% endif %}</th>
                                     <th>进度</th>
                                     <th>起始日期</th>
                                     <th>结束日期</th>
                                     <th>记录日期</th>
-                                    <th>总数</th>
-                                    <th>已下载</th>
-                                    <th>最后下载</th>
+                                    {# 原「总数/已下载」两列已移除：total_records 全库恒为 0，从没有生产代码写过；
+                                       downloaded_records 只有盘后下载写，且写的是「本次抓了几根」(1200/240/800)
+                                       而非累计量，列名叫"已下载"却和实际数据量差两个数量级，比空着更误导。 #}
+                                    <th>{% if mode == 'repair' %}最后修复{% else %}最后下载{% endif %}</th>
                                     <th>更新时间</th>
-                                    <th>错误信息</th>
+                                    <th>{% if mode == 'repair' %}修复错误{% else %}错误信息{% endif %}</th>
                                 </tr>
                             </thead>
                             <tbody id="allRecordsBody">
-                                <tr><td colspan="13" class="empty-message">加载中...</td></tr>
+                                <tr><td colspan="12" class="empty-message">加载中...</td></tr>
                             </tbody>
                         </table>
+                    </div>
+                    <!-- 分页放表格下方：翻页是「看完这页之后」的动作，手和视线都已经在底部了 -->
+                    <div class="pending-pagination pagination-bottom">
+                        <span id="allInfo">加载中...</span>
+                        <select id="allPerPage" class="all-status-select" onchange="loadAllRecords(1)">
+                            <option value="20">20/页</option>
+                            <option value="50" selected>50/页</option>
+                            <option value="100">100/页</option>
+                        </select>
+                        <button id="allPrevBtn" class="btn-small" onclick="loadAllRecords(currentAllPage - 1)" disabled>上一页</button>
+                        <span id="allPageInfo">第 1 页</span>
+                        <button id="allNextBtn" class="btn-small" onclick="loadAllRecords(currentAllPage + 1)" disabled>下一页</button>
                     </div>
                 </div>
 
@@ -247,12 +313,61 @@
     </div>
 </div>
 
+<!-- 错误详情弹窗：列表里错误只显示一行，点开在这里看全文 -->
+<div class="err-modal" id="errModal" onclick="if(event.target===this)closeErrModal()">
+    <div class="err-modal-box">
+        <div class="err-modal-head">
+            <span id="errModalTitle">错误详情</span>
+            <button class="err-modal-close" onclick="closeErrModal()" title="关闭 (Esc)">&times;</button>
+        </div>
+        <div class="err-modal-body" id="errModalBody"></div>
+        <div class="err-modal-foot">
+            <button class="btn-small" style="background:#6b7280;" onclick="copyErrDetail()">复制</button>
+            <button class="btn-small" onclick="closeErrModal()">关闭</button>
+        </div>
+    </div>
+</div>
+
 <style>
 .download-container {
     max-width: 1800px;
     margin: 0 auto;
     padding: 1rem;
 }
+
+/* 模式切换标签（盘后数据下载 / 数据修复） */
+.mode-tabs {
+    display: flex;
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+}
+.mode-tabs .mode-tab {
+    padding: 0.45rem 1.1rem;
+    border-radius: 0.5rem 0.5rem 0 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-decoration: none;
+    color: var(--text-secondary);
+    background: var(--background-color, #f3f4f6);
+    border: 1px solid transparent;
+}
+.mode-tabs .mode-tab.active {
+    color: var(--primary-color);
+    background: var(--card-background, #fff);
+    border-color: #e5e7eb;
+    border-bottom-color: var(--card-background, #fff);
+    box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.05));
+}
+.mode-tabs .mode-tab:hover { color: var(--primary-color); }
+
+/* 按模式显隐：数据修复模式隐藏下载专属控件；盘后下载模式隐藏修复专属控件 */
+.download-container[data-mode="repair"] .download-only { display: none !important; }
+.download-container[data-mode="download"] .repair-only { display: none !important; }
+.records-table .sel-col { width: 28px; text-align: center; }
+.records-table .sel-col input { cursor: pointer; }
+#ignoreBtn:disabled { opacity: .45; cursor: not-allowed; }
+.all-records-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.all-records-filters .btn-small, .all-records-filters label { white-space: nowrap; }
 
 /* 顶部标题栏 */
 .download-header-bar {
@@ -330,7 +445,8 @@
     display: grid;
     grid-template-columns: 420px 1fr;
     gap: 1rem;
-    align-items: start;
+    /* stretch：右侧详情卡片跟左侧面板等高，表格区域吃掉多出来的高度 */
+    align-items: stretch;
 }
 
 /* 左侧面板 */
@@ -343,6 +459,8 @@
 /* 右侧面板 */
 .right-panel {
     min-height: 500px;
+    display: flex;
+    flex-direction: column;
 }
 
 /* 通用卡片样式 */
@@ -488,11 +606,39 @@
     font-weight: 500;
 }
 
+.stat-sub {
+    font-size: 0.62rem;
+    color: var(--text-secondary);
+    margin-top: 0.15rem;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
 .stat-total { color: var(--primary-color); }
 .stat-pending { color: var(--warning-color); }
 .stat-success { color: var(--success-color); }
 .stat-failed { color: #dc2626; }
 .stat-processing { color: #0891b2; }
+
+/* 修复页统计：左栏 420px 分 5 列后每格净宽只有 ~63px，「最落后日期」要放 2025-01-10
+   这种 10 字符值必定溢出。改成 4 个计数卡一行 + 日期独占整行的横条。 */
+.stats-grid.stats-repair {
+    grid-template-columns: repeat(4, 1fr);
+}
+.stats-grid .stat-wide {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.5rem;
+}
+.stats-grid .stat-wide .stat-number {
+    display: inline;
+    margin-bottom: 0;
+    font-size: 1rem;
+    font-variant-numeric: tabular-nums;
+}
 
 /* 状态网格 */
 .status-grid {
@@ -655,12 +801,13 @@
     display: none;
     flex: 1;
     min-height: 350px;
-    max-height: calc(100vh - 300px);
     overflow-y: auto;
 }
 
 .tab-content.active {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;   /* 允许内部表格区自己滚动，而不是把卡片撑高 */
 }
 
 .stock-list {
@@ -786,7 +933,9 @@
 }
 
 .records-table-wrap {
-    overflow-x: auto;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;   /* 表格自己滚，高度跟着卡片（=左侧面板）撑满 */
     padding: 0.25rem 0;
 }
 
@@ -830,14 +979,82 @@
     background-color: #eef2ff;
 }
 
+/* 错误列：强制单行截断。修复失败原因动辄上百字（含缺口日期区间），换行显示会把整行
+   撑成三四行高，一屏看不了几条记录。截成一行 + 省略号，点开弹窗看全文。 */
 .records-table td.err-cell {
     max-width: 260px;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
     color: #b91c1c;
-    white-space: normal;
-    word-break: break-all;
 }
+.records-table td.err-cell.has-err {
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-underline-offset: 2px;
+}
+.records-table td.err-cell.has-err:hover {
+    background-color: #fef2f2;
+    color: #7f1d1d;
+}
+
+/* 错误详情弹窗 */
+.err-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: rgba(17, 24, 39, .5);
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+.err-modal.open { display: flex; }
+.err-modal-box {
+    background: #fff;
+    border-radius: .5rem;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, .25);
+    width: min(760px, 100%);
+    max-height: 80vh;
+    display: flex;
+    flex-direction: column;
+}
+.err-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .75rem 1rem;
+    border-bottom: 1px solid #e5e7eb;
+    font-weight: 600;
+    font-size: .9rem;
+}
+.err-modal-body {
+    padding: 1rem;
+    overflow: auto;
+    font-size: .82rem;
+    line-height: 1.7;
+    color: #7f1d1d;
+    white-space: pre-wrap;      /* 弹窗里才允许换行，要看全文 */
+    word-break: break-word;
+}
+.err-modal-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: .5rem;
+    padding: .6rem 1rem;
+    border-top: 1px solid #e5e7eb;
+}
+.err-modal-close {
+    background: none;
+    border: none;
+    font-size: 1.3rem;
+    line-height: 1;
+    cursor: pointer;
+    color: #6b7280;
+}
+.err-modal-close:hover { color: #111827; }
 
 .rec-badge {
     display: inline-block;
@@ -852,6 +1069,8 @@
 .rec-badge.failed { background-color: #dc2626; }
 .rec-badge.pending { background-color: #f59e0b; }
 .rec-badge.processing { background-color: #2563eb; }
+/* skipped：预筛判定「本地已最新、没活干」，跑都没跑。灰色，和真修过的 success 区分开 */
+.rec-badge.skipped { background-color: #94a3b8; }
 
 .pending-header {
     display: flex;
@@ -868,6 +1087,23 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
+}
+
+/* 表格下方的分页条：原来挤在筛选行右侧，现在独占一行，右对齐并与表格拉开距离 */
+.pending-pagination.pagination-bottom {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+    padding: 0.5rem 0.75rem;
+    background-color: var(--background-color);
+    border-radius: 0.375rem;
+    font-size: 0.85rem;
+}
+/* 「共 N 条记录」推到最左，翻页控件留在右侧 */
+.pending-pagination.pagination-bottom #allInfo {
+    margin-right: auto;
+    color: var(--text-secondary, #6b7280);
 }
 
 .btn-small {
@@ -1097,6 +1333,19 @@
 .trading-day-badge.loading { background: #f3f4f6; color: #6b7280; }
 </style>
 <script>
+// 页面口径：盘后下载(mode=download)只看股票池；数据修复(mode=repair)看全市场
+const PAGE_MODE = "{{ mode }}";
+const RECORD_SCOPE = PAGE_MODE === 'repair' ? 'all' : 'pool';
+// 数据修复页默认只加载「落后」记录(end_date < 最新交易日)，与一键修复口径一致
+const STALE_ONLY = PAGE_MODE === 'repair';
+// 但「只看落后」可由用户取消：否则它会和「结束≥」日期筛选打架——end_date 已到最新交易日的
+// 记录被无声剔除，选 结束≥2026-08-01 会返回 0 条，而下载页同样条件有几百条。
+function staleOnlyOn() {
+    if (!STALE_ONLY) return false;
+    const el = document.getElementById('allStaleOnly');
+    return el ? el.checked : true;
+}
+
 // 手动批量刷新基本面（最新价/PE/PB/总市值等）
 async function refreshBasics() {
     const btn = document.getElementById('refreshBasicsBtn');
@@ -1218,29 +1467,116 @@ function showTab(tabName) {
     }
 }
 
+// 重置「全部记录」的所有筛选条件（恢复默认），并重新查询
+function resetAllFilters() {
+    document.getElementById('allSearchInput').value = '';
+    document.getElementById('allCodeTypeFilter').value = '';
+    document.getElementById('allStatusFilter').value = '';
+    // 修复页默认「最落后优先」，下载页默认「更新时间」
+    document.getElementById('allSortSel').value = STALE_ONLY ? 'end_date:asc' : 'updated_at:desc';
+    document.getElementById('allEndBefore').value = '';
+    document.getElementById('allEndAfter').value = '';
+    const _stale = document.getElementById('allStaleOnly');
+    if (_stale) _stale.checked = true;
+    loadAllRecords(1);
+    updateStatistics();
+}
+
 // 加载全部 RecordStockMinute 记录（完整字段，支持搜索/状态筛选/分页）
+// 筛选变化时：列表 + 左侧统计一起刷新（统计与列表同口径）
+function refreshAllAndStats() {
+    loadAllRecords(1);
+    updateStatistics();
+}
+
+// ===== 筛选状态 ↔ 地址栏 =====
+// 「下载详情」的筛选条件全部同步进 URL：刷新/收藏/把链接发给别人，看到的都是同一份视图。
+// 不加这个的话地址栏永远只有 ?mode=repair，光看 URL 说不清当时筛的是什么。
+// 只写非默认值，URL 才不会一长串。
+const FILTER_URL_KEYS = [
+    ['q', 'allSearchInput', ''],
+    ['code_type', 'allCodeTypeFilter', ''],
+    ['status', 'allStatusFilter', ''],
+    ['sort', 'allSortSel', null],          // null = 默认值按页面模式算
+    ['end_before', 'allEndBefore', ''],
+    ['end_after', 'allEndAfter', ''],
+    ['per_page', 'allPerPage', '50'],
+];
+
+function _defaultSort() {
+    return STALE_ONLY ? 'end_date:asc' : 'updated_at:desc';
+}
+
+function syncFiltersToUrl() {
+    const p = new URLSearchParams();
+    p.set('mode', PAGE_MODE);
+    for (const [key, id, dflt] of FILTER_URL_KEYS) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        const v = (el.value || '').trim();
+        const d = (dflt === null) ? _defaultSort() : dflt;
+        if (v && v !== d) p.set(key, v);
+    }
+    // 「只看落后」默认勾上，只在被取消时才写进 URL
+    if (STALE_ONLY && !staleOnlyOn()) p.set('stale_only', '0');
+    if (currentAllPage > 1) p.set('page', String(currentAllPage));
+    history.replaceState(null, '', location.pathname + '?' + p.toString());
+}
+
+// 从 URL 还原筛选，返回要加载的页码。在页面模式默认值设好之后调用（URL 优先级更高）。
+function applyFiltersFromUrl() {
+    const p = new URLSearchParams(location.search);
+    for (const [key, id] of FILTER_URL_KEYS) {
+        const el = document.getElementById(id);
+        if (el && p.has(key)) el.value = p.get(key);
+    }
+    const st = document.getElementById('allStaleOnly');
+    if (st && p.get('stale_only') === '0') st.checked = false;
+    const pg = parseInt(p.get('page') || '1', 10);
+    return (pg > 0 ? pg : 1);
+}
+
+// 把「下载详情」当前的全部筛选条件拼成查询串。列表和「一键修复」共用它，
+// 保证所见即所修——以前修复按钮只认 结束≤/结束≥ 两个日期，搜索/个股板块/状态筛选全被忽略，
+// 于是页面上看到的清单和实际会修的清单能对不上。
+function buildAllRecordsParams() {
+    const search = (document.getElementById('allSearchInput').value || '').trim();
+    const status = document.getElementById('allStatusFilter').value || '';
+    const codeType = document.getElementById('allCodeTypeFilter').value || '';
+    const [sortBy, sortOrder] = (document.getElementById('allSortSel').value || 'updated_at:desc').split(':');
+    const endBefore = document.getElementById('allEndBefore').value || '';
+    const endAfter = document.getElementById('allEndAfter').value || '';
+    const params = new URLSearchParams({ scope: RECORD_SCOPE });
+    if (staleOnlyOn()) params.set('stale_only', '1');
+    if (search) params.set('search', search);
+    // 状态筛选跟着页面模式走：修复页筛 repair_status，下载页筛 download_status
+    if (status) { params.set('status', status); if (PAGE_MODE === 'repair') params.set('status_of', 'repair'); }
+    if (codeType) params.set('code_type', codeType);
+    if (sortBy) params.set('sort', sortBy);
+    if (sortOrder) params.set('order', sortOrder);
+    if (endBefore) params.set('end_before', endBefore);
+    if (endAfter) params.set('end_after', endAfter);
+    return params;
+}
+
 function loadAllRecords(page = 1) {
     if (page < 1) page = 1;
     if (page > totalAllPages && totalAllPages > 0) page = totalAllPages;
     currentAllPage = page;
+    syncFiltersToUrl();     // 每次查询都把当前筛选写回地址栏
 
-    const search = (document.getElementById('allSearchInput').value || '').trim();
-    const status = document.getElementById('allStatusFilter').value || '';
-    const codeType = document.getElementById('allCodeTypeFilter').value || '';
-    const perPage = document.getElementById('allPerPage').value || '20';
-    const params = new URLSearchParams({ page: page, per_page: perPage });
-    if (search) params.set('search', search);
-    if (status) params.set('status', status);
-    if (codeType) params.set('code_type', codeType);
+    const params = buildAllRecordsParams();
+    params.set('page', page);
+    params.set('per_page', document.getElementById('allPerPage').value || '20');
 
     const body = document.getElementById('allRecordsBody');
-    body.innerHTML = '<tr><td colspan="13" class="empty-message">加载中...</td></tr>';
+    body.innerHTML = '<tr><td colspan="12" class="empty-message">加载中...</td></tr>';
 
-    fetch(`{{ url_for("download_data_bp.api_get_download_records") }}?${params.toString()}`)
+    return fetch(`{{ url_for("download_data_bp.api_get_download_records") }}?${params.toString()}`)
         .then(res => res.json())
         .then(data => {
             if (data.error) {
-                body.innerHTML = `<tr><td colspan="13" class="empty-message">加载失败: ${data.error}</td></tr>`;
+                body.innerHTML = `<tr><td colspan="12" class="empty-message">加载失败: ${data.error}</td></tr>`;
                 return;
             }
             const records = data.records || [];
@@ -1252,7 +1588,7 @@ function loadAllRecords(page = 1) {
         })
         .catch(error => {
             console.error('获取全部记录失败:', error);
-            body.innerHTML = `<tr><td colspan="13" class="empty-message">加载失败: ${error.message}</td></tr>`;
+            body.innerHTML = `<tr><td colspan="12" class="empty-message">加载失败: ${error.message}</td></tr>`;
         });
 }
 
@@ -1262,18 +1598,65 @@ function escapeHtml(s) {
         .replace(/"/g, '&quot;');
 }
 
+// ===== 错误详情弹窗 =====
+function showErrDetail(id) {
+    const d = _errDetails[id];
+    if (!d) return;
+    document.getElementById('errModalTitle').textContent =
+        `${d.code}${d.name ? ' ' + d.name : ''}　${PAGE_MODE === 'repair' ? '修复' : '下载'}错误（${d.status}）`;
+    document.getElementById('errModalBody').textContent = d.text;   // textContent：不解析 HTML
+    document.getElementById('errModal').classList.add('open');
+}
+
+function closeErrModal() {
+    document.getElementById('errModal').classList.remove('open');
+}
+
+function copyErrDetail() {
+    const t = document.getElementById('errModalBody').textContent || '';
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(t).catch(() => {});
+    } else {
+        // 非 https / 老浏览器没有 clipboard API，退回选中让用户自己 Ctrl+C
+        const r = document.createRange();
+        r.selectNodeContents(document.getElementById('errModalBody'));
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+    }
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeErrModal();
+});
+
+// 当前页每条记录的完整错误文本，按 record id 存。
+// 不把原文塞进 onclick 参数：错误里带引号/换行/中文括号，拼进 HTML 属性极易被截断或引号打架。
+let _errDetails = {};
+
 function renderAllRecords(records) {
     const body = document.getElementById('allRecordsBody');
+    _errDetails = {};
     if (!records.length) {
-        body.innerHTML = '<tr><td colspan="13" class="empty-message">暂无记录</td></tr>';
+        body.innerHTML = '<tr><td colspan="12" class="empty-message">暂无记录</td></tr>';
+        updateIgnoreBtn();
         return;
     }
+    // 修复页读 repair_*，下载页读 download_*：两条流水线的状态各记各的，互不覆盖
+    const isRepair = PAGE_MODE === 'repair';
     body.innerHTML = records.map(r => {
-        const st = r.download_status || '-';
-        const badgeCls = ['success', 'failed', 'pending', 'processing'].includes(st) ? st : '';
-        const prog = (r.download_progress != null) ? r.download_progress + '%' : '-';
-        const err = r.error_message ? escapeHtml(r.error_message) : '';
+        const st = (isRepair ? r.repair_status : r.download_status) || '-';
+        const badgeCls = ['success', 'failed', 'pending', 'processing', 'skipped'].includes(st) ? st : '';
+        const rawProg = isRepair ? r.repair_progress : r.download_progress;
+        const prog = (rawProg != null) ? rawProg + '%' : '-';
+        const rawErr = isRepair ? r.repair_error : r.error_message;
+        const err = rawErr ? escapeHtml(rawErr) : '';
+        if (rawErr) {
+            _errDetails[r.id] = { code: r.stock_code, name: r.stock_name || '', status: st, text: rawErr };
+        }
+        const opTime = (isRepair ? r.repair_time : r.last_download_time) || '-';
         return `<tr>
+            <td class="repair-only sel-col"><input type="checkbox" class="rec-sel" value="${r.id}" onchange="updateIgnoreBtn()"></td>
             <td>${r.id}</td>
             <td class="stock-code">${escapeHtml(r.stock_code)}</td>
             <td class="name-cell" title="点击查看数据详情"
@@ -1283,13 +1666,56 @@ function renderAllRecords(records) {
             <td>${r.start_date || '-'}</td>
             <td>${r.end_date || '-'}</td>
             <td>${r.record_date || '-'}</td>
-            <td>${r.total_records != null ? r.total_records : '-'}</td>
-            <td>${r.downloaded_records != null ? r.downloaded_records : '-'}</td>
-            <td>${r.last_download_time || '-'}</td>
+            <td>${opTime}</td>
             <td>${r.updated_at || '-'}</td>
-            <td class="err-cell" title="${err}">${err}</td>
+            <td class="err-cell${rawErr ? ' has-err' : ''}"
+                title="${rawErr ? '点击查看完整错误' : ''}"
+                ${rawErr ? `onclick="showErrDetail(${r.id})"` : ''}>${err}</td>
         </tr>`;
     }).join('');
+    updateIgnoreBtn();
+}
+
+// ---- 不再跟踪（勾选 → 标忽略 end_date=record_date=2050-01-01）----
+function _selectedRecs() {
+    return [...document.querySelectorAll('#allRecordsBody .rec-sel:checked')];
+}
+function updateIgnoreBtn() {
+    const sel = _selectedRecs(), all = document.querySelectorAll('#allRecordsBody .rec-sel');
+    const btn = document.getElementById('ignoreBtn');
+    if (btn) btn.disabled = !sel.length;
+    const cnt = document.getElementById('ignoreCount');
+    if (cnt) cnt.textContent = sel.length ? `（${sel.length}）` : '';
+    const sa = document.getElementById('selAll');
+    if (sa) { sa.checked = all.length > 0 && sel.length === all.length; sa.indeterminate = sel.length > 0 && sel.length < all.length; }
+}
+function toggleSelAll(on) {
+    document.querySelectorAll('#allRecordsBody .rec-sel').forEach(c => { c.checked = on; });
+    updateIgnoreBtn();
+}
+async function ignoreSelected() {
+    const sel = _selectedRecs();
+    if (!sel.length) return;
+    const names = sel.map(c => {
+        const tr = c.closest('tr');
+        return `${tr.querySelector('.stock-code').textContent} ${tr.querySelector('.name-cell').textContent}`;
+    });
+    const NL = '\n';
+    const preview = names.slice(0, 15).join(NL) + (names.length > 15 ? `${NL}… 共 ${names.length} 只` : '');
+    if (!confirm(`确定不再跟踪以下 ${names.length} 只股票？${NL}${NL}${preview}${NL}${NL}之后它们不再出现在下载/修复列表，一键修复和盘后下载也会跳过。`)) return;
+    try {
+        const resp = await fetch('/api/download_records/ignore', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: sel.map(c => +c.value) }),
+        });
+        if (resp.status === 404) { alert('移除失败：服务端还没有这个接口（/api/download_records/ignore），请重启 Flask 服务后再试'); return; }
+        const d = await resp.json().catch(() => ({ success: false, message: `HTTP ${resp.status}，服务端返回的不是 JSON` }));
+        if (!d.success) { alert('移除失败：' + (d.message || resp.status)); return; }
+        alert(d.message);
+        refreshAllAndStats();
+    } catch (e) {
+        alert('移除失败：' + e);
+    }
 }
 
 function updateAllPagination() {
@@ -1299,6 +1725,135 @@ function updateAllPagination() {
     document.getElementById('allPrevBtn').disabled = currentAllPage <= 1;
     document.getElementById('allNextBtn').disabled = currentAllPage >= totalAllPages;
 }
+
+// 页面载入时若已有修复在后台跑（如别处触发）：只显示进度文字，不每秒重载列表（避免页面跳动）
+let _staleTimer = null;
+function pollStaleRepair() {
+    const st = document.getElementById('staleRepairStatus');
+    clearInterval(_staleTimer);
+    _staleTimer = setInterval(async () => {
+        const j = await fetch('/board_data/api/repair_status').then(r => r.json()).catch(() => null);
+        if (!j || !j.success) return;
+        const s = j.data;
+        if (s.running) {
+            if (st) st.textContent = (s.paused ? '⏸ 后台修复已暂停 ' : '后台修复中… ')
+                + `${s.done}/${s.total} 成功${s.ok}/失败${s.fail} 当前${s.cur || '—'}`;
+        } else {
+            clearInterval(_staleTimer);
+            if (st) st.textContent = s.error ? `失败：${s.error}`
+                : (s.total ? `修复${s.stopped ? '已停止' : '完成'}：成功${s.ok}/失败${s.fail}` : '');
+            loadAllRecords(currentAllPage);   // 结束时刷新一次
+        }
+    }, 2000);
+}
+
+// ===== 一键修复（按页下载）=====
+// 取数口径 = 当前列表的全部筛选（所见即所修）；先整批标 pending 建队列，再按每页条数逐批下载。
+// 中断后 pending 就是剩余队列：筛「修复状态=pending」再点一次本按钮 = 断点续修。
+let _byPageRunning = false;
+let _byPageStart = 0;
+async function repairByPage() {
+    if (_byPageRunning) { alert('按页修复已在进行中'); return; }
+    // 1) 取「当前筛选」下的有序代码清单（口径与列表完全一致，见 buildAllRecordsParams）。
+    //    因为它认 status=pending，所以「筛 pending → 点一键修复」天然就是断点续修。
+    let lst;
+    try {
+        const p = buildAllRecordsParams();
+        p.set('codes_only', '1');
+        lst = await fetch(`{{ url_for("download_data_bp.api_get_download_records") }}?${p.toString()}`)
+            .then(r => r.json());
+    } catch (e) { alert('获取待修列表失败：' + e.message); return; }
+    if (!lst.success) { alert(lst.message || lst.error || '获取失败'); return; }
+    const codes = lst.codes || [];
+    if (!codes.length) { alert('当前筛选下没有可修复的个股'); return; }
+    const CHUNK = parseInt(document.getElementById('allPerPage').value || '20', 10);
+    const curStatus = document.getElementById('allStatusFilter').value || '';
+    const resume = (curStatus === 'pending') ? '（续修：只跑当前 pending 队列）' : '';
+    if (!confirm(`将按当前筛选逐批修复 ${codes.length} 只${resume}，每批 ${CHUNK} 只：\n`
+        + `① 先把这 ${codes.length} 条整体标为 pending（排队中）\n`
+        + `② 再逐批下载，边下边更新 pending→processing→success/failed/skipped\n`
+        + `中途可随时「停止」；没修完的仍是 pending，下次筛「修复状态=pending」再点本按钮即可续修。\n开始？`)) return;
+
+    _byPageRunning = true;
+    _byPageStart = Date.now();
+    document.getElementById('byPageStop').style.display = '';
+    const st = document.getElementById('staleRepairStatus');
+    let done = 0;
+    try {
+        // 2) 整批入队：一次性把这批标 pending。这是「中断可续」的支点——
+        //    关页面/Flask 重启后没修完的仍是 pending，筛出来就是剩余队列。
+        st.textContent = `正在把 ${codes.length} 只入队（标记 pending）…`;
+        try {
+            const mk = await fetch('/api/repair_mark_pending', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ codes })
+            }).then(r => r.json());
+            if (!mk.success) st.textContent = '入队标记失败（不影响修复继续）：' + (mk.message || '');
+        } catch (e) {
+            st.textContent = '入队标记失败（不影响修复继续）：' + e.message;
+        }
+        await loadAllRecords(1);   // 让用户立刻看到整批 pending 的队列
+        // 不再强改排序：清单已按用户选的排序取回来了，再把显示切成别的只会前后不一致
+        for (let i = 0; i < codes.length && _byPageRunning; i += CHUNK) {
+            const chunk = codes.slice(i, i + CHUNK);
+            const j = await fetch('/api/repair_codes', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ codes: chunk })
+            }).then(r => r.json());
+            if (!j.success) { st.textContent = '启动失败：' + (j.message || ''); break; }
+            await _waitRepairDone(done, codes.length);   // 轮询本批完成
+            done += chunk.length;
+            st.textContent = `按页修复中… 已处理 ${done}/${codes.length} 只`;
+            await loadAllRecords(1);   // 及时刷新列表（本批已补的 end_date 更新、往后掉）
+            await updateStatistics();  // 顺带刷新上方统计
+        }
+        st.textContent = _byPageRunning
+            ? `✓ 按页修复完成，共处理 ${done}/${codes.length} 只`
+            : `⏹ 已停止，已处理 ${done}/${codes.length} 只；剩余 ${codes.length - done} 只仍是 pending，`
+              + `把「修复状态」筛成 pending 再点本按钮即可续修`;
+    } finally {
+        _byPageRunning = false;
+        document.getElementById('byPageStop').style.display = 'none';
+    }
+}
+// 停止按页修复：既停客户端循环，也叫停服务端后台任务（当前这只处理完即停）
+function stopRepairByPage() {
+    _byPageRunning = false;
+    const st = document.getElementById('staleRepairStatus');
+    if (st) st.textContent = '⏹ 正在停止…（当前这只处理完即停）';
+    fetch('/board_data/api/repair_stop', { method: 'POST' }).catch(() => {});
+}
+
+// 轮询单批修复直到后台任务结束。只更新进度/预估文字，不中途刷新列表
+//（列表在本批全部下完后由 repairByPage 统一刷新一次，避免每下一只就跳动）
+function _waitRepairDone(doneBefore, totalAll) {
+    return new Promise(resolve => {
+        const st = document.getElementById('staleRepairStatus');
+        const t = setInterval(async () => {
+            // 已点停止：不再死等当前批，立即结束本次等待，让主循环按 _byPageRunning 退出
+            if (!_byPageRunning) { clearInterval(t); resolve(); return; }
+            const j = await fetch('/board_data/api/repair_status').then(r => r.json()).catch(() => null);
+            if (!j || !j.success) return;
+            const s = j.data;
+            if (s.running) {
+                const overall = doneBefore + s.done;
+                const pct = totalAll ? Math.round(overall / totalAll * 100) : 0;
+                let eta = '';
+                if (_byPageStart && overall > 0 && overall < totalAll) {
+                    const elapsed = (Date.now() - _byPageStart) / 1000;
+                    const remain = Math.round(elapsed / overall * (totalAll - overall));
+                    eta = `，预计剩余约 ${Math.floor(remain / 60)}分${remain % 60}秒`;
+                }
+                st.textContent = `下载中… 总进度 ${overall}/${totalAll} (${pct}%)｜本批 ${s.done}/${s.total}`
+                    + `｜成功${s.ok} 失败${s.fail}｜当前 ${s.cur || '—'}${eta}`;
+            } else { clearInterval(t); resolve(); }
+        }, 2000);
+    });
+}
+// 页面载入时若已有修复在跑，接上进度
+fetch('/board_data/api/repair_status').then(r => r.json()).then(j => {
+    if (j && j.success && j.data && j.data.running) pollStaleRepair();
+}).catch(() => {});
 
 // 加载成功下载的股票列表
 function loadSuccessStocks(page = 1) {
@@ -1612,11 +2167,39 @@ function loadPreview() {
 }
 
 function updateStatistics() {
-    fetch('{{ url_for("download_data_bp.get_download_statistics") }}')
+    // 统计跟随页面筛选（修复页：仅落后 + 代码类型 + 搜索 + 结束日期区间），与列表口径一致
+    const params = new URLSearchParams({ scope: RECORD_SCOPE });
+    if (staleOnlyOn()) params.set('stale_only', '1');
+    // 修复页即使取消「只看落后」也仍要落后分档面板，故单独要一份 lag（按落后口径算，不受勾选影响）
+    if (STALE_ONLY) params.set('with_lag', '1');
+    const _search = (document.getElementById('allSearchInput')?.value || '').trim();
+    const _codeType = document.getElementById('allCodeTypeFilter')?.value || '';
+    const _endBefore = document.getElementById('allEndBefore')?.value || '';
+    const _endAfter = document.getElementById('allEndAfter')?.value || '';
+    if (_search) params.set('search', _search);
+    if (_codeType) params.set('code_type', _codeType);
+    if (_endBefore) params.set('end_before', _endBefore);
+    if (_endAfter) params.set('end_after', _endAfter);
+    fetch(`{{ url_for("download_data_bp.get_download_statistics") }}?${params.toString()}`)
         .then(res => res.json())
         .then(data => {
+            // 修复页：落后分档（待修复 / 轻·中·重 / 最落后日期）
+            if (PAGE_MODE === 'repair') {
+                const lag = data.lag || {};
+                const set = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+                // 待修复始终按「落后」口径显示（取消勾选后 data.total 含已最新的记录，不能拿来当待修复）
+                set('repairTotal', lag.stale_total != null ? lag.stale_total : (data.total || 0));
+                set('lagLe7', lag.le7 || 0);
+                set('lag830', lag.d8_30 || 0);
+                set('lagGt30', lag.gt30 || 0);
+                set('oldestEnd', lag.oldest || '-');
+                return;
+            }
+            // 下载页：下载状态统计
             document.getElementById('totalCount').innerText = data.total || 0;
             document.getElementById('pendingCount').innerText = data.pending || 0;
+            const bd = document.getElementById('pendingBreakdown');
+            if (bd) bd.innerText = '';
             document.getElementById('successCount').innerText = data.success || 0;
             document.getElementById('failedCount').innerText = data.failed || 0;
             document.getElementById('processingCount').innerText = data.processing || 0;
@@ -1777,6 +2360,17 @@ async function autoTriggerBoardTrend() {
         const cd = compRes.data || {};
         addLog(`板块趋势打分完成：请求 ${cd.requested} / 成功 ${cd.ok} / 失败 ${cd.fail}（日期 ${cd.record_date}）`, 'success');
         setStatus(`板块趋势已更新到 ${cd.record_date}`, '#10b981');
+
+        // 板块趋势打分完成后，自动记录一份「趋势阶段分布」快照（供分布趋势页展示）
+        addLog('板块趋势分布：记录今日分布快照...', 'info');
+        const snapRes = await fetch('/board_overview/api/distribution/snapshot', {
+            method: 'POST',
+        }).then(r => r.json()).catch(() => ({success: false, message: '请求失败'}));
+        if (snapRes.success) {
+            addLog('板块趋势分布快照已记录：' + (snapRes.message || ''), 'success');
+        } else {
+            addLog('板块趋势分布快照失败：' + (snapRes.message || ''), 'warning');
+        }
 
         // 接着跑个股趋势打分（与板块同 record_date）
         addLog(`个股趋势打分：开始同步股票池（${today}）...`, 'info');
@@ -2046,10 +2640,33 @@ document.addEventListener('DOMContentLoaded', function() {
     // 页面加载时重置失败的股票
     resetFailedStocks();
 
+    // 修复页默认「最落后优先」排序（配合 stale_only，进页面即为待修复清单）
+    if (STALE_ONLY) {
+        const _sortSel = document.getElementById('allSortSel');
+        if (_sortSel) _sortSel.value = 'end_date:asc';
+    }
+    // URL 里带的筛选优先于上面的模式默认值
+    const _startPage = applyFiltersFromUrl();
+
     // 立即执行一次更新
     updateStatistics();
     loadTodayTaskStatus();
-    loadAllRecords(1);      // 加载全部记录列表
+    if (PAGE_MODE === 'repair') {
+        // 先回收「孤儿 processing」：Flask 重启/崩溃会把当时正在修的那只永远卡在 processing，
+        // 既不是终态也筛不进 pending 队列，续修时会漏掉它。没任务在跑时一律回落成 pending。
+        fetch('/api/repair_reap_orphans', { method: 'POST' })
+            .then(r => r.json())
+            .then(j => {
+                if (j && j.reaped > 0) {
+                    const st = document.getElementById('staleRepairStatus');
+                    if (st) st.textContent = `已回收 ${j.reaped} 条被中断的 processing 记录，重新排回 pending 队列`;
+                }
+            })
+            .catch(() => {})
+            .finally(() => loadAllRecords(_startPage));
+    } else {
+        loadAllRecords(_startPage);  // 加载全部记录列表（含 URL 还原的筛选）
+    }
     checkNetworkStatus();
     checkDataSourceStatus();
     updateDownloadStatusDisplay();

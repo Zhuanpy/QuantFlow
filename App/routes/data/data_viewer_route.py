@@ -26,13 +26,8 @@ def get_data_base_path():
 
 
 def get_data_base_path_legacy():
-    """获取旧版数据基础路径（data/data/quarters/）"""
-    try:
-        from config import Config
-        project_root = Path(Config.get_project_root())
-    except:
-        project_root = Path(__file__).parent.parent.parent.parent
-    return project_root / 'data' / 'data' / 'quarters'
+    """路径统一后旧路径已并入新路径；保留此函数兼容调用方，返回同一 data/quarters/"""
+    return get_data_base_path()
 
 
 def get_1m_stock_data_from_csv(stock_code: str, year: int = None, start_date: str = None, end_date: str = None) -> pd.DataFrame:
@@ -183,6 +178,14 @@ def data_viewer_page():
     return render_template('data/data_viewer.html')
 
 
+def _board_ids():
+    """板块(BK开头)的 stock_code_id 集合。本页是个股 1m 数据查看器，板块不该混进列表——
+    以前靠 downloaded_records>0 碰巧把它们挡在外面，换成 end_date 判据后就漏进来了
+    （板块也在收盘下载队列里、end_date 同样是最新，排序后能占满第一页）。"""
+    return [s[0] for s in db.session.query(StockCodes.id)
+            .filter(StockCodes.code.like('BK%')).all()]
+
+
 @data_viewer_bp.route('/api/data_viewer/stocks', methods=['GET'])
 def get_stocks_list():
     """获取已下载数据的股票列表"""
@@ -192,12 +195,20 @@ def get_stocks_list():
         search = request.args.get('search', '', type=str)
         per_page = min(per_page, 100)
 
-        # 查询有数据的股票
+        # 查询有数据的股票。
+        # 判据用 end_date（该股 1m 的最新日期，两条流水线都会回写），不用 downloaded_records：
+        # 后者只有盘后下载会写，且写的是「本次抓了几根」(1200/240/800)，全库仅 468/4724 行 >0，
+        # 拿它当"有没有数据"会把九成有数据的股票挡在外面。
+        # 也不再要求 download_status=='success'：数据修复只写 repair_status，
+        # 修好的股票 download_status 可能一直是 pending，凭这个筛同样会漏。
         query = dlr.query.filter(
-            dlr.download_status == 'success',
+            dlr.end_date.isnot(None),
             dlr.end_date != date(2050, 1, 1),
-            dlr.downloaded_records > 0
+            dlr.record_date != date(2050, 1, 1)
         )
+        _bids = _board_ids()
+        if _bids:
+            query = query.filter(~dlr.stock_code_id.in_(_bids))
 
         # 如果有搜索条件，需要关联查询
         if search:
@@ -220,20 +231,27 @@ def get_stocks_list():
                     "total_pages": 0
                 }), 200
 
-        query = query.order_by(dlr.end_date.desc(), dlr.downloaded_records.desc())
+        # 次序键 id：end_date 大量重复，只按它排 MySQL 不保证稳定顺序，翻页会重复/漏行
+        query = query.order_by(dlr.end_date.desc(), dlr.id.asc())
 
         total_count = query.count()
         records = query.offset((page - 1) * per_page).limit(per_page).all()
+
+        from App.routes.data.download_data_route import get_latest_trading_date
+        latest_td, _is_td = get_latest_trading_date()
 
         stocks_list = []
         for record in records:
             stock_code = get_stock_code_by_id(record.stock_code_id)
             stock_name = get_stock_name_by_id(record.stock_code_id)
             if stock_code:
+                # 落后天数：距最新交易日差几天。取代原来的「N 条」——那个数是上次下载的批次
+                # 大小，跟该股实际持有的数据量差两个数量级，列表上显示纯属误导。
+                lag = (latest_td - record.end_date).days if record.end_date else None
                 stocks_list.append({
                     'code': stock_code,
                     'name': stock_name or '-',
-                    'records': record.downloaded_records or 0,
+                    'lag_days': lag,
                     'start_date': record.start_date.strftime('%Y-%m-%d') if record.start_date else '-',
                     'end_date': record.end_date.strftime('%Y-%m-%d') if record.end_date else '-',
                     'last_update': record.last_download_time.strftime('%Y-%m-%d %H:%M') if record.last_download_time else '-'
@@ -413,44 +431,45 @@ def get_available_years():
 def get_data_quality():
     """获取数据质量统计"""
     try:
-        today = date.today()
+        # 新鲜度基准用「最新交易日」，不用 today-1day：周一/节后 today-1 是非交易日，
+        # 全市场都会被算成"过期"。口径与数据修复页保持一致。
+        from App.routes.data.download_data_route import get_latest_trading_date
+        latest_td, _is_td = get_latest_trading_date()
 
-        # 统计各种状态
-        total = dlr.query.filter(
-            dlr.end_date != date(2050, 1, 1)
-        ).count()
+        # 统计各种状态。「有数据」一律以 end_date 为准，理由见 get_stocks_list。
+        # 同样排除板块，否则面板数字和下面的股票列表对不上。
+        _bids = _board_ids()
 
-        with_data = dlr.query.filter(
-            dlr.download_status == 'success',
-            dlr.end_date != date(2050, 1, 1),
-            dlr.downloaded_records > 0
-        ).count()
+        def _base():
+            q = dlr.query.filter(dlr.record_date != date(2050, 1, 1))
+            return q.filter(~dlr.stock_code_id.in_(_bids)) if _bids else q
 
-        up_to_date = dlr.query.filter(
-            dlr.download_status == 'success',
-            dlr.end_date >= today - timedelta(days=1),
-            dlr.downloaded_records > 0
-        ).count()
+        # 总数 = 账本里所有个股记录（含还没有任何数据的），不能也按 end_date 过滤，
+        # 否则 total == with_data，覆盖率恒等于 100%，这个指标就废了
+        total = _base().count()
 
-        outdated = dlr.query.filter(
-            dlr.download_status == 'success',
-            dlr.end_date < today - timedelta(days=1),
-            dlr.downloaded_records > 0
-        ).count()
+        def _with_data():
+            return _base().filter(dlr.end_date.isnot(None),
+                                  dlr.end_date != date(2050, 1, 1))
 
-        no_data = dlr.query.filter(
-            dlr.download_status == 'success',
-            dlr.downloaded_records == 0
-        ).count()
+        with_data = _with_data().count()
+        up_to_date = _with_data().filter(dlr.end_date >= latest_td).count()
+        outdated = _with_data().filter(dlr.end_date < latest_td).count()
+        no_data = _base().filter(
+            db.or_(dlr.end_date.is_(None), dlr.end_date == date(2050, 1, 1))).count()
 
-        # 计算平均记录数
-        avg_records_result = db.session.query(
-            db.func.avg(dlr.downloaded_records)
-        ).filter(
-            dlr.download_status == 'success',
-            dlr.downloaded_records > 0
-        ).scalar()
-        avg_records = int(avg_records_result) if avg_records_result else 0
+        # 原「平均记录数」取的是 avg(downloaded_records)——一个批次大小的平均，没有意义。
+        # 换成「平均落后天数」：只用 end_date，可算且真能反映数据欠账程度。
+        avg_lag_q = db.session.query(
+            db.func.avg(db.func.datediff(latest_td, dlr.end_date))
+        ).filter(dlr.record_date != date(2050, 1, 1),
+                 dlr.end_date.isnot(None),
+                 dlr.end_date != date(2050, 1, 1),
+                 dlr.end_date < latest_td)
+        if _bids:
+            avg_lag_q = avg_lag_q.filter(~dlr.stock_code_id.in_(_bids))
+        avg_lag_result = avg_lag_q.scalar()
+        avg_lag_days = round(float(avg_lag_result), 1) if avg_lag_result is not None else 0
 
         return jsonify({
             "total_stocks": total,
@@ -458,7 +477,8 @@ def get_data_quality():
             "up_to_date": up_to_date,
             "outdated": outdated,
             "no_data": no_data,
-            "avg_records": avg_records,
+            "avg_lag_days": avg_lag_days,
+            "latest_trading_date": str(latest_td),
             "data_coverage": round(with_data / total * 100, 1) if total > 0 else 0,
             "freshness": round(up_to_date / with_data * 100, 1) if with_data > 0 else 0
         }), 200

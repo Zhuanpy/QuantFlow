@@ -21,6 +21,7 @@ download_data_bp = Blueprint('download_data_bp', __name__)
 # 交易日历缓存
 _trading_dates_cache = None
 _trading_dates_cache_date = None
+_trading_dates_lock = threading.Lock()
 
 # 下载状态和进度的存储
 download_status = "未开始"
@@ -71,21 +72,33 @@ def get_trading_dates():
     if _trading_dates_cache is not None and _trading_dates_cache_date == today:
         return _trading_dates_cache
 
-    try:
-        import akshare as ak
-        df = ak.tool_trade_date_hist_sina()
-        # 列名可能是 'trade_date'
-        col = df.columns[0]
-        dates = set(pd.to_datetime(df[col]).dt.date)
-        _trading_dates_cache = dates
-        _trading_dates_cache_date = today
-        logging.info(f"成功获取交易日历，共 {len(dates)} 个交易日")
-        return dates
-    except Exception as e:
-        logging.warning(f"获取交易日历失败: {e}，将回退到周末判断")
-        _trading_dates_cache = None
-        _trading_dates_cache_date = today
-        return None
+    # akshare 的日历用 py_mini_racer(V8) 执行 JS，V8/PartitionAlloc 在非主线程或二次初始化
+    # 会直接 abort（[FATAL] partition_address_space.cc: IsConfigurablePoolInitialized）。
+    # 因此只在「主线程」里真正拉取；worker（Flask 请求线程/后台线程）一律复用已有缓存，
+    # 拿不到就返回上次缓存/None（回退周末判断），宁可稍旧也绝不在请求线程里初始化 V8。
+    # 日历一次拉取即含当年全部交易日，跨零点也无需 worker 再拉。启动时会主线程预热。
+    if threading.current_thread() is not threading.main_thread():
+        return _trading_dates_cache
+
+    with _trading_dates_lock:
+        # 双检：等锁期间可能已被别的主线程路径填好
+        if _trading_dates_cache is not None and _trading_dates_cache_date == today:
+            return _trading_dates_cache
+        try:
+            import akshare as ak
+            df = ak.tool_trade_date_hist_sina()
+            # 列名可能是 'trade_date'
+            col = df.columns[0]
+            dates = set(pd.to_datetime(df[col]).dt.date)
+            _trading_dates_cache = dates
+            _trading_dates_cache_date = today
+            logging.info(f"成功获取交易日历，共 {len(dates)} 个交易日")
+            return dates
+        except Exception as e:
+            logging.warning(f"获取交易日历失败: {e}，将回退到周末判断")
+            _trading_dates_cache = None
+            _trading_dates_cache_date = today
+            return None
 
 
 def get_latest_trading_date(ref_date=None):
@@ -185,6 +198,64 @@ def get_stock_name_by_id(stock_code_id):
         return None
 
 
+def _recompute_dist_snapshots_after_download():
+    """下载完成后按最新 data/15m 重算个股分布快照（原始口径 merge_below=0）。
+
+    Why：股票池页 /stock_pool/ 与筛选页 /screener/ 的「15m 趋势 / 预估目标价」都读
+    stock_dist_snapshot 表，而这张表只有重算才更新；个股详情页 /stock/ 却是实时算 15m。
+    不在下载后重算快照，池里的趋势就会卡在旧快照、与详情页不一致。这里把"重算快照"
+    挂到下载收尾，让池/筛选页的趋势随每天收盘下载即时刷新。
+
+    失败只记日志、绝不影响下载主流程。假定调用方已在 app_context 内（download_file 是）。
+    """
+    global download_status
+    try:
+        from scripts.Others.compute_dist_snapshots import run_batch
+        with download_lock:
+            download_status = "计算趋势快照..."
+        s = run_batch(target_date=date.today(), merge_below=0.0)
+        logging.info(f"[snapshot] 下载后重算分布快照完成：ok={s.get('ok')} fail={s.get('fail')} "
+                     f"empty={s.get('empty')} total={s.get('total')}")
+    except Exception as e:
+        logging.warning(f"[snapshot] 下载后重算分布快照失败（不影响下载主流程）: {e}")
+
+
+def _active_pool_stock_ids():
+    """当前股票池(is_active) 对应的 data_stock_info.id 列表。
+    分层维护：日常收盘下载只维护股票池；其余板块成分股(在账本里但不在池)靠周/月「增量补齐」。
+    池为空则返回 []（日常下载不处理任何股票）。"""
+    from App.models.strategy.StockPool import StockPool
+    from App.models.data.basic_info import StockInfo
+    codes = [p.stock_code for p in
+             StockPool.query.filter(StockPool.is_active == True)
+             .with_entities(StockPool.stock_code).all()]
+    if not codes:
+        return []
+    return [r.id for r in StockInfo.query.filter(StockInfo.code.in_(codes))
+            .with_entities(StockInfo.id).all()]
+
+
+def _board_stock_ids():
+    """所有板块(BKxxxx) 对应的 data_stock_info.id 列表。
+    板块日K/1m/15m 已并入日常收盘下载（与股票池并列一起进下载队列），不再单靠脚本补。"""
+    from App.models.data.basic_info import StockInfo
+    return [r.id for r in StockInfo.query.filter(StockInfo.code.like('BK%'))
+            .with_entities(StockInfo.id).all()]
+
+
+def _apply_scope(query, scope):
+    """按页面口径收窄 RecordStockMinute 查询。
+
+    scope='pool'：盘后下载页(mode=download)口径，看「股票池 + 板块」——日常收盘下载
+    现在同时跑池内个股和板块，列表/统计跟着这个口径，才能既不把全市场几千条一起显示、
+    又能让「板块」筛选/统计有数据（板块从不在池里，只按池收窄会恒为空）。
+    其余：数据修复页(mode=repair)口径，全市场都要看。
+    """
+    if scope != 'pool':
+        return query
+    return query.filter(dlr.stock_code_id.in_(_active_pool_stock_ids() + _board_stock_ids()))
+
+
 def download_file():
     # 声明使用全局变量，记录下载状态、进度、停止下载标志和最大下载天数
     global download_status, download_progress, stop_download, download_max_days, download_force
@@ -206,12 +277,20 @@ def download_file():
 
     # 使用应用上下文以便于访问数据库和其他应用资源
     with current_app.app_context():
-        
+
+        # 分层维护：日常收盘下载处理「当前股票池 + 板块」，其余板块成分股靠周/月增量补齐。
+        # 板块(BKxxxx)与个股并列进下载队列，走同一套 日K+1m+15m 管线，队列里可见、可筛选。
+        pool_ids = _active_pool_stock_ids()
+        board_ids = _board_stock_ids()
+        download_ids = pool_ids + board_ids
+        logging.info(f"日常下载范围=股票池 {len(pool_ids)} 只 + 板块 {len(board_ids)} 个 = {len(download_ids)} 项")
+
         # 重置失败的股票为待下载状态
         logging.info("开始重置失败的股票为待下载状态...")
-        
-        # 将所有失败的股票重置为pending状态
+
+        # 将所有失败的股票重置为pending状态（股票池 + 板块）
         failed_reset_count = dlr.query.filter(
+            dlr.stock_code_id.in_(download_ids),
             dlr.download_status == 'failed',
             dlr.end_date != date(2050, 1, 1),  # 排除被忽略的股票
             dlr.record_date != date(2050, 1, 1)  # 排除被忽略的股票
@@ -220,61 +299,68 @@ def download_file():
             'download_progress': 0.0,
             'error_message': None,  # 清除错误信息
             'updated_at': datetime.utcnow()
-        })
+        }, synchronize_session=False)
 
         # 获取最近交易日，判断是否需要下载
         latest_trading_date, is_today_trading = get_latest_trading_date()
         logging.info(f"最近交易日: {latest_trading_date}, 今天是否交易日: {is_today_trading}")
 
-        # 检查是否需要重置所有success记录
-        latest_record = dlr.query.filter(
-            dlr.record_date != date(2050, 1, 1)  # 排除被忽略的股票
-        ).order_by(dlr.record_date.desc()).first()
+        # 检查是否需要重置success记录（判断口径限定股票池）。
+        # 注意：这里必须「逐只数还有多少只落后」，不能像以前那样取 record_date 最大的
+        # 那一行当全池代表——数据修复(mode=repair)跑的是全市场、包含池内个股，只要它把
+        # 任意一只补到最新交易日，代表行就会命中它，全池被误判「已是最新」而跳过当天下载。
+        stale_pool_count = dlr.query.filter(
+            dlr.stock_code_id.in_(pool_ids),
+            dlr.end_date != date(2050, 1, 1),  # 排除被忽略的股票
+            dlr.record_date != date(2050, 1, 1),
+            dlr.end_date < latest_trading_date
+        ).count()
 
         success_reset_count = 0
 
-        if not download_force and latest_record:
-            # 如果上次已下载的数据已经覆盖到最近交易日，无需重新下载
-            if latest_record.end_date >= latest_trading_date:
-                logging.info(
-                    f"数据已是最新：end_date={latest_record.end_date} >= "
-                    f"最近交易日={latest_trading_date}，无需重新下载"
-                )
-                # 不重置success记录，只处理之前失败的
-                need_reset = False
-            else:
-                logging.info(
-                    f"检测到新交易日数据：end_date={latest_record.end_date} < "
-                    f"最近交易日={latest_trading_date}，需要重新下载"
-                )
-                need_reset = True
+        if download_force:
+            need_reset = True
+        elif stale_pool_count == 0:
+            logging.info(
+                f"数据已是最新：股票池内没有 end_date < {latest_trading_date} 的记录，无需重新下载"
+            )
+            # 不重置success记录，只处理之前失败的
+            need_reset = False
         else:
-            need_reset = download_force
+            logging.info(
+                f"检测到 {stale_pool_count} 只池内股票落后于最近交易日 {latest_trading_date}，需要重新下载"
+            )
+            need_reset = True
 
         if need_reset:
-            if download_force:
-                logging.info("用户选择强制重新下载，重置所有success记录")
-            else:
-                logging.info(f"重置success记录以获取最新数据（最近交易日: {latest_trading_date}）")
-
-            # 将所有非忽略的success记录重置为pending
-            success_reset_count = dlr.query.filter(
+            # 将股票池 + 板块内非忽略的success记录重置为pending（板块也跟着每个新交易日刷新）
+            reset_filters = [
+                dlr.stock_code_id.in_(download_ids),
                 dlr.download_status == 'success',
                 dlr.end_date != date(2050, 1, 1),
                 dlr.record_date != date(2050, 1, 1)
-            ).update({
+            ]
+            if download_force:
+                logging.info("用户选择强制重新下载，重置所有success记录")
+            else:
+                logging.info(f"重置落后的success记录以获取最新数据（最近交易日: {latest_trading_date}）")
+                # 只重排落后的：已被数据修复补到最新交易日的股票不再白下一遍
+                reset_filters.append(dlr.end_date < latest_trading_date)
+
+            success_reset_count = dlr.query.filter(*reset_filters).update({
                 'download_status': 'pending',
                 'download_progress': 0.0,
                 'updated_at': datetime.utcnow()
-            })
+            }, synchronize_session=False)
 
             logging.info(f"重置了 {success_reset_count} 条success记录为pending状态")
         
         db.session.commit()
         logging.info(f"重置了 {failed_reset_count} 条失败记录为pending状态")
 
-        # 计算符合条件的数据条数（需要下载且日期在今天之前）
+        # 计算符合条件的数据条数（需要下载且日期在今天之前，股票池 + 板块）
         total_count = dlr.query.filter(
+            dlr.stock_code_id.in_(download_ids),
             dlr.download_status != 'success',  # 排除已下载成功的记录
             dlr.end_date <= today,  # 下载日期在今天或之前
             dlr.record_date <= today,  # 记录日期在今天或之前
@@ -288,14 +374,17 @@ def download_file():
             else:
                 msg = "没有需要下载的数据"
             logging.info(msg)
+            # 即使无需下载，也按现有最新 15m 重算分布快照：保证股票池/筛选页 15m 趋势随收盘刷新
+            _recompute_dist_snapshots_after_download()
             with download_lock:
                 download_status = msg
             return
 
         logging.info(f"开始下载任务，总共需要下载 {total_count} 个股票")
 
-        # 获取所有需要下载的记录
+        # 获取所有需要下载的记录（股票池 + 板块）
         records_to_download = dlr.query.filter(
+            dlr.stock_code_id.in_(download_ids),
             dlr.download_status != 'success',
             dlr.end_date <= today,
             dlr.record_date <= today,
@@ -406,7 +495,18 @@ def download_file():
                         except Exception as e:
                             logging.warning(f"[STEP1] {stock_code} pytdx日K失败: {e}")
 
-                    # 第二优先：AKShare（仅股票，数据更全）
+                    # 第二优先：新浪日K（仅股票；不复权、成交量=股，与库口径一致；2026-11 TDX/东财失效后的主力兜底）
+                    if daily_df.empty and not is_board:
+                        try:
+                            from App.codes.downloads.DlSina import sina_daily
+                            daily_df = sina_daily(stock_code, datalen=min(int(daily_days) + 5, 1023))
+                            if not daily_df.empty:
+                                daily_end = daily_df['date'].max().date()
+                                logging.info(f"[STEP1] {stock_code} 新浪日K成功，{len(daily_df)} 条")
+                        except Exception as e:
+                            logging.warning(f"[STEP1] {stock_code} 新浪日K失败: {e}")
+
+                    # 第三优先：AKShare（仅股票，数据更全）
                     if daily_df.empty and not is_board:
                         try:
                             from App.codes.downloads.DlAkshare import AkshareDownloader
@@ -631,7 +731,36 @@ def download_file():
                             break
 
                     cur_quarter_start = data['date'].min()
+
+                    # 断档兜底：本地 1m 与本次下载之间缺的交易日（1m 源只能回溯约一周，补不回），
+                    # 用新浪 15m 直接补成 15m 补丁，下面重采样后在算信号前合并，MACD/趋势不跨断档。
+                    if not is_board:
+                        try:
+                            from App.services.m15_patch import fill_days, patch_days
+                            have_1m = set(pd.to_datetime(df_1m_full['date']).dt.date)
+                            lo, hi = min(have_1m), pd.to_datetime(data['date']).max().date()
+                            # 日历拿不到（请求线程只读缓存）就按工作日估；节假日被误判为缺口也只是拉不到数据，无害
+                            cal = get_trading_dates() or set(pd.bdate_range(lo, hi).date)
+                            gap = sorted(d for d in cal if lo < d <= hi and d not in have_1m)
+                            gap = [d for d in gap if d not in set(patch_days(stock_code))]
+                            if gap:
+                                res = fill_days(stock_code, gap)
+                                logging.info(f"[STEP3] {stock_code} 1m 断档 {len(gap)} 个交易日，"
+                                             f"新浪 15m 补入 {len(res.get('days', []))} 天 {res.get('error') or ''}")
+                        except Exception as gap_err:
+                            logging.warning(f"[STEP3] {stock_code} 断档 15m 补丁失败（忽略）: {gap_err}")
+
                     data_15m_full = ResampleData.resample_1m_data(df_1m_full, '15m')
+                    try:
+                        from App.services.m15_patch import merge_into
+                        base_dates = set(pd.to_datetime(data_15m_full['date']))
+                        data_15m_full = merge_into(stock_code, data_15m_full, df_1m_full)
+                        patched = [d for d in pd.to_datetime(data_15m_full['date']) if d not in base_dates]
+                        if patched:
+                            # 补丁日早于本次下载的起点：下面按 cur_quarter_start 截取写回时要把它们带上
+                            cur_quarter_start = min(pd.to_datetime(cur_quarter_start), min(patched).normalize())
+                    except Exception as merge_patch_err:
+                        logging.warning(f"[STEP3] {stock_code} 合并 15m 补丁失败（忽略）: {merge_patch_err}")
 
                     if not data_15m_full.empty:
                         macd_success = False
@@ -754,6 +883,28 @@ def download_file():
                     _mark_recent_attempts_failed(stock_code, download_max_days,
                                                  f'[STEP3] 异常: {e}')
 
+                # ===== STEP 3.5: 板块日K的 15m 兜底补当天 =====
+                # 结构性修复：STEP1 的日K在 STEP3 生成 15m 之前执行，所以当
+                # push2his 被 RST、日K只能走 15m 兜底时，读到的是"还没更新的旧
+                # 15m 文件"，永远落后一轮、补不上当天。这里在 15m 已落盘之后再用
+                # 新 15m 聚合一次日K并 upsert，专门补上当天/近窗缺口（仅板块）。
+                if is_board:
+                    try:
+                        from App.codes.downloads.eastmoney.board_downloader import BoardDownloader
+                        from App.models.data.StockDaily import save_daily_stock_data_to_sql
+                        from App.models.data.DailyTaskStatus import DailyTaskStatus
+
+                        bd = BoardDownloader._board_daily_from_15m(stock_code)
+                        if bd is not None and not bd.empty:
+                            bd['date'] = pd.to_datetime(bd['date'])
+                            save_daily_stock_data_to_sql(stock_code, bd)
+                            for d in bd['date'].dt.date.unique():
+                                DailyTaskStatus.mark_task(stock_code, d, 'is_daily_processed')
+                            logging.info(f"[STEP3.5] {stock_code} 15m聚合补板块日K {len(bd)} 条"
+                                         f"（最新 {bd['date'].max().date()}）")
+                    except Exception as e:
+                        logging.warning(f"[STEP3.5] {stock_code} 15m聚合补日K失败: {e}")
+
                 # 更新完成计数和进度
                 with download_lock:
                     pipeline_completed_count += 1
@@ -800,6 +951,10 @@ def download_file():
                          f"upsert {br['upserted']} / errors {len(br['errors'])}")
         except Exception as e:
             logging.warning(f"[basics] 批量刷新基本面失败（不影响主下载）: {e}")
+
+        # 下载完成 → 重算分布快照，让股票池/筛选页的 15m 趋势随收盘下载即时刷新
+        # 板块(BKxxxx)已随主下载队列走完 日K+1m+15m，无需再单独补（见 download_ids）。
+        _recompute_dist_snapshots_after_download()
 
         # 下载任务完成，更新下载状态和进度
         with download_lock:
@@ -1319,41 +1474,115 @@ def get_download_statistics():
         db.session.rollback()
         db.session.expire_all()
 
-        pending_count = dlr.query.filter(
+        # scope: 'pool'=只统计股票池(盘后下载页) / 其余=全市场(数据修复页)
+        scope = request.args.get('scope', '', type=str)
+        # 统计跟随页面筛选（数据修复页专用），口径与 api_get_download_records 列表一致，
+        # 但不含 status —— 面板本身按状态拆分，若再按 status 收窄会自相矛盾。
+        stale_only = request.args.get('stale_only', '', type=str).lower() in ('1', 'true', 'yes')
+        code_type = request.args.get('code_type', '', type=str)
+        search = request.args.get('search', '', type=str)
+        end_before = request.args.get('end_before', '', type=str)
+        end_after = request.args.get('end_after', '', type=str)
+
+        def _base_query():
+            """应用与列表相同的非状态筛选：scope + 仅落后 + 代码类型/搜索 + 结束日期区间 + 排除忽略/退市。"""
+            q = dlr.query.filter(
+                dlr.end_date != date(2050, 1, 1),
+                dlr.record_date != date(2050, 1, 1)
+            )
+            q = _apply_scope(q, scope)
+
+            # 仅落后：end_date < 最新交易日
+            if stale_only:
+                latest_td, _is_td = get_latest_trading_date()
+                q = q.filter(dlr.end_date.isnot(None), dlr.end_date < latest_td)
+
+            # 代码搜索 + 个股/板块类型
+            if search or code_type in ('stock', 'board'):
+                id_query = db.session.query(StockCodes.id)
+                if search:
+                    id_query = id_query.filter(StockCodes.code.like(f'%{search}%'))
+                if code_type == 'board':
+                    id_query = id_query.filter(StockCodes.code.like('BK%'))
+                elif code_type == 'stock':
+                    id_query = id_query.filter(~StockCodes.code.like('BK%'))
+                matching_ids = [s[0] for s in id_query.all()]
+                # 无匹配时用空 in_()（SQLAlchemy 渲染为恒假），使统计恒为 0（与列表返回空一致）
+                q = q.filter(dlr.stock_code_id.in_(matching_ids if matching_ids else []))
+
+            # 排除退市（名称含"退"）
+            delisted_ids = [s[0] for s in db.session.query(StockCodes.id)
+                            .filter(StockCodes.name.like('%退%')).all()]
+            if delisted_ids:
+                q = q.filter(~dlr.stock_code_id.in_(delisted_ids))
+
+            # 结束日期区间
+            if end_before:
+                try:
+                    q = q.filter(dlr.end_date <= datetime.strptime(end_before, '%Y-%m-%d').date())
+                except ValueError:
+                    pass
+            if end_after:
+                try:
+                    q = q.filter(dlr.end_date >= datetime.strptime(end_after, '%Y-%m-%d').date())
+                except ValueError:
+                    pass
+            return q
+
+        def _count(status=None):
+            q = _base_query()
+            if status:
+                q = q.filter(dlr.download_status == status)
+            return q.count()
+
+        pending_count = _count('pending')
+        success_count = _count('success')
+        failed_count = _count('failed')
+        processing_count = _count('processing')
+        total_count = _count()
+
+        # 待下载拆分：日常"开始下载"只处理股票池；非池板块成分股靠周/月「一键修复落后」补。
+        # scope=pool 时统计本来就只有池内，池外恒为 0。
+        pool_ids = _active_pool_stock_ids()
+        pending_pool = _base_query().filter(
             dlr.download_status == 'pending',
-            dlr.end_date != date(2050, 1, 1),
-            dlr.record_date != date(2050, 1, 1)
-        ).count()
+            dlr.stock_code_id.in_(pool_ids)
+        ).count() if pool_ids else 0
+        pending_nonpool = pending_count - pending_pool if scope != 'pool' else 0
 
-        success_count = dlr.query.filter(
-            dlr.download_status == 'success',
-            dlr.end_date != date(2050, 1, 1),
-            dlr.record_date != date(2050, 1, 1)
-        ).count()
+        # 落后分档（数据修复页专用）：按 end_date 距最新交易日的天数分轻/中/重，并给出最落后日期。
+        # 仅 stale_only / with_lag 时计算，避免下载页多跑几条查询。
+        # 分档永远只统计「落后」记录（end_date < 最新交易日）——修复页取消「只看落后」后
+        # 列表会含已到最新的记录，但分档面板讲的是欠账，不能把已最新的算进"落后≤7天"。
+        lag = None
+        with_lag = request.args.get('with_lag', '', type=str).lower() in ('1', 'true', 'yes')
+        if stale_only or with_lag:
+            latest_td, _is_td = get_latest_trading_date()
+            d7 = latest_td - timedelta(days=7)
+            d30 = latest_td - timedelta(days=30)
 
-        failed_count = dlr.query.filter(
-            dlr.download_status == 'failed',
-            dlr.end_date != date(2050, 1, 1),
-            dlr.record_date != date(2050, 1, 1)
-        ).count()
+            def _stale_query():
+                return _base_query().filter(dlr.end_date.isnot(None), dlr.end_date < latest_td)
 
-        processing_count = dlr.query.filter(
-            dlr.download_status == 'processing',
-            dlr.end_date != date(2050, 1, 1),
-            dlr.record_date != date(2050, 1, 1)
-        ).count()
-
-        total_count = dlr.query.filter(
-            dlr.end_date != date(2050, 1, 1),
-            dlr.record_date != date(2050, 1, 1)
-        ).count()
+            lag = {
+                "le7": _stale_query().filter(dlr.end_date >= d7).count(),
+                "d8_30": _stale_query().filter(dlr.end_date < d7, dlr.end_date >= d30).count(),
+                "gt30": _stale_query().filter(dlr.end_date < d30).count(),
+                "stale_total": _stale_query().count(),   # 待修复条数（不含已到最新的）
+                "oldest": None,
+            }
+            oldest = _stale_query().with_entities(db.func.min(dlr.end_date)).scalar()
+            lag["oldest"] = oldest.strftime('%Y-%m-%d') if oldest else None
 
         return jsonify({
             "pending": pending_count,
+            "pending_pool": pending_pool,
+            "pending_nonpool": pending_nonpool,
             "success": success_count,
             "failed": failed_count,
             "processing": processing_count,
-            "total": total_count
+            "total": total_count,
+            "lag": lag
         }), 200
 
     except Exception as e:
@@ -1822,7 +2051,11 @@ def download_fund_holdings():
 
 @download_data_bp.route('/download_minute_data_page')
 def download_minute_data_page():
-    return render_template('data/download_minute_data.html')
+    # mode=download 盘后数据下载(默认) / mode=repair 数据修复，共用本页，路由参数区分
+    mode = request.args.get('mode', 'download')
+    if mode not in ('download', 'repair'):
+        mode = 'download'
+    return render_template('data/download_minute_data.html', mode=mode)
 
 @download_data_bp.route('/open_data_folder', methods=['POST'])
 def open_data_folder():
@@ -1831,12 +2064,13 @@ def open_data_folder():
         import subprocess
         import platform
         
-        # 获取1分钟数据文件夹路径
+        # 获取1分钟数据文件夹路径（1m 按季度存于 <项目根>/data/quarters）
         from config import Config
-        data_folder = os.path.join(Config.get_project_root(), 'data', 'data', 'quarters')
-        
-        # 确保文件夹存在
-        os.makedirs(data_folder, exist_ok=True)
+        data_folder = os.path.join(Config.get_project_root(), 'data', 'quarters')
+
+        # 仅当真实数据目录不存在时才创建，避免拼错路径生成空目录
+        if not os.path.isdir(data_folder):
+            os.makedirs(data_folder, exist_ok=True)
         
         # 根据操作系统打开文件夹
         system = platform.system()
@@ -2056,17 +2290,32 @@ def api_get_download_records():
         per_page = request.args.get('per_page', 20, type=int)
         search = request.args.get('search', '', type=str)
         status_filter = request.args.get('status', '', type=str)
+        # status_of: 状态筛选作用在哪条流水线上——'repair'=修复状态(数据修复页) / 其余=下载状态
+        status_of = request.args.get('status_of', '', type=str)
         # code_type: 'stock'=个股 / 'board'=板块（代码以 BK 开头）/ ''=全部
         code_type = request.args.get('code_type', '', type=str)
+        # 排序：sort=end_date/start_date/record_date/updated_at，order=asc/desc
+        sort_by = request.args.get('sort', 'updated_at', type=str)
+        order = request.args.get('order', 'desc', type=str)
+        # 结束日期范围筛选（找落后股票）
+        end_before = request.args.get('end_before', '', type=str)
+        end_after = request.args.get('end_after', '', type=str)
+        end_on = request.args.get('end_on', '', type=str)  # 结束日期正好等于某天
+        # scope: 'pool'=只看股票池(盘后下载页) / 其余=全市场(数据修复页)
+        scope = request.args.get('scope', '', type=str)
+        # stale_only: 只看「落后」记录(end_date < 最新交易日)，数据修复页默认口径，
+        # 与 /api/repair_stale_records（一键修复）完全一致，避免把已最新的股票也混进修复清单
+        stale_only = request.args.get('stale_only', '', type=str).lower() in ('1', 'true', 'yes')
 
         per_page = min(per_page, 100)
 
         # 构建查询
-        query = dlr.query
+        query = _apply_scope(dlr.query, scope)
 
-        # 状态筛选
+        # 状态筛选（下载状态 / 修复状态各筛各的）
         if status_filter:
-            query = query.filter(dlr.download_status == status_filter)
+            query = query.filter(
+                (dlr.repair_status if status_of == 'repair' else dlr.download_status) == status_filter)
 
         # 代码搜索 + 个股/板块类型，都要通过 stock_code_id 关联 StockCodes 解析
         if search or code_type in ('stock', 'board'):
@@ -2096,8 +2345,67 @@ def api_get_download_records():
             dlr.record_date != date(2050, 1, 1)
         )
 
-        # 排序
-        query = query.order_by(dlr.updated_at.desc())
+        # 排除退市股票：A股退市后名称会改成含"退"（如"乐视退""退市锐电"）；
+        # 仅风险警示的 *ST/ST 名称不含"退"、仍在交易，不受影响。
+        delisted_ids = [s[0] for s in db.session.query(StockCodes.id)
+                        .filter(StockCodes.name.like('%退%')).all()]
+        if delisted_ids:
+            query = query.filter(~dlr.stock_code_id.in_(delisted_ids))
+
+        # 只看落后：end_date < 最新交易日（数据修复页默认）。口径同 api_repair_stale_records。
+        if stale_only:
+            latest_td, _is_td = get_latest_trading_date()
+            query = query.filter(
+                dlr.end_date.isnot(None),
+                dlr.end_date < latest_td,
+            )
+
+        # 结束日期筛选：正好等于某天 / 范围
+        if end_on:
+            try:
+                query = query.filter(dlr.end_date == datetime.strptime(end_on, '%Y-%m-%d').date())
+            except ValueError:
+                pass
+        if end_before:
+            try:
+                query = query.filter(dlr.end_date <= datetime.strptime(end_before, '%Y-%m-%d').date())
+            except ValueError:
+                pass
+        if end_after:
+            try:
+                query = query.filter(dlr.end_date >= datetime.strptime(end_after, '%Y-%m-%d').date())
+            except ValueError:
+                pass
+
+        # 排序（默认按更新时间倒序；可切结束日期等）
+        sort_col = {
+            'end_date': dlr.end_date, 'start_date': dlr.start_date,
+            'record_date': dlr.record_date, 'updated_at': dlr.updated_at,
+        }.get(sort_by, dlr.updated_at)
+        # 次序键 id：end_date 这类字段大量重复（几百只股票同一个结束日期），只按它排的话
+        # MySQL 对并列行不保证稳定顺序——翻页会重复/漏行，codes_only 取的清单也和页面显示的
+        # 不是同一个顺序。补一个 id 兜底，排序才是确定的。
+        query = query.order_by(sort_col.asc() if order == 'asc' else sort_col.desc(), dlr.id.asc())
+
+        # codes_only：不返回记录，只返回「当前筛选+排序」下的有序股票代码清单。
+        # 「一键修复」拿它当取数源，于是所见即所修——页面筛什么就修什么（含搜索/个股板块/
+        # 修复状态/只看落后/日期区间），不再像以前那样只认 end_before/end_after 两个日期。
+        # 也正因为它认 status=pending，中断后「筛 pending → 再点一键修复」天然就是续修。
+        if request.args.get('codes_only', '', type=str).lower() in ('1', 'true', 'yes'):
+            sids = [r[0] for r in query.with_entities(dlr.stock_code_id).all()]
+            info = {}
+            for i in range(0, len(sids), 1000):      # 分批 IN，避免 SQL 过长
+                for sid, c in (StockCodes.query.filter(StockCodes.id.in_(sids[i:i + 1000]))
+                               .with_entities(StockCodes.id, StockCodes.code).all()):
+                    info[sid] = c
+            codes = []
+            for sid in sids:                          # 保持列表排序（如「最落后优先」）
+                c = info.get(sid)
+                if c and not c.startswith('BK'):      # 板块码不走个股修复流程
+                    codes.append(c)
+            codes = list(dict.fromkeys(codes))        # 去重保序
+            return jsonify({'success': True, 'codes': codes, 'count': len(codes),
+                            'matched': len(sids)})
 
         # 分页
         total = query.count()
@@ -2115,6 +2423,10 @@ def api_get_download_records():
                 'download_status': record.download_status,
                 'download_progress': record.download_progress,
                 'error_message': record.error_message,
+                'repair_status': record.repair_status,
+                'repair_progress': record.repair_progress,
+                'repair_error': record.repair_error,
+                'repair_time': record.repair_time.strftime('%Y-%m-%d %H:%M:%S') if record.repair_time else None,
                 'start_date': record.start_date.strftime('%Y-%m-%d') if record.start_date else None,
                 'end_date': record.end_date.strftime('%Y-%m-%d') if record.end_date else None,
                 'record_date': record.record_date.strftime('%Y-%m-%d') if record.record_date else None,
@@ -2136,6 +2448,159 @@ def api_get_download_records():
     except Exception as e:
         logging.error(f"获取下载记录失败: {e}")
         return jsonify({'error': str(e)}), 500
+
+
+@download_data_bp.route('/api/repair_stale_records', methods=['POST'])
+def api_repair_stale_records():
+    """一键修复「下载表单里结束日期落后」的个股：从各自 end_date 增量补到市场最新交易日。
+    复用板块修复 minute_data_repair（本地zip + TDX缺口 + 重生成15m + 补日K + 回写end_date）。
+    body{end_before:YYYY-MM-DD?} 只修结束日期<=该日的；缺省=修所有 end_date<市场最新 的落后个股。
+    body{preview:true} 只返回数量。自动排除退市(名称含"退")与板块码(BK)。进度/暂停复用 /board_data/api/repair_status|repair_pause。"""
+    try:
+        from App.services.minute_data_repair import start_repair, DEFAULT_ZIP_DIR
+        data = request.get_json(silent=True) or {}
+        end_before = (data.get('end_before') or '').strip()
+        end_after = (data.get('end_after') or '').strip()   # 结束日期 >= 某天（大约从这天起的落后股）
+        preview = bool(data.get('preview'))
+        with_trend = bool(data.get('with_trend'))
+
+        # 最新交易日（考虑15:00收盘；今天收盘后=07-11）——作为"是否已最新"的基准。
+        # 硬性排除 end_date 已 >= 最新交易日 的股票：已是最新，不需要下载（用户要求）。
+        latest_td, _is_td = get_latest_trading_date()
+
+        q = dlr.query.filter(
+            dlr.end_date.isnot(None),
+            dlr.end_date != date(2050, 1, 1),
+            dlr.record_date != date(2050, 1, 1),
+            dlr.end_date < latest_td,   # 已达最新交易日 → 已最新，跳过
+        )
+        # 结束日期范围筛选：≥ end_after 且 ≤ end_before（可只给其一）；base 已含 < 最新交易日
+        if end_after:
+            try:
+                q = q.filter(dlr.end_date >= datetime.strptime(end_after, '%Y-%m-%d').date())
+            except ValueError:
+                return jsonify({'success': False, 'message': '日期格式错误，用 YYYY-MM-DD'}), 400
+        if end_before:
+            try:
+                thr = datetime.strptime(end_before, '%Y-%m-%d').date()
+                q = q.filter(dlr.end_date <= thr)
+            except ValueError:
+                return jsonify({'success': False, 'message': '日期格式错误，用 YYYY-MM-DD'}), 400
+        else:
+            thr = latest_td
+
+        # 按结束日期升序取（最落后的排前面），供"按页依次修复"从最落后开始逐批下载
+        recs = q.order_by(dlr.end_date.asc()).with_entities(dlr.stock_code_id, dlr.end_date).all()
+        codes = []
+        if recs:
+            info = {s.id: (s.code, s.name) for s in
+                    StockCodes.query.filter(StockCodes.id.in_([r[0] for r in recs]))
+                    .with_entities(StockCodes.id, StockCodes.code, StockCodes.name).all()}
+            for sid, _end in recs:  # 已按 end_date 升序
+                cn = info.get(sid)
+                if not cn:
+                    continue
+                code, name = cn
+                if not code or code.startswith('BK'):
+                    continue
+                if name and '退' in name:
+                    continue
+                codes.append(code)
+            codes = list(dict.fromkeys(codes))  # 去重保序(最落后优先)
+
+        # list_only：只返回有序代码列表（前端"按页依次修复"用它分批）
+        if data.get('list_only'):
+            return jsonify({'success': True, 'codes': codes, 'count': len(codes),
+                            'latest_trading_date': str(latest_td)})
+        if preview:
+            return jsonify({'success': True, 'preview': True, 'count': len(codes),
+                            'latest_trading_date': str(latest_td), 'threshold': str(thr)})
+        if not codes:
+            return jsonify({'success': False, 'message': '没有符合条件的落后个股'}), 200
+
+        app = current_app._get_current_object()
+        ok, msg = start_repair(app, '下载表单落后修复', codes,
+                               zip_dir=DEFAULT_ZIP_DIR, then_trend=with_trend)
+        return jsonify({'success': ok, 'message': msg, 'count': len(codes)}), (200 if ok else 409)
+    except Exception as e:
+        logging.error(f"一键修复落后记录失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@download_data_bp.route('/api/repair_mark_pending', methods=['POST'])
+def api_repair_mark_pending():
+    """把一批股票整体标成 repair_status='pending'（已进修复队列，还没轮到）。
+
+    「一键修复」点下去第一件事就是调它：整批入队后，列表立刻能看出这一轮要修哪些，
+    而不是像以前那样只有正在跑的那 20 条变状态、剩下几百条还挂着上一轮的旧状态。
+    真正的价值在中断恢复——关页面/Flask 重启后，没修完的仍是 pending，
+    筛「修复状态=pending」就是剩余队列，再点一次一键修复即可续修。
+    只写 repair_*，不碰 download_*（盘后下载是另一条流水线，各记各的账）。
+    body{codes:[...]}。自动去板块码(BK)/去重。"""
+    try:
+        from App.services.minute_data_repair import mark_batch_repair_status
+        data = request.get_json(silent=True) or {}
+        codes = [str(c).strip() for c in (data.get('codes') or [])]
+        codes = list(dict.fromkeys([c for c in codes if c and not c.startswith('BK')]))
+        if not codes:
+            return jsonify({'success': False, 'message': '没有可入队的股票代码'}), 200
+        n = mark_batch_repair_status(codes, 'pending')
+        return jsonify({'success': True, 'marked': n, 'count': len(codes),
+                        'message': f'已把 {n} 条记录标为 pending（排队中）'})
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"批量标记 pending 失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@download_data_bp.route('/api/repair_reap_orphans', methods=['POST'])
+def api_repair_reap_orphans():
+    """回收「孤儿 processing」：修复页每次打开时调一次。
+
+    点「停止」退出是干净的（当前这只处理完才停），但 Flask 重启/进程崩溃不是——
+    正在修的那只会永远停在 processing，既不是终态也筛不进 pending 队列，续修时漏掉它。
+    没有修复任务在跑时，processing 一定是残留，整体回落成 pending 重新排队。"""
+    try:
+        from App.services.minute_data_repair import get_status
+        if get_status().get('running'):
+            # 有任务在跑，processing 是当前正在处理的那只，不能动
+            return jsonify({'success': True, 'reaped': 0, 'skipped_running': True})
+        now = datetime.utcnow()
+        n = dlr.query.filter(dlr.repair_status == 'processing').update(
+            {'repair_status': 'pending', 'repair_progress': 0.0,
+             'repair_error': '上一轮修复被中断（进程退出），已重新排队',
+             'updated_at': now}, synchronize_session=False)
+        db.session.commit()
+        return jsonify({'success': True, 'reaped': n, 'skipped_running': False})
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"回收孤儿 processing 失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@download_data_bp.route('/api/repair_codes', methods=['POST'])
+def api_repair_codes():
+    """修复指定的一批股票代码（下载详情页"按页依次修复"每批调用）。
+    body{codes:[...], with_trend?}。自动去板块码(BK)/去重。进度复用 /board_data/api/repair_status。"""
+    try:
+        from App.services.minute_data_repair import start_repair, DEFAULT_ZIP_DIR
+        data = request.get_json(silent=True) or {}
+        raw = data.get('codes') or []
+        codes = []
+        for c in raw:
+            c = str(c).strip()
+            if c and not c.startswith('BK'):
+                codes.append(c)
+        codes = list(dict.fromkeys(codes))
+        if not codes:
+            return jsonify({'success': False, 'message': '没有可修复的股票代码'}), 200
+        app = current_app._get_current_object()
+        ok, msg = start_repair(app, '按页修复', codes,
+                               zip_dir=DEFAULT_ZIP_DIR, then_trend=bool(data.get('with_trend')))
+        return jsonify({'success': ok, 'message': msg, 'count': len(codes)}), (200 if ok else 409)
+    except Exception as e:
+        logging.error(f"按页修复失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @download_data_bp.route('/api/download_records/<int:record_id>', methods=['GET'])
@@ -2338,6 +2803,41 @@ def api_batch_update_status():
         db.session.rollback()
         logging.error(f"批量更新下载记录状态失败: {e}")
         return jsonify({'error': str(e)}), 500
+
+
+@download_data_bp.route('/api/download_records/ignore', methods=['POST'])
+def api_ignore_download_records():
+    """「不再跟踪」：把选中记录所属股票标成忽略（end_date = record_date = 2050-01-01）。
+
+    用项目既有的忽略约定而不是删行：列表/一键修复/盘后下载/数据查看器的查询都已排除 2050，
+    修复回写 end_date 只往后推、不会把 2050 改回去；删行则历史账本没了，且以后可能被重建。
+    同一代码可能挂多条影子行（见 minute_data_repair._code_record_ids），按代码一起标。"""
+    try:
+        data = request.get_json(silent=True) or {}
+        ids = [int(i) for i in (data.get('ids') or []) if str(i).isdigit()]
+        if not ids:
+            return jsonify({'success': False, 'message': '请先勾选要移除的记录'}), 400
+
+        sids = {r[0] for r in db.session.query(dlr.stock_code_id).filter(dlr.id.in_(ids)).all()}
+        codes = sorted({r[0] for r in db.session.query(StockCodes.code)
+                        .filter(StockCodes.id.in_(sids)).all() if r[0]})
+        if codes:
+            sids |= {r[0] for r in db.session.query(StockCodes.id)
+                     .filter(StockCodes.code.in_(codes)).all()}
+        ignore_day = date(2050, 1, 1)
+        n = dlr.query.filter(dlr.stock_code_id.in_(sids)).update({
+            'end_date': ignore_day,
+            'record_date': ignore_day,
+            'updated_at': datetime.utcnow(),
+        }, synchronize_session=False)
+        db.session.commit()
+        logging.info(f"不再跟踪 {len(codes)} 只股票（{n} 条记录）: {','.join(codes)}")
+        return jsonify({'success': True, 'count': len(codes), 'rows': n, 'codes': codes,
+                        'message': f'已移除 {len(codes)} 只股票，不再出现在下载/修复列表'})
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"标记不再跟踪失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @download_data_bp.route('/api/available_stocks', methods=['GET'])

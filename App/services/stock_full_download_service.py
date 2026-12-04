@@ -148,6 +148,11 @@ def download_stock_full(stock_code: str, days: int = 240) -> Dict[str, Any]:
                 break
 
         data_15m = ResampleData.resample_1m_data(df_1m_full, '15m')
+        try:  # 1m 补不回的日子用新浪 15m 补丁顶上（见 App/services/m15_patch.py），算信号前合并
+            from App.services.m15_patch import merge_into
+            data_15m = merge_into(code, data_15m, df_1m_full)
+        except Exception as _pe:
+            logger.warning(f'{code} 合并 15m 补丁失败（忽略）: {_pe}')
         if data_15m is None or data_15m.empty:
             steps['m15'] = '15m 重采样结果为空'
         else:

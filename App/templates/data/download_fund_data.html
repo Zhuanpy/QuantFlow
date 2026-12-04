@@ -1,6 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="download-container">
+    <div class="qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">基金数据</h1>
+            <p class="qf-head-sub">基金重仓数据下载、基金列表管理与重仓分析</p>
+        </div>
+    </div>
+
     <!-- 页面切换标签 -->
     <div class="page-tabs">
         <button class="tab-btn active" data-tab="download">数据下载</button>
@@ -1256,6 +1263,102 @@
         flex-wrap: wrap;
     }
 }
+
+/* ================= 品牌统一（与 /dl、brand.css 一致）=================
+ * 只覆盖外观：深墨主按钮、白底细边卡片、下划线标签、流带进度条；结构与 JS 不变。 */
+.download-container { max-width: 1200px; margin: 1.75rem auto 3rem; }
+
+/* 一级标签：下划线式 */
+.download-container .page-tabs {
+    background: none; box-shadow: none; border-radius: 0; padding: 0; gap: .25rem;
+    border-bottom: 1px solid #e5e7eb; margin-bottom: 1.25rem;
+}
+.download-container .tab-btn {
+    flex: 0 0 auto; position: relative; padding: .6rem 1.1rem; border-radius: 8px 8px 0 0;
+    font-size: .95rem; font-weight: 600; color: #64748b; font-family: inherit;
+}
+.download-container .tab-btn:hover { background: #f1f5f9; color: var(--brand-ink); }
+.download-container .tab-btn.active { background: none; color: var(--brand-ink); }
+.download-container .tab-btn.active::after {
+    content: ""; position: absolute; left: .6rem; right: .6rem; bottom: -1px; height: 3px; border-radius: 3px;
+    background: var(--brand-flow);
+}
+
+/* 卡片 */
+.download-container .download-card {
+    border: 1px solid #e5e7eb; border-radius: 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+.download-container .download-header {
+    background: #fff; color: var(--brand-ink); text-align: left;
+    padding: 1.05rem 1.5rem; border-bottom: 1px solid #eef0f4;
+}
+.download-container .download-header h2 {
+    position: relative; padding-left: .8rem; font-size: 1.08rem; font-weight: 800; color: var(--brand-ink);
+}
+.download-container .download-header h2::before {
+    content: ""; position: absolute; left: 0; top: .18em; bottom: .18em; width: 4px; border-radius: 4px;
+    background: linear-gradient(180deg, var(--brand-rose), var(--brand-indigo), var(--brand-cyan));
+}
+.download-container .download-content { padding: 1.5rem; }
+.download-container .button-group { justify-content: flex-start; gap: .6rem; margin-bottom: 1.75rem; }
+
+/* 按钮：主操作深墨实心，其余白底描边，危险操作红色描边 */
+.download-container .btn, .modal .btn {
+    min-width: 0; padding: .55rem 1.1rem; border-radius: 10px; font-size: .9rem; font-weight: 600;
+    font-family: inherit; border: 1px solid transparent;
+    transition: background .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease;
+}
+.download-container .btn-sm { padding: .38rem .75rem; font-size: .82rem; border-radius: 8px; }
+.download-container .btn-primary, .modal .btn-primary {
+    background: var(--brand-bg); color: #fff; box-shadow: 0 6px 14px -8px rgba(30, 27, 75, .8);
+}
+.download-container .btn-primary:hover:not(:disabled), .modal .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #1f2937 0%, #312e81 100%);
+}
+.download-container .btn-info, .download-container .btn-warning,
+.download-container .btn-secondary, .modal .btn-secondary,
+.download-container .btn:not([class*="btn-primary"]):not([class*="btn-danger"]):not([class*="btn-info"]):not([class*="btn-warning"]):not([class*="btn-secondary"]) {
+    background: #fff; color: var(--brand-ink); border-color: #d4d4f7;
+}
+.download-container .btn-info:hover:not(:disabled), .download-container .btn-warning:hover:not(:disabled),
+.download-container .btn-secondary:hover:not(:disabled), .modal .btn-secondary:hover:not(:disabled) {
+    background: #f5f5ff; border-color: var(--brand-indigo); color: #3730a3;
+}
+.download-container .btn-warning { color: #b45309; border-color: #fcd9a8; }
+.download-container .btn-warning:hover:not(:disabled) { background: #fffbeb; border-color: #f59e0b; color: #92400e; }
+.download-container .btn-danger { background: #fff; color: #dc2626; border-color: #fecaca; }
+.download-container .btn-danger:hover:not(:disabled) { background: #fef2f2; border-color: #ef4444; color: #b91c1c; }
+.download-container .btn:disabled { opacity: .45; box-shadow: none; }
+
+/* 统计 / 进度 / 信息 */
+.download-container .stats-section h3, .download-container .progress-section h3,
+.download-container .info-section h3 { font-size: 1rem; font-weight: 700; color: var(--brand-ink); }
+.download-container .stats-grid { background: none; padding: 0; gap: .75rem; }
+.download-container .stat-item { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 1rem .5rem; }
+.download-container .stat-number { font-size: 1.7rem; margin-bottom: .25rem; }
+.download-container .stat-total { color: var(--brand-ink); }
+.download-container .progress-bar-container { height: 1.1rem; background: #eef0f6; }
+.download-container .progress-bar-fill { background: var(--brand-flow); font-size: .75rem; }
+.download-container .info-section { background: #f8fafc; border: 1px solid #e5e7eb; }
+
+/* 分析页 */
+.download-container .analysis-controls { background: #f8fafc; border: 1px solid #e5e7eb; }
+.download-container .analysis-summary { background: var(--brand-bg); }
+.download-container .sub-tabs { background: #f8fafc; border: 1px solid #e5e7eb; }
+.download-container .sub-tab-btn.active { background: var(--brand-ink); color: #fff; }
+.download-container .data-table th { background: #f8fafc; color: #475569; }
+
+/* 表单焦点 / 开关 */
+.download-container .form-input:focus, .download-container .form-select:focus, .modal .form-input:focus, .modal .form-textarea:focus {
+    border-color: var(--brand-indigo); box-shadow: 0 0 0 3px rgba(99, 102, 241, .15);
+}
+.download-container .selection-toggle input:checked + .toggle-slider { background-color: var(--brand-indigo); }
+
+/* 表格内小按钮 */
+.download-container .btn-edit { background: #fff; color: #3730a3; border: 1px solid #c7d2fe; border-radius: 6px; }
+.download-container .btn-edit:hover { background: #eef2ff; }
+.download-container .btn-delete { background: #fff; color: #dc2626; border: 1px solid #fecaca; border-radius: 6px; }
+.download-container .btn-delete:hover { background: #fef2f2; }
 </style>
 
 <script>

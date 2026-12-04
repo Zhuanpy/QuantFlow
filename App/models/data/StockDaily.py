@@ -22,6 +22,9 @@ class StockDaily(db.Model):
     """
     __tablename__ = 'data_stock_daily'
     __bind_key__ = 'quanttradingsystem'
+    # 按日期查（某日有多少只、全局最新日）原本只能扫 200MB 聚簇主键；二级索引自带 stock_code，
+    # 也让按股 COUNT 走小索引（见 daily_viewer_route._get_summary）。2026-11-26 已在线建到库里。
+    __table_args__ = (db.Index('idx_date', 'date'),)
 
     # ==================== 复合主键 ====================
     stock_code = db.Column(db.String(10), primary_key=True, nullable=False, comment='股票代码')
@@ -32,8 +35,8 @@ class StockDaily(db.Model):
     close = db.Column(db.Float, nullable=False, comment='收盘价')
     high = db.Column(db.Float, nullable=False, comment='最高价')
     low = db.Column(db.Float, nullable=False, comment='最低价')
-    volume = db.Column(db.BigInteger, nullable=False, comment='成交量')
-    money = db.Column(db.BigInteger, nullable=False, comment='成交额')
+    volume = db.Column(db.BigInteger, nullable=False, comment='成交量：个股为股；板块(BK)为东财原值(手)')
+    money = db.Column(db.BigInteger, nullable=False, comment='成交额(元)')
 
     # ==================== 基金持仓（按季度更新的外部数据） ====================
     fund_holdings_count = db.Column(db.Integer, nullable=True, default=0, comment='持有该股票的基金数量')
@@ -106,6 +109,24 @@ class StockDaily(db.Model):
         }
 
 
+def _normalize_volume_to_shares(stock_code: str, data):
+    """落库兜底：个股成交量统一为「股」。
+
+    任何数据源若把「手」原样传进来（如 AKShare stock_zh_a_hist），按 成交额/(成交量×收盘) ≈ 100
+    识别并 ×100（股的比值≈1；均价与收盘偏差小于涨跌停幅度，两个区间不交叠）。板块(BK)是指数点位，不适用。
+    """
+    if str(stock_code).upper().startswith('BK') or data.empty:
+        return data
+    import pandas as pd
+    vol = pd.to_numeric(data['volume'], errors='coerce')
+    ratio = pd.to_numeric(data['money'], errors='coerce') / (vol * pd.to_numeric(data['close'], errors='coerce'))
+    mask = (vol > 0) & ratio.between(50, 200)
+    if mask.any():
+        logger.warning(f"[日K] {stock_code} 有 {int(mask.sum())} 行成交量疑为「手」，已×100 转为股")
+        data.loc[mask, 'volume'] = vol[mask] * 100
+    return data
+
+
 def save_daily_stock_data_to_sql(stock_code: str, data: pd.DataFrame) -> bool:
     """
     将股票日线数据保存至数据库
@@ -123,6 +144,7 @@ def save_daily_stock_data_to_sql(stock_code: str, data: pd.DataFrame) -> bool:
         # 确保 date 列是纯日期（去掉时间部分），避免 pytdx 的 15:00 时间戳导致主键冲突
         data = data.copy()
         data['date'] = pd.to_datetime(data['date']).dt.date
+        data = _normalize_volume_to_shares(stock_code, data)
 
         inserted_count = 0
         updated_count = 0

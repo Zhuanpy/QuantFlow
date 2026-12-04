@@ -9,10 +9,63 @@ from App.models.data.basic_info import StockInfo
 from App.exts import db
 from datetime import date, datetime
 import logging
+import threading
+import time
 
 logger = logging.getLogger(__name__)
 
 daily_viewer_bp = Blueprint('daily_viewer', __name__)
+
+
+# ==================== 按股汇总缓存 ====================
+# data_stock_daily ≈200 万行 / 200MB，除主键外只有 idx_date。按股 COUNT/MIN/MAX 一次全扫要 5~7s，
+# 而总览与左侧列表每次打开都要它 → 这里算一次、进程内缓存，日K一天才更新一批，TTL 10 分钟足够；
+# 本页「下载日线」写库后主动失效。
+#   MIN/MAX 走主键 loose index scan（Using index for group-by，毫秒级）
+#   COUNT 强制走 idx_date（二级索引自带 stock_code，体积远小于聚簇主键，≈1s）
+_SUMMARY_TTL = 600
+_summary_cache = {'at': 0.0, 'data': None}
+_summary_lock = threading.Lock()
+
+
+def _invalidate_summary():
+    _summary_cache.update(at=0.0, data=None)
+
+
+def _get_summary():
+    """返回 [{code, name, records, start, end}]（start/end 为 date）。"""
+    now = time.time()
+    cached = _summary_cache['data']
+    if cached is not None and now - _summary_cache['at'] < _SUMMARY_TTL:
+        return cached
+    with _summary_lock:
+        cached = _summary_cache['data']
+        if cached is not None and time.time() - _summary_cache['at'] < _SUMMARY_TTL:
+            return cached
+        from sqlalchemy import text as sa_text
+        span = db.session.execute(sa_text(
+            'SELECT stock_code, MIN(date), MAX(date) FROM data_stock_daily GROUP BY stock_code'
+        )).fetchall()
+        try:
+            counts = dict(db.session.execute(sa_text(
+                'SELECT stock_code, COUNT(*) FROM data_stock_daily FORCE INDEX (idx_date) GROUP BY stock_code'
+            )).fetchall())
+        except Exception as e:  # 库里没建 idx_date 时退回普通写法（慢但正确）
+            logger.warning(f'[daily_viewer] idx_date 不可用，按主键统计: {e}')
+            db.session.rollback()
+            counts = dict(db.session.execute(sa_text(
+                'SELECT stock_code, COUNT(*) FROM data_stock_daily GROUP BY stock_code'
+            )).fetchall())
+        names = dict(db.session.query(StockInfo.code, StockInfo.name).all())
+        data = [{
+            'code': code,
+            'name': names.get(code) or '-',
+            'records': int(counts.get(code, 0)),
+            'start': mn,
+            'end': mx,
+        } for code, mn, mx in span]
+        _summary_cache.update(at=time.time(), data=data)
+        return data
 
 
 @daily_viewer_bp.route('/daily_viewer')
@@ -23,55 +76,26 @@ def daily_viewer_page():
 
 @daily_viewer_bp.route('/api/daily_viewer/overview', methods=['GET'])
 def get_overview():
-    """获取日线数据总览统计"""
+    """获取日线数据总览统计（由按股汇总缓存推出，不再三次全表扫描）"""
     try:
-        from sqlalchemy import text as sa_text
-
-        # 一次查询获取全部统计
-        row = db.session.execute(sa_text('''
-            SELECT
-                COUNT(DISTINCT stock_code) as stock_count,
-                SUM(CASE WHEN stock_code LIKE 'BK%' THEN 0 ELSE 1 END) as stock_records,
-                COUNT(DISTINCT CASE WHEN stock_code LIKE 'BK%' THEN stock_code END) as board_count,
-                COUNT(DISTINCT CASE WHEN stock_code NOT LIKE 'BK%' THEN stock_code END) as ind_stock_count,
-                MIN(date) as min_date,
-                MAX(date) as max_date
-            FROM data_stock_daily
-        ''')).fetchone()
-
-        stock_count = row[0] or 0
-        board_count = row[2] or 0
-        ind_stock_count = row[3] or 0
-        min_date = row[4].strftime('%Y-%m-%d') if row[4] else '-'
-        max_date = row[5].strftime('%Y-%m-%d') if row[5] else '-'
-
-        # 最新日期及该日有数据的股票数
-        recent_date = row[5]
-        recent_count = 0
-        if recent_date:
-            recent_count = db.session.execute(sa_text(
-                "SELECT COUNT(DISTINCT stock_code) FROM data_stock_daily WHERE date = :d"
-            ), {'d': str(recent_date)}).scalar() or 0
-
-        # 数据过期的股票数（最新日期 < 全局最新日期）
-        outdated_count = 0
-        if recent_date:
-            outdated_count = db.session.execute(sa_text('''
-                SELECT COUNT(*) FROM (
-                    SELECT stock_code, MAX(date) as mx
-                    FROM data_stock_daily GROUP BY stock_code HAVING mx < :d
-                ) t
-            '''), {'d': str(recent_date)}).scalar() or 0
+        summary = _get_summary()
+        boards = [r for r in summary if r['code'].startswith('BK')]
+        starts = [r['start'] for r in summary if r['start']]
+        ends = [r['end'] for r in summary if r['end']]
+        min_d = min(starts) if starts else None
+        max_d = max(ends) if ends else None
+        recent_count = sum(1 for r in summary if r['end'] == max_d) if max_d else 0
 
         return jsonify({
-            'stock_count': stock_count,
-            'board_count': board_count,
-            'ind_stock_count': ind_stock_count,
-            'min_date': min_date,
-            'max_date': max_date,
+            'stock_count': len(summary),
+            'board_count': len(boards),
+            'ind_stock_count': len(summary) - len(boards),
+            'min_date': min_d.strftime('%Y-%m-%d') if min_d else '-',
+            'max_date': max_d.strftime('%Y-%m-%d') if max_d else '-',
             'recent_count': recent_count,
-            'recent_date': recent_date.strftime('%Y-%m-%d') if recent_date else '-',
-            'outdated_count': outdated_count,
+            'recent_date': max_d.strftime('%Y-%m-%d') if max_d else '-',
+            # 数据过期的股票数（最新日期 < 全局最新日期）
+            'outdated_count': len(summary) - recent_count if max_d else 0,
         }), 200
 
     except Exception as e:
@@ -81,60 +105,38 @@ def get_overview():
 
 @daily_viewer_bp.route('/api/daily_viewer/stocks', methods=['GET'])
 def get_stocks():
-    """获取所有维护的股票列表（含每只股票的记录数和日期范围）"""
+    """获取所有维护的股票列表（含每只股票的记录数和日期范围）。
+
+    基于按股汇总缓存在内存里搜索/排序/分页（原实现 count() + 取页 各做一遍全表 GROUP BY）。
+    """
     try:
-        page = request.args.get('page', 1, type=int)
+        page = max(request.args.get('page', 1, type=int), 1)
         per_page = request.args.get('per_page', 50, type=int)
-        search = request.args.get('search', '', type=str)
+        search = request.args.get('search', '', type=str).strip()
         sort_by = request.args.get('sort_by', 'records', type=str)  # records / code / date
-        per_page = min(per_page, 200)
+        per_page = min(max(per_page, 1), 200)
 
-        # 子查询：按 stock_code 汇总
-        subq = db.session.query(
-            StockDaily.stock_code,
-            db.func.count(StockDaily.date).label('record_count'),
-            db.func.min(StockDaily.date).label('start_date'),
-            db.func.max(StockDaily.date).label('end_date'),
-        ).group_by(StockDaily.stock_code).subquery()
-
-        # 关联 stock_info 拿名称
-        query = db.session.query(
-            subq.c.stock_code,
-            subq.c.record_count,
-            subq.c.start_date,
-            subq.c.end_date,
-            StockInfo.name.label('stock_name'),
-        ).outerjoin(StockInfo, StockInfo.code == subq.c.stock_code)
-
-        # 搜索
+        rows = _get_summary()
         if search:
-            query = query.filter(
-                db.or_(
-                    subq.c.stock_code.like(f'%{search}%'),
-                    StockInfo.name.like(f'%{search}%'),
-                )
-            )
+            kw = search.lower()
+            rows = [r for r in rows if kw in r['code'].lower() or kw in (r['name'] or '').lower()]
 
-        # 排序
         if sort_by == 'code':
-            query = query.order_by(subq.c.stock_code)
+            rows = sorted(rows, key=lambda r: r['code'])
         elif sort_by == 'date':
-            query = query.order_by(subq.c.end_date.desc())
+            rows = sorted(rows, key=lambda r: (r['end'] or date.min, r['code']), reverse=True)
         else:  # records
-            query = query.order_by(subq.c.record_count.desc())
+            rows = sorted(rows, key=lambda r: r['records'], reverse=True)
 
-        total = query.count()
-        rows = query.offset((page - 1) * per_page).limit(per_page).all()
-
-        stocks = []
-        for row in rows:
-            stocks.append({
-                'code': row.stock_code,
-                'name': row.stock_name or '-',
-                'records': row.record_count,
-                'start_date': row.start_date.strftime('%Y-%m-%d') if row.start_date else '-',
-                'end_date': row.end_date.strftime('%Y-%m-%d') if row.end_date else '-',
-            })
+        total = len(rows)
+        page_rows = rows[(page - 1) * per_page: page * per_page]
+        stocks = [{
+            'code': r['code'],
+            'name': r['name'],
+            'records': r['records'],
+            'start_date': r['start'].strftime('%Y-%m-%d') if r['start'] else '-',
+            'end_date': r['end'].strftime('%Y-%m-%d') if r['end'] else '-',
+        } for r in page_rows]
 
         return jsonify({
             'stocks': stocks,
@@ -306,32 +308,175 @@ def get_stock_daily_data(stock_code):
         return jsonify({'error': str(e)}), 500
 
 
+# 周期 → pandas 重采样规则（周K 以周五为周末；月/季/年取自然期末）
+_PERIOD_RULES = {'w': 'W-FRI', 'm': 'ME', 'q': 'QE', 'y': 'YE'}
+
+
+def _load_daily_df(stock_code):
+    import pandas as pd
+    rows = db.session.query(
+        StockDaily.date, StockDaily.open, StockDaily.high, StockDaily.low,
+        StockDaily.close, StockDaily.volume, StockDaily.money,
+    ).filter(StockDaily.stock_code == stock_code).order_by(StockDaily.date).all()
+    df = pd.DataFrame(rows, columns=['date', 'open', 'high', 'low', 'close', 'volume', 'money'])
+    if not df.empty:
+        df['date'] = pd.to_datetime(df['date'])
+        # 2021-07~2024-03 旧导入数据约 2.1 万行 open=0（291 只），直接画会把K线实体拉到 0。
+        # 仅展示层兜底：开盘缺失按昨收（无昨收则按收盘）填，并打 open_missing 标记让前端注明；不改库。
+        miss = df['open'] <= 0
+        df['open_missing'] = miss
+        if miss.any():
+            fill = df['close'].shift(1).fillna(df['close'])
+            df.loc[miss, 'open'] = fill[miss]
+            df['high'] = df[['high', 'open', 'close']].max(axis=1)
+            low_ok = df['low'] > 0
+            df.loc[low_ok, 'low'] = df.loc[low_ok, ['low', 'open', 'close']].min(axis=1)
+    return df
+
+
+def _resample(df, period):
+    """日K → 周/月/季/年K。date 取该周期内最后一个真实交易日（而非日历期末）。"""
+    rule = _PERIOD_RULES.get(period)
+    if not rule or df.empty:
+        return df
+    d = df.set_index('date')
+    d['last_date'] = d.index
+    out = d.resample(rule).agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last',
+                                'volume': 'sum', 'money': 'sum', 'last_date': 'max',
+                                'open_missing': 'first'})
+    out = out.dropna(subset=['close'])
+    out['date'] = out['last_date']
+    return out.drop(columns=['last_date']).reset_index(drop=True)
+
+
 @daily_viewer_bp.route('/api/daily_viewer/stock/<stock_code>/chart', methods=['GET'])
 def get_stock_chart_data(stock_code):
-    """获取日线K线图数据（最近N天，不分页）"""
+    """K线数据（不分页）。
+
+    period: d(默认)/w/m/q/y —— 周期 K 由日K现场合成。
+    days:   只取最近 N 根；0 或不传 = 全部（本地日K自 2021 起，全量也只 ~1300 根）。
+    volume 单位为「股」（见 fix_daily_volume_units.py），money 为元。
+    """
     try:
-        days = request.args.get('days', 120, type=int)
-        days = max(20, min(days, 1000))
+        period = (request.args.get('period') or 'd').lower()
+        if period not in ('d', 'w', 'm', 'q', 'y'):
+            period = 'd'
+        days = request.args.get('days', 0, type=int)
 
-        rows = db.session.query(StockDaily).filter(
-            StockDaily.stock_code == stock_code
-        ).order_by(StockDaily.date.desc()).limit(days).all()
-
-        rows.reverse()  # 按日期正序
+        df = _resample(_load_daily_df(stock_code), period)
+        if days and days > 0:
+            df = df.tail(days)
 
         data = [{
             'date': r.date.strftime('%Y-%m-%d'),
-            'open': round(r.open, 2) if r.open else 0,
-            'high': round(r.high, 2) if r.high else 0,
-            'low': round(r.low, 2) if r.low else 0,
-            'close': round(r.close, 2) if r.close else 0,
-            'volume': r.volume or 0,
-        } for r in rows]
+            'open': round(float(r.open), 3), 'high': round(float(r.high), 3),
+            'low': round(float(r.low), 3), 'close': round(float(r.close), 3),
+            'volume': int(r.volume or 0), 'money': float(r.money or 0),
+            **({'om': 1} if getattr(r, 'open_missing', False) else {}),
+        } for r in df.itertuples(index=False)]
 
-        return jsonify({'data': data, 'days': days}), 200
+        return jsonify({'data': data, 'period': period, 'days': days}), 200
 
     except Exception as e:
         logger.error(f"获取K线图数据失败: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+def _limit_pct(code: str, name: str) -> float:
+    """涨跌停幅度：ST 5%；创业板/科创板 20%；北交所 30%；其余 10%。"""
+    if name and 'ST' in name.upper():
+        return 0.05
+    if code.startswith(('300', '301', '688', '689')):
+        return 0.20
+    if code.startswith(('8', '4', '920')):
+        return 0.30
+    return 0.10
+
+
+@daily_viewer_bp.route('/api/daily_viewer/stock/<stock_code>/quote', methods=['GET'])
+def get_stock_quote(stock_code):
+    """右侧报价栏：价格类全由本地日K算；股本/估值取 data_stock_basic_quote 快照（标注快照日期）。"""
+    try:
+        import pandas as pd
+        df = _load_daily_df(stock_code)
+        if df.empty:
+            return jsonify({'error': '无日K数据'}), 404
+
+        info = StockInfo.query.filter_by(code=stock_code).first()
+        name = info.name if info else '-'
+        is_board = stock_code.upper().startswith('BK')
+
+        last = df.iloc[-1]
+        prev_close = float(df.iloc[-2].close) if len(df) > 1 else None
+        close = float(last.close)
+
+        def pct(a, b):
+            return round((a - b) / b * 100, 2) if (a is not None and b) else None
+
+        vol = float(last.volume or 0)
+        money = float(last.money or 0)
+        prev5 = df.iloc[-6:-1]['volume']
+        vol_ratio = round(vol / prev5.mean(), 2) if len(prev5) and prev5.mean() > 0 else None
+        y1 = df[df['date'] > last.date - pd.Timedelta(days=365)]
+
+        q = {
+            'code': stock_code, 'name': name, 'is_board': is_board,
+            'date': last.date.strftime('%Y-%m-%d'),
+            'close': close, 'prev_close': prev_close,
+            'change': round(close - prev_close, 3) if prev_close else None,
+            'change_pct': pct(close, prev_close),
+            'open': float(last.open), 'high': float(last.high), 'low': float(last.low),
+            'amplitude': round((float(last.high) - float(last.low)) / prev_close * 100, 2) if prev_close else None,
+            'avg_price': round(money / vol, 3) if (vol > 0 and money > 0 and not is_board) else None,
+            'volume': vol, 'money': money, 'vol_ratio': vol_ratio,
+            'high_52w': float(y1['high'].max()), 'low_52w': float(y1['low'].min()),
+            'high_all': float(df['high'].max()), 'low_all': float(df['low'].min()),
+            'first_date': df.iloc[0].date.strftime('%Y-%m-%d'),
+            'bars': len(df),
+        }
+
+        if not is_board and prev_close:
+            lp = _limit_pct(stock_code, name)
+            q['limit_up'] = round(prev_close * (1 + lp) + 1e-9, 2)
+            q['limit_down'] = round(prev_close * (1 - lp) + 1e-9, 2)
+
+        # 股本 / 估值快照
+        if not is_board:
+            from App.models.data.StockBasicQuote import StockBasicQuote
+            bq = StockBasicQuote.query.filter_by(stock_code=stock_code).first()
+            if bq:
+                q['fund'] = {
+                    'quote_date': bq.quote_date.strftime('%Y-%m-%d') if bq.quote_date else None,
+                    'total_shares': bq.total_shares, 'float_shares': bq.float_shares,
+                    # 市值按「最新收盘 × 股本」现算（股本变动慢，比快照里的旧市值更贴近当前）
+                    'total_mv': close * bq.total_shares if bq.total_shares else None,
+                    'float_mv': close * bq.float_shares if bq.float_shares else None,
+                    # 估值是快照当日口径（利润会随财报变，不按现价外推）
+                    'pe_ttm': bq.pe_ttm, 'pe_static': bq.pe_static, 'pb': bq.pb,
+                }
+                if bq.float_shares:
+                    q['turnover'] = round(vol / bq.float_shares * 100, 2)
+
+        return jsonify(q), 200
+
+    except Exception as e:
+        logger.error(f"获取 {stock_code} 报价栏失败: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@daily_viewer_bp.route('/api/daily_viewer/stock/<stock_code>/financials', methods=['GET'])
+def get_stock_financials(stock_code):
+    """定期报告（发布日 / 指标 / 单季 / 发布后反应 / PDF）+ 关联的 Claude 估值报告。?force=1 强制重抓。"""
+    try:
+        from App.services.financial_report_service import build, sync
+        if stock_code.upper().startswith('BK'):
+            return jsonify({'code': stock_code, 'reports': [], 'valuations': [], 'is_board': True}), 200
+        if request.args.get('force') == '1':
+            sync(stock_code, force=True)
+        return jsonify(build(stock_code)), 200
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"获取 {stock_code} 财报失败: {e}")
         return jsonify({'error': str(e)}), 500
 
 
@@ -486,6 +631,7 @@ def download_daily_data():
         success = save_daily_stock_data_to_sql(stock_code, df)
         if not success:
             return jsonify({'error': '保存数据到数据库失败'}), 500
+        _invalidate_summary()
 
         # 查询保存后的数据范围
         updated = db.session.query(

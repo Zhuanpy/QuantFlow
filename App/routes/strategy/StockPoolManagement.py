@@ -7,7 +7,7 @@ from App.exts import db
 from App.models.strategy.StockPool import StockPool
 from App.models.data.Stock1m import RecordStockMinute
 from App.models.data.basic_info import StockCodes
-from sqlalchemy import text, and_, or_
+from sqlalchemy import text, and_, or_, bindparam
 from datetime import datetime, date
 import logging
 import csv
@@ -21,8 +21,178 @@ stock_pool_bp = Blueprint('stock_pool', __name__, url_prefix='/stock_pool')
 
 @stock_pool_bp.route('/')
 def stock_pool_page():
-    """股票池管理页面"""
+    """股票池管理页面。打开即按当前持仓(模拟+真实)双向同步「交易中」标签。"""
+    try:
+        from App.services.pool_holdings_sync import sync_trading_from_holdings
+        res = sync_trading_from_holdings()
+        if res['created'] or res['tagged'] or res['untagged']:
+            logger.info(f"[pool] 持仓同步: 入池{res['created']} 打标{res['tagged']} 摘标{res['untagged']}")
+    except Exception:
+        logger.exception('[pool] 打开页面同步持仓失败（不影响页面）')
     return render_template('strategy/stock_pool_management.html')
+
+
+def _codes_latest_boards(codes):
+    """codes → {stock_code: (board_code, board_name)}，按 industry_eastmoney 最新日期取一个板块。
+
+    与列表里展示的"所属板块"同口径（每只股票取 MAX(date) 那条），用于板块筛选/下拉。
+    """
+    codes = [c for c in codes if c]
+    if not codes:
+        return {}
+    eng = db.engines['quanttradingsystem']
+    stmt = text('''
+        SELECT t.stock_code, t.board_code, t.board_name
+          FROM industry_eastmoney t
+          JOIN (SELECT stock_code, MAX(date) mx FROM industry_eastmoney
+                 WHERE stock_code IN :codes GROUP BY stock_code) m
+            ON t.stock_code = m.stock_code AND t.date = m.mx
+         WHERE t.stock_code IN :codes
+    ''').bindparams(bindparam('codes', expanding=True))
+    out = {}
+    try:
+        with eng.connect() as conn:
+            for r in conn.execute(stmt, {'codes': codes}).fetchall():
+                out.setdefault(r.stock_code, (r.board_code, r.board_name))
+    except Exception:
+        logger.exception('[pool] 取板块映射失败')
+    return out
+
+
+def _codes_by_trend(codes, trend='', amp='', length=''):
+    """codes → 同时满足 趋势方向/振幅分位/长度分位 三项条件(AND)的 stock_code 集合。
+
+    依据每只股票最新一条分布快照(merge_below=0);分位按当前方向取对应 up/dn 序列。
+      trend  : up=向上(current_direction==1) / down=向下(非空且非 1)
+      amp    : high=振幅经验分位≥0.8(近历史极值) / low=≤0.2
+      length : high=长度经验分位≥0.8(周期偏长) / low=≤0.2
+    空字符串表示该项不筛。
+    """
+    codes = [c for c in codes if c]
+    if not codes:
+        return set()
+    from App.models.strategy.StockDistSnapshot import StockDistSnapshot
+    from sqlalchemy import func
+    snap_sub = (db.session.query(
+                    StockDistSnapshot.stock_code,
+                    func.max(StockDistSnapshot.snapshot_date).label('md'))
+                .filter(StockDistSnapshot.stock_code.in_(codes),
+                        StockDistSnapshot.merge_below == 0)
+                .group_by(StockDistSnapshot.stock_code).subquery())
+    rows = (db.session.query(StockDistSnapshot)
+            .join(snap_sub, and_(
+                StockDistSnapshot.stock_code == snap_sub.c.stock_code,
+                StockDistSnapshot.snapshot_date == snap_sub.c.md))
+            .filter(StockDistSnapshot.merge_below == 0).all())
+
+    def _pct_ok(p, bucket):
+        if not bucket:
+            return True
+        if p is None:
+            return False
+        if bucket == 'high':
+            return p >= 0.8
+        if bucket == 'low':
+            return p <= 0.2
+        return True
+
+    keep = set()
+    for r in rows:
+        is_up = r.current_direction == 1
+        if trend == 'up' and not is_up:
+            continue
+        if trend == 'down' and not (r.current_direction is not None and not is_up):
+            continue
+        if not _pct_ok(r.amp_up_pct if is_up else r.amp_dn_pct, amp):
+            continue
+        if not _pct_ok(r.len_up_pct if is_up else r.len_dn_pct, length):
+            continue
+        keep.add(r.stock_code)
+    return keep
+
+
+@stock_pool_bp.route('/api/boards')
+def get_pool_boards():
+    """当前活跃股票池里出现的板块（最新口径）+ 计数，供板块筛选下拉用。"""
+    try:
+        from collections import Counter
+        codes = [r.stock_code for r in
+                 StockPool.query.filter(StockPool.is_active == True,
+                                        StockPool.is_excluded == False)
+                 .with_entities(StockPool.stock_code).all()]
+        cb = _codes_latest_boards(codes)
+        cnt, names = Counter(), {}
+        for _c, (bc, bn) in cb.items():
+            if bc:
+                cnt[bc] += 1
+                names[bc] = bn
+        boards = [{'board_code': bc, 'board_name': names.get(bc) or bc, 'count': n}
+                  for bc, n in cnt.items()]
+        # 富集：板块趋势打分（最新一条）+ 个人偏好分，供参考筛选
+        bcs = [b['board_code'] for b in boards]
+        trend, prefs = {}, {}
+        if bcs:
+            try:
+                from App.models.evaluation.BoardTrendScore import BoardTrendScore
+                for r in (BoardTrendScore.query
+                          .filter(BoardTrendScore.board_code.in_(bcs))
+                          .order_by(BoardTrendScore.board_code,
+                                    BoardTrendScore.record_date.desc()).all()):
+                    trend.setdefault(r.board_code, {
+                        'stage': r.trend_stage, 'score': r.total_score, 'signal': r.signal})
+            except Exception:
+                logger.exception('[pool] 取板块趋势分失败')
+            try:
+                from App.models.evaluation.BoardPreference import BoardPreference
+                prefs = {p.board_code: p.preference_score for p in
+                         BoardPreference.query.filter(BoardPreference.board_code.in_(bcs)).all()}
+            except Exception:
+                logger.exception('[pool] 取板块偏好分失败')
+        for b in boards:
+            t = trend.get(b['board_code'])
+            b['trend_stage'] = t['stage'] if t else None
+            b['trend_score'] = t['score'] if t else None
+            b['signal'] = t['signal'] if t else None
+            b['pref_score'] = prefs.get(b['board_code'])
+        # 排序：偏好分降序(未打分沉底) → 趋势分降序 → 数量
+        boards.sort(key=lambda x: (-(x['pref_score'] or -1),
+                                   -(x['trend_score'] or -1), -x['count']))
+        return jsonify({'success': True, 'data': boards})
+    except Exception as e:
+        logger.error(f"获取股票池板块失败: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_pool_bp.route('/api/remove_board', methods=['POST'])
+def api_remove_board():
+    """把某板块在池的股票全部移出股票池（is_active=False + 清空状态，不再跟踪）。
+
+    body: { board_code: 'BK....' }
+    """
+    data = request.get_json(silent=True) or {}
+    board = (data.get('board_code') or '').strip()
+    if not board:
+        return jsonify({'success': False, 'message': '缺少 board_code'}), 400
+    try:
+        codes = [r.stock_code for r in
+                 StockPool.query.filter(StockPool.is_active == True,
+                                        StockPool.is_excluded == False)
+                 .with_entities(StockPool.stock_code).all()]
+        cb = _codes_latest_boards(codes)
+        target = {c for c, (bc, _bn) in cb.items() if bc == board}
+        n = 0
+        if target:
+            for s in StockPool.query.filter(StockPool.stock_code.in_(target),
+                                            StockPool.is_active == True).all():
+                s.is_active = False
+                s.set_states([])
+                n += 1
+            db.session.commit()
+        return jsonify({'success': True, 'removed': n, 'board_code': board})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception('[pool] 移除板块失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @stock_pool_bp.route('/api/statistics')
@@ -58,7 +228,8 @@ def get_stocks():
         query = StockPool.query
 
         if pool_type:
-            query = query.filter(StockPool.pool_type == pool_type)
+            # 多状态：标签页命中"拥有该状态"的股票（即使同时还在别的状态里）
+            query = query.filter(text("FIND_IN_SET(:pt, pool_states)").bindparams(pt=pool_type))
         if industry:
             query = query.filter(StockPool.industry == industry)
         if is_active.lower() == 'true':
@@ -75,6 +246,26 @@ def get_stocks():
                 StockPool.stock_name.like(f'%{search}%'),
                 StockPool.tags.like(f'%{search}%')
             ))
+
+        # 板块筛选：只保留"最新所属板块 == 选定 board_code"的池内股票
+        board = (request.args.get('board') or '').strip()
+        if board:
+            cur_codes = [r.stock_code for r in
+                         query.with_entities(StockPool.stock_code).all()]
+            cb = _codes_latest_boards(cur_codes)
+            keep = {c for c, (bc, _bn) in cb.items() if bc == board}
+            query = query.filter(StockPool.stock_code.in_(keep or {'__none__'}))
+
+        # 趋势筛选：按最新 15m 分布快照（merge_below=0）分别筛 方向/振幅分位/长度分位（三项 AND）
+        #   trend: up/down　amp: high(≥0.8)/low(≤0.2)　len: high/low
+        trend = (request.args.get('trend') or '').strip()
+        amp = (request.args.get('amp') or '').strip()
+        length = (request.args.get('len') or '').strip()
+        if trend or amp or length:
+            cur_codes = [r.stock_code for r in
+                         query.with_entities(StockPool.stock_code).all()]
+            keep = _codes_by_trend(cur_codes, trend, amp, length)
+            query = query.filter(StockPool.stock_code.in_(keep or {'__none__'}))
 
         # 排序
         if sort_by == 'score_desc':
@@ -120,9 +311,52 @@ def get_stocks():
                     s['latest_close'] = None
                     s['latest_close_date'] = None
 
+            # 当前 15m 趋势 + 预估目标价：取每只股票最新一条分布快照（原始口径 merge_below=0）
+            try:
+                from App.models.strategy.StockDistSnapshot import StockDistSnapshot
+                snap_sub = (db.session.query(
+                                StockDistSnapshot.stock_code,
+                                func.max(StockDistSnapshot.snapshot_date).label('md'))
+                            .filter(StockDistSnapshot.stock_code.in_(codes),
+                                    StockDistSnapshot.merge_below == 0)
+                            .group_by(StockDistSnapshot.stock_code).subquery())
+                snap_rows = (db.session.query(StockDistSnapshot)
+                             .join(snap_sub, and_(
+                                 StockDistSnapshot.stock_code == snap_sub.c.stock_code,
+                                 StockDistSnapshot.snapshot_date == snap_sub.c.md))
+                             .filter(StockDistSnapshot.merge_below == 0).all())
+                snap_map = {r.stock_code: r for r in snap_rows}
+                for s in stocks:
+                    r = snap_map.get(s['stock_code'])
+                    if not r:
+                        s['cur_trend'] = None
+                        continue
+                    is_up = r.current_direction == 1
+                    amp_mean = r.amp_up_mean if is_up else r.amp_dn_mean
+                    target = None
+                    if r.cur_start_price and amp_mean is not None:
+                        target = (r.cur_start_price * (1 + amp_mean) if is_up
+                                  else r.cur_start_price * (1 - amp_mean))
+                    s['cur_trend'] = {
+                        'direction': r.current_direction,
+                        'signal_name': r.current_signal_name,
+                        'amp_current': r.amp_up_current if is_up else r.amp_dn_current,
+                        'amp_mean': amp_mean,
+                        'amp_pct': r.amp_up_pct if is_up else r.amp_dn_pct,
+                        'len_current': r.len_up_current if is_up else r.len_dn_current,
+                        'len_pct': r.len_up_pct if is_up else r.len_dn_pct,
+                        'start_price': r.cur_start_price,
+                        'last_price': r.cur_last_price,
+                        'target_price': round(target, 2) if target is not None else None,
+                        'snapshot_date': r.snapshot_date.isoformat() if r.snapshot_date else None,
+                    }
+            except Exception:
+                logger.exception('[pool] 取 15m 趋势/预估目标价失败')
+                for s in stocks:
+                    s.setdefault('cur_trend', None)
+
             # 批量查所属板块（industry_eastmoney），优先用每只股票最新一条记录
             try:
-                from sqlalchemy import text
                 eng = db.engines['quanttradingsystem']
                 with eng.connect() as conn:
                     rows = conn.execute(text(
@@ -345,17 +579,68 @@ def update_score(stock_id):
 def remove_stock(stock_id):
     """移出股票池：软删除（is_active=False），保留记录与历史，可重新添加恢复。
 
-    与「归档」区别：归档仍在池内(归档 Tab 可见)，移出后不出现在任何 Tab。
+    移出后不出现在任何 Tab；区别于硬删除(/api/delete)会彻底删行。
     """
     try:
         stock = StockPool.query.get_or_404(stock_id)
         stock.is_active = False
+        stock.set_states([])   # 移出股票池 → 清空所有状态标签
         db.session.commit()
         return jsonify({'success': True, 'message': f'已移出股票池：{stock.stock_code}'})
     except Exception as e:
         db.session.rollback()
         logger.error(f"移出股票池失败: {e}")
         return jsonify({'success': False, 'message': f'移出失败: {str(e)}'}), 500
+
+
+@stock_pool_bp.route('/api/add_state', methods=['POST'])
+def api_add_state():
+    """给一只或多只股票"添加"一个状态标签（保留已有状态）。
+    body: { stock_ids: [..], state: 'watching'|'candidate'|'trading' }
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        ids = [int(i) for i in (data.get('stock_ids') or []) if str(i).strip()]
+        state = (data.get('state') or '').strip()
+        if not ids or state not in StockPool.VALID_STATES:
+            return jsonify({'success': False, 'message': '参数有误（stock_ids / state）'}), 400
+        n = 0
+        for sid in ids:
+            stock = StockPool.query.get(sid)
+            if stock:
+                stock.add_state(state)
+                n += 1
+        db.session.commit()
+        return jsonify({'success': True, 'message': f'已为 {n} 只添加「{state}」标签', 'updated': n})
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"添加状态失败: {e}")
+        return jsonify({'success': False, 'message': f'添加状态失败: {str(e)}'}), 500
+
+
+@stock_pool_bp.route('/api/remove_state', methods=['POST'])
+def api_remove_state():
+    """移除一只或多只股票的某个状态标签（允许移到 0 标签，仍留在池中）。
+    body: { stock_ids: [..], state: '...' }
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        ids = [int(i) for i in (data.get('stock_ids') or []) if str(i).strip()]
+        state = (data.get('state') or '').strip()
+        if not ids or state not in StockPool.VALID_STATES:
+            return jsonify({'success': False, 'message': '参数有误（stock_ids / state）'}), 400
+        n = 0
+        for sid in ids:
+            stock = StockPool.query.get(sid)
+            if stock:
+                stock.remove_state(state)
+                n += 1
+        db.session.commit()
+        return jsonify({'success': True, 'message': f'已移除 {n} 只的「{state}」标签', 'updated': n})
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"移除状态失败: {e}")
+        return jsonify({'success': False, 'message': f'移除状态失败: {str(e)}'}), 500
 
 
 @stock_pool_bp.route('/api/delete/<int:stock_id>', methods=['DELETE'])
@@ -472,7 +757,7 @@ def api_filter_scan():
         data = request.get_json(silent=True) or {}
         pool_type = data.get('pool_type')
         filters = data.get('filters', {})
-        if pool_type not in ('candidate', 'watching', 'trading', 'archived'):
+        if pool_type not in ('candidate', 'watching', 'trading'):
             return jsonify({'success': False, 'message': '需要有效的 pool_type'}), 400
 
         stocks = StockPool.query.filter(
@@ -538,7 +823,7 @@ def api_apply_rules():
     """
     应用一组自动化规则，返回每条规则触发的股票列表。
     body: {
-      candidate_archive_days: 30,    candidate 在池中超过 N 天未晋升 → archived
+      candidate_archive_days: 30,    candidate 在池中超过 N 天未晋升 → 移出股票池
       degenerate_demote: {           watching 模型综合 DEGENERATE → candidate
           enabled: true,
           month: '2026-04',          检查健康度用的月份
@@ -550,9 +835,9 @@ def api_apply_rules():
         from datetime import timedelta
         data = request.get_json(silent=True) or {}
 
-        results = {'archived_old_candidates': [], 'demoted_degenerate': []}
+        results = {'removed_old_candidates': [], 'demoted_degenerate': []}
 
-        # 规则 1：candidate 超 N 天未晋升
+        # 规则 1：candidate 超 N 天未晋升 → 移出股票池(软删 is_active=False)
         days = int(data.get('candidate_archive_days', 30) or 30)
         if days > 0:
             cutoff = datetime.utcnow() - timedelta(days=days)
@@ -563,14 +848,12 @@ def api_apply_rules():
                 StockPool.created_at <= cutoff,
             ).all()
             for s in old_candidates:
-                old_pool = s.pool_type
-                s.pool_type = 'archived'
-                s.exclusion_reason = (s.exclusion_reason or '') + f' 候选超 {days} 天未晋升自动归档'
+                s.is_active = False
+                s.exclusion_reason = (s.exclusion_reason or '') + f' 候选超 {days} 天未晋升自动移出'
                 s.updated_at = datetime.utcnow()
-                results['archived_old_candidates'].append({
+                results['removed_old_candidates'].append({
                     'id': s.id, 'stock_code': s.stock_code, 'stock_name': s.stock_name,
                     'created_at': s.created_at.isoformat() if s.created_at else None,
-                    'from': old_pool,
                 })
 
         # 规则 2：watching 模型 DEGENERATE 降级
@@ -621,7 +904,7 @@ def api_apply_rules():
         db.session.commit()
         return jsonify({
             'success': True,
-            'archived_count': len(results['archived_old_candidates']),
+            'removed_count': len(results['removed_old_candidates']),
             'demoted_count': len(results['demoted_degenerate']),
             'details': results,
         })

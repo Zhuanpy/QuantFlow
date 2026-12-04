@@ -3,15 +3,18 @@
 {% block content %}
 <div class="container">
     <!-- 顶部统计 -->
-    <div class="pool-header">
-        <div class="header-left">
-            <h1>股票池管理</h1>
-            <p>管理交易、观察、候选股票池，追踪评分与状态</p>
+    <div class="pool-header qf-head">
+        <div class="header-left qf-head-main">
+            <h1 class="qf-head-title">股票池管理</h1>
+            <p class="qf-head-sub">管理交易、观察、候选股票池，追踪评分与状态</p>
         </div>
         <div class="header-actions">
             <button class="btn btn-primary" onclick="showAddModal()">+ 添加股票</button>
+            <button class="btn btn-outline" id="snapBtn" onclick="updateSnapshots()" data-running="0"
+                    title="按最新 15m 数据重算全部个股分布快照，刷新「当前趋势(15m)/预估目标价」">🔄 更新快照</button>
             <button class="btn btn-outline" onclick="showImportModal()">从记录导入</button>
             <button class="btn btn-outline" onclick="exportStocks()">导出</button>
+            <a class="btn btn-outline" href="/trade/real?mode=real" target="_blank" title="打开交易管理(计划与成交)">📋 交易管理</a>
         </div>
     </div>
 
@@ -29,10 +32,6 @@
             <div class="stat-num" id="statCandidate">0</div>
             <div class="stat-text">候选池</div>
         </div>
-        <div class="stat-card archived">
-            <div class="stat-num" id="statArchived">0</div>
-            <div class="stat-text">已归档</div>
-        </div>
         <div class="stat-card score">
             <div class="stat-num" id="statAvgScore">0</div>
             <div class="stat-text">平均评分</div>
@@ -41,16 +40,31 @@
 
     <!-- Tab 切换 -->
     <div class="tab-bar">
-        <button class="tab active" data-type="" onclick="switchTab(this)">全部</button>
+        <button class="tab active" data-type="all" onclick="switchTab(this)">全部</button>
+        <button class="tab" data-type="watching" onclick="switchTab(this)">观察</button>
+        <button class="tab" data-type="candidate" onclick="switchTab(this)">候选</button>
         <button class="tab" data-type="trading" onclick="switchTab(this)">交易中</button>
-        <button class="tab" data-type="watching" onclick="switchTab(this)">观察中</button>
-        <button class="tab" data-type="candidate" onclick="switchTab(this)">候选池</button>
-        <button class="tab" data-type="archived" onclick="switchTab(this)">归档</button>
+        <button class="tab" data-type="board" onclick="switchTab(this)" title="按板块汇总，可整块移出股票池">板块</button>
         <div class="tab-right">
-            <div class="search-box">
-                <input type="text" id="searchInput" placeholder="搜索代码/名称/标签..." onkeypress="if(event.key==='Enter')loadStocks()">
-                <button onclick="loadStocks()">搜索</button>
-            </div>
+            <!-- 筛选 -->
+            <select id="boardFilter" class="sort-select" onchange="loadStocks()" title="按所属板块（东财行业）筛选">
+                <option value="">全部板块</option>
+            </select>
+            <select id="trendFilter" class="sort-select" onchange="loadStocks()" title="按当前 15m 分布快照的趋势方向筛选">
+                <option value="">全部趋势</option>
+                <option value="up">↑ 上涨</option>
+                <option value="down">↓ 下跌</option>
+            </select>
+            <select id="ampFilter" class="sort-select" onchange="loadStocks()" title="按当前周期振幅经验分位筛选">
+                <option value="">全部振幅</option>
+                <option value="high">振幅高位(≥80分)</option>
+                <option value="low">振幅低位(≤20分)</option>
+            </select>
+            <select id="lenFilter" class="sort-select" onchange="loadStocks()" title="按当前周期长度经验分位筛选">
+                <option value="">全部长度</option>
+                <option value="high">长度高位(≥80分)</option>
+                <option value="low">长度低位(≤20分)</option>
+            </select>
             <select id="sortBy" class="sort-select" onchange="loadStocks()">
                 <option value="priority">优先级排序</option>
                 <option value="score_desc">评分从高到低</option>
@@ -58,6 +72,13 @@
                 <option value="updated">最近更新</option>
                 <option value="name">代码排序</option>
             </select>
+            <!-- 搜索 -->
+            <div class="search-box">
+                <input type="text" id="searchInput" placeholder="搜索代码/名称/标签..." onkeypress="if(event.key==='Enter')loadStocks()">
+                <button onclick="loadStocks()">搜索</button>
+            </div>
+            <!-- 重置 -->
+            <button class="reset-btn" onclick="resetFilters()" title="清空板块/排序/搜索并回到「全部」">重置</button>
         </div>
     </div>
 
@@ -65,11 +86,9 @@
     <div class="batch-bar" id="batchBar">
         <span>已选 <strong id="selectedCount">0</strong> 项</span>
         <div class="batch-actions">
-            <button class="btn btn-sm" onclick="batchMove('trading')">移入交易</button>
-            <button class="btn btn-sm" onclick="batchMove('watching')">移入观察</button>
-            <button class="btn btn-sm" onclick="batchMove('candidate')">移入候选</button>
-            <button class="btn btn-sm" onclick="batchMove('archived')">归档</button>
-            <button class="btn btn-sm btn-danger" onclick="batchDelete()">删除</button>
+            <!-- 3 个状态按钮按当前标签动态渲染：当前标签那个=移除，其余=添加 -->
+            <span id="batchStateBtns"></span>
+            <button class="btn btn-sm btn-danger" onclick="batchRemove()">移出股票池</button>
             <button class="btn btn-sm" onclick="clearSelection()">取消</button>
         </div>
     </div>
@@ -200,7 +219,6 @@
                             <option value="trading">交易中</option>
                             <option value="watching">观察中</option>
                             <option value="candidate">候选池</option>
-                            <option value="archived">归档</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -311,7 +329,7 @@
         <div class="modal-footer" style="padding:.75rem 1rem;display:flex;gap:.5rem;justify-content:flex-end;">
             <button class="btn btn-outline" onclick="closeModal('filterModal')">取消</button>
             <button class="btn btn-primary" onclick="runFilterScan()">扫描</button>
-            <button class="btn btn-danger" id="filterApplyBtn" onclick="applyFilterRemove()" style="display:none;">确认全部归档</button>
+            <button class="btn btn-danger" id="filterApplyBtn" onclick="applyFilterRemove()" style="display:none;">确认全部移出</button>
         </div>
     </div>
 </div>
@@ -325,7 +343,7 @@
         </div>
         <div class="modal-body" style="padding:1rem;">
             <label style="display:block;margin-bottom:.6rem;">
-                候选池超过多少天未晋升 → 自动归档（设 0 跳过）：
+                候选池超过多少天未晋升 → 自动移出股票池（设 0 跳过）：
                 <input type="number" id="rulesDays" value="30" min="0" max="365" style="width:100%;padding:.4rem;margin-top:.2rem;">
             </label>
             <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem;">
@@ -410,8 +428,10 @@
 .btn-primary:hover { background: var(--secondary-color); }
 .btn-outline { background: #fff; color: var(--text-primary); border: 1px solid #e2e8f0; }
 .btn-outline:hover { border-color: var(--primary-color); color: var(--primary-color); }
-.btn-danger { background: #ef4444; color: #fff; }
-.btn-danger:hover { background: #dc2626; }
+/* .btn.btn-danger 提高优先级，压过后面 .btn-sm 的 background:#fff，
+   否则「btn btn-sm btn-danger」会变成白底白字看不见。 */
+.btn.btn-danger { background: #ef4444; color: #fff; border: none; }
+.btn.btn-danger:hover { background: #dc2626; color: #fff; }
 .btn-sm { padding: 0.35rem 0.75rem; font-size: 0.8rem; background: #fff; border: 1px solid #e2e8f0; border-radius: 0.4rem; }
 .btn-sm:hover { border-color: var(--primary-color); color: var(--primary-color); }
 
@@ -441,6 +461,8 @@
 .search-box input { border: none; padding: 0.4rem 0.75rem; font-size: 0.85rem; width: 180px; outline: none; }
 .search-box button { background: var(--primary-color); color: #fff; border: none; padding: 0.4rem 0.75rem; cursor: pointer; font-size: 0.85rem; }
 .sort-select { padding: 0.4rem 0.6rem; border: 1px solid #e2e8f0; border-radius: 0.5rem; font-size: 0.85rem; background: #fff; cursor: pointer; }
+.reset-btn { padding: 0.4rem 0.85rem; border: 1px solid #e2e8f0; border-radius: 0.5rem; font-size: 0.85rem; background: #fff; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.reset-btn:hover { border-color: var(--primary-color); color: var(--primary-color); }
 
 /* 批量操作 */
 .batch-bar { display: none; align-items: center; justify-content: space-between; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 0.5rem; padding: 0.6rem 1rem; margin-bottom: 0.75rem; font-size: 0.9rem; color: var(--primary-color); }
@@ -456,12 +478,30 @@
 .stock-table .col-cb { width: 36px; }
 .stock-table .col-code { font-weight: 600; color: var(--text-primary); }
 
+/* 板块汇总：左右两个列表（两张表并排），铺满可用宽度，减少两侧留白 */
+.board-wrap { width: 100%; }
+.board-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
+.board-tbl { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.board-tbl th { background: #f8fafc; padding: 0.5rem 0.7rem; text-align: left; font-size: 0.74rem; color: var(--text-secondary); font-weight: 600; border-bottom: 2px solid #e2e8f0; white-space: nowrap; }
+.board-tbl td { padding: 0.5rem 0.7rem; border-bottom: 1px solid #f1f5f9; vertical-align: middle; white-space: nowrap; }
+.board-tbl tr:hover { background: #f8fafc; }
+.board-tbl .c-num { text-align: right; }
+.board-tbl .c-mid { text-align: center; }
+@media (max-width: 760px) { .board-cols { grid-template-columns: 1fr; } }
+
 /* 池类型标签 */
 .pool-tag { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 1rem; font-size: 0.75rem; font-weight: 500; }
 .pool-tag.trading { background: #fef2f2; color: #dc2626; }
 .pool-tag.watching { background: #fffbeb; color: #d97706; }
 .pool-tag.candidate { background: #eff6ff; color: #2563eb; }
 .pool-tag.archived { background: #f3f4f6; color: #6b7280; }
+/* 多状态：标签内的移除 × + 添加 ＋ 按钮 */
+.state-cell { display: flex; align-items: center; gap: 0.25rem; flex-wrap: wrap; }
+.pool-tag .tag-x { margin-left: 0.25rem; font-style: normal; cursor: pointer; opacity: 0.55; font-weight: 700; }
+.pool-tag .tag-x:hover { opacity: 1; }
+.tag-add { width: 18px; height: 18px; line-height: 16px; text-align: center; padding: 0; border: 1px dashed #cbd5e1; background: #fff; color: #64748b; border-radius: 50%; cursor: pointer; font-size: 0.8rem; }
+.tag-add:hover { border-color: var(--primary-color); color: var(--primary-color); }
+.no-state { color: #cbd5e1; font-size: 0.75rem; }
 
 /* 评分 */
 .score-cell { display: flex; align-items: center; gap: 0.4rem; }
@@ -588,18 +628,103 @@ textarea.form-input { resize: vertical; }
 let currentPage = 1;
 let currentPoolType = '';
 let selectedIds = new Set();
+let pendingBoard = '';   // URL ?board= 里待恢复的板块（板块下拉是异步填充的，需等选项就绪后再选中）
 
 document.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(location.search);
     // 从 URL ?search=<code> 自动锚定（从 /trade/real 跳来时用）
-    const qsSearch = new URLSearchParams(location.search).get('search');
+    const qsSearch = params.get('search');
     if (qsSearch) {
         const input = document.getElementById('searchInput');
         if (input) input.value = qsSearch.trim();
     }
-    loadStats();
+    // 从 URL ?tab=all|trading|watching|candidate|board 选中对应标签（兼容 ?pool_type=；缺省=all 全部）
+    let tab = (params.get('tab') || params.get('pool_type') || 'all').trim();
+    if (!tab) tab = 'all';
+    setActiveTab(tab);
+    // 从 URL 恢复其余筛选状态：排序 / 页码 / 板块（板块下拉异步填充，先记到 pendingBoard 由 loadBoards 兜底选中）
+    const qsSort = (params.get('sort') || '').trim();
+    if (qsSort) { const sb = document.getElementById('sortBy'); if (sb) sb.value = qsSort; }
+    const qsTrend = (params.get('trend') || '').trim();
+    if (qsTrend) { const tf = document.getElementById('trendFilter'); if (tf) tf.value = qsTrend; }
+    const qsAmp = (params.get('amp') || '').trim();
+    if (qsAmp) { const af = document.getElementById('ampFilter'); if (af) af.value = qsAmp; }
+    const qsLen = (params.get('len') || '').trim();
+    if (qsLen) { const lf = document.getElementById('lenFilter'); if (lf) lf.value = qsLen; }
+    const qsPage = parseInt(params.get('page'), 10);
+    if (qsPage > 1) currentPage = qsPage;
+    pendingBoard = (params.get('board') || '').trim();
+    loadStats();   // 内部会 loadBoards()，故此处不再单独调用
     loadStocks();
     setupStockAutocomplete('addCode', 'addName', 'addCodeDropdown', 'addNameDropdown');
 });
+
+// 拉取股票池里实际出现的板块，填充板块筛选下拉。
+//   - 始终按当前活跃池重算（含数量），所以移除某板块全部股票后该项会消失/计数更新；
+//   - 若当前选中的板块已无股票 → 复位为「全部」并刷新列表，避免卡在空板块。
+async function loadBoards() {
+    try {
+        const r = await fetch('/stock_pool/api/boards');
+        const d = await r.json();
+        if (!d.success) return;
+        const sel = document.getElementById('boardFilter');
+        if (!sel) return;
+        // 首次加载时下拉还是空的，用 URL ?board= 里待恢复的值兜底
+        const cur = sel.value || pendingBoard;
+        const data = d.data || [];
+        const codes = new Set(data.map(b => b.board_code));
+        sel.innerHTML = '<option value="">全部板块</option>' +
+            data.map(b => `<option value="${b.board_code}">${b.board_name}（${b.count}）</option>`).join('');
+        if (cur && codes.has(cur)) {
+            sel.value = cur;            // 选中板块仍有股票 → 保留
+            if (pendingBoard) { pendingBoard = ''; loadStocks(); }   // URL 恢复：选项就绪后重载一次带板块筛选的列表
+        } else if (cur) {
+            sel.value = '';            // 选中板块已无股票 → 回到「全部」并重载列表
+            pendingBoard = '';
+            loadStocks();
+        }
+    } catch (e) { /* 板块下拉失败不影响主列表 */ }
+}
+
+// 选中指定标签（type: all=全部 / trading / watching / candidate / board；未知值回退到「全部」）
+function setActiveTab(type) {
+    type = type || 'all';
+    let matched = false;
+    document.querySelectorAll('.tab').forEach(t => {
+        const on = (t.dataset.type || '') === type;
+        t.classList.toggle('active', on);
+        if (on) matched = true;
+    });
+    if (!matched) {
+        const allBtn = document.querySelector('.tab[data-type="all"]');
+        if (allBtn) allBtn.classList.add('active');
+        type = 'all';
+    }
+    currentPoolType = type;
+}
+
+// 把当前全部筛选状态（标签 + 搜索 + 板块 + 排序 + 页码）写回 URL，便于分享/刷新/前进后退。
+// 默认值一律省略，保持 URL 干净：全部标签→无 tab、排序 priority→无 sort、第 1 页→无 page。
+function syncTabUrl() {
+    const params = new URLSearchParams(location.search);
+    if (currentPoolType) params.set('tab', currentPoolType);   // 含 all（全部）→ ?tab=all
+    else params.delete('tab');
+    const sv = (document.getElementById('searchInput')?.value || '').trim();
+    if (sv) params.set('search', sv); else params.delete('search');
+    const bv = (document.getElementById('boardFilter')?.value || '').trim();
+    if (bv) params.set('board', bv); else params.delete('board');
+    const tv = (document.getElementById('trendFilter')?.value || '').trim();
+    if (tv) params.set('trend', tv); else params.delete('trend');
+    const av = (document.getElementById('ampFilter')?.value || '').trim();
+    if (av) params.set('amp', av); else params.delete('amp');
+    const lv = (document.getElementById('lenFilter')?.value || '').trim();
+    if (lv) params.set('len', lv); else params.delete('len');
+    const sortv = (document.getElementById('sortBy')?.value || '').trim();
+    if (sortv && sortv !== 'priority') params.set('sort', sortv); else params.delete('sort');
+    if (currentPage > 1) params.set('page', currentPage); else params.delete('page');
+    const qs = params.toString();
+    history.replaceState(null, '', qs ? location.pathname + '?' + qs : location.pathname);
+}
 
 // === 统计 ===
 async function loadStats() {
@@ -612,9 +737,11 @@ async function loadStats() {
         document.getElementById('statTrading').textContent = dist.trading || 0;
         document.getElementById('statWatching').textContent = dist.watching || 0;
         document.getElementById('statCandidate').textContent = dist.candidate || 0;
-        document.getElementById('statArchived').textContent = dist.archived || 0;
         document.getElementById('statAvgScore').textContent = d.data.avg_score || 0;
     } catch(e) { console.error(e); }
+    // 池子成分可能变了（增删/移出/移入）→ 同步刷新板块下拉。
+    // loadStats() 是所有变更操作后的统一刷新点，挂这里即可覆盖全部入口。
+    loadBoards();
 }
 
 // === Tab 切换 ===
@@ -624,20 +751,176 @@ function switchTab(el) {
     currentPoolType = el.dataset.type;
     currentPage = 1;
     clearSelection();
+    syncTabUrl();
     loadStocks();
+}
+
+// 重置：清空 板块/趋势/排序/搜索，回到「全部」标签
+function resetFilters() {
+    document.getElementById('searchInput').value = '';
+    const bf = document.getElementById('boardFilter'); if (bf) bf.value = '';
+    const tf = document.getElementById('trendFilter'); if (tf) tf.value = '';
+    const af = document.getElementById('ampFilter'); if (af) af.value = '';
+    const lf = document.getElementById('lenFilter'); if (lf) lf.value = '';
+    document.getElementById('sortBy').value = 'priority';
+    setActiveTab('');
+    currentPage = 1;
+    clearSelection();
+    syncTabUrl();
+    loadStocks();
+}
+
+// === 板块标签：按板块汇总股票池，可整块移出 ===
+async function loadBoardView() {
+    const list = document.getElementById('stockList');
+    list.innerHTML = '<div class="loading">加载中...</div>';
+    document.getElementById('pagination').innerHTML = '';
+    document.getElementById('pageInfo').textContent = '';
+    document.getElementById('batchBar').classList.remove('show');  // 板块视图无勾选
+    try {
+        const r = await fetch('/stock_pool/api/boards');
+        const d = await r.json();
+        if (!d.success) { list.innerHTML = '<div class="empty-state"><h3>加载失败</h3></div>'; return; }
+        const boards = d.data || [];
+        if (!boards.length) { list.innerHTML = '<div class="empty-state"><h3>股票池暂无板块数据</h3></div>'; return; }
+        const total = boards.reduce((a, b) => a + b.count, 0);
+        // 趋势阶段 / 信号 渲染（涨红跌绿，与全站一致）
+        const STAGE = {up_early:'上涨初期', up_late:'上涨末期', down_early:'下跌初期', down_late:'下跌末期', unknown:'—'};
+        const stageCell = (st, sc) => {
+            if (!st || st === 'unknown') return '<span style="color:#9ca3af;">—</span>';
+            const up = String(st).startsWith('up');
+            const scTxt = sc == null ? '' : ` <span style="color:#6b7280;font-size:.72rem;">${Math.round(sc)}</span>`;
+            return `<span style="color:${up?'#b91c1c':'#15803d'};font-weight:600;">${STAGE[st]||st}</span>${scTxt}`;
+        };
+        const SIGNAL = {
+            buy:  ['买入', '#b91c1c'], sell: ['卖出', '#15803d'],
+            hold: ['持有', '#2563eb'], wait: ['观望', '#6b7280'],
+        };
+        const signalCell = (sig) => {
+            const s = SIGNAL[sig];
+            return s ? `<span style="color:${s[1]};font-weight:600;">${s[0]}</span>`
+                     : '<span style="color:#9ca3af;">—</span>';
+        };
+        const prefCell = (p) => {
+            if (p == null) return '<span style="color:#cbd5e1;" title="未打分">—</span>';
+            const c = p >= 8 ? '#16a34a' : p >= 5 ? '#ca8a04' : '#dc2626';
+            return `<span style="color:${c};font-weight:700;font-family:monospace;">${p}</span><span style="color:#9ca3af;font-size:.72rem;">/10</span>`;
+        };
+        const rowHtml = (b) => `<tr>
+            <td><a href="/board_data/board?code=${b.board_code}" target="_blank" style="color:#2563eb;text-decoration:none;font-weight:600;">${b.board_name}</a>
+                <span style="color:#9ca3af;font-size:.7rem;margin-left:.25rem;">${b.board_code}</span></td>
+            <td class="c-num" style="font-weight:600;">${b.count}</td>
+            <td class="c-mid">${prefCell(b.pref_score)}</td>
+            <td>${stageCell(b.trend_stage, b.trend_score)}</td>
+            <td class="c-mid">${signalCell(b.signal)}</td>
+            <td class="c-mid">
+              <button class="btn btn-sm" onclick="viewBoardStocks('${b.board_code}')" title="查看该板块在池股票">查看</button>
+              <a class="btn btn-sm" href="/board_data/members?code=${b.board_code}" target="_blank" title="该板块全部成分股(可筛选/加入股票池)">成分股</a>
+              <button class="btn btn-sm btn-danger" onclick="removeBoard('${b.board_code}','${b.board_name}',${b.count})" title="把该板块在池股票全部移出">移除</button>
+            </td></tr>`;
+        const tableHtml = (arr) => arr.length ? `<table class="board-tbl"><thead><tr>
+            <th>板块</th><th class="c-num">在池</th>
+            <th class="c-mid" title="个人偏好 1-10（/board_pref）">偏好</th>
+            <th title="最新趋势阶段+综合分（/board_trend）">趋势阶段/分</th>
+            <th class="c-mid" title="板块最新买卖信号">信号</th>
+            <th class="c-mid">操作</th>
+          </tr></thead><tbody>${arr.map(rowHtml).join('')}</tbody></table>` : '';
+        const mid = Math.ceil(boards.length / 2);   // 左列=前半（排名靠前），右列=后半
+        let html = `<div class="board-wrap"><div style="margin-bottom:.7rem;color:#6b7280;font-size:.85rem;">
+            按所属板块汇总（共 ${boards.length} 个板块、${total} 只），并附<b>板块趋势打分</b>与<b>个人偏好分</b>参考。
+            「移除」会把该板块在池股票<b>全部移出、不再跟踪</b>（记录保留，可重新添加）。
+            <a href="/board_trend/" target="_blank" style="color:#2563eb;">趋势打分↗</a>　<a href="/board_pref/" target="_blank" style="color:#2563eb;">偏好评分↗</a></div>
+          <div class="board-cols">${tableHtml(boards.slice(0, mid))}${tableHtml(boards.slice(mid))}</div></div>`;
+        list.innerHTML = html;
+    } catch (e) { list.innerHTML = '<div class="empty-state"><h3>加载失败</h3></div>'; }
+}
+
+// 查看某板块具体股票：切到「全部」并按该板块过滤
+function viewBoardStocks(code) {
+    setActiveTab('');
+    const bf = document.getElementById('boardFilter'); if (bf) bf.value = code;
+    syncTabUrl();
+    loadStocks();
+}
+
+// 移除整个板块：把该板块在池股票全部移出（不再跟踪）
+async function removeBoard(code, name, count) {
+    if (!confirm(`确定把「${name}」板块的 ${count} 只股票全部移出股票池？移出后不再跟踪（记录保留，可重新添加）。`)) return;
+    try {
+        const r = await fetch('/stock_pool/api/remove_board', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ board_code: code })
+        });
+        const d = await r.json();
+        if (d.success) { toast(`已移出「${name}」板块 ${d.removed} 只`, 'ok'); loadStats(); loadBoards(); loadBoardView(); }
+        else toast(d.message, 'err');
+    } catch (e) { toast('操作失败', 'err'); }
+}
+
+// === 更新分布快照（重算池里的「当前趋势(15m)/预估目标价」）===
+// 复用 screener 的后台计算接口：POST 启动 → 轮询 compute_status → 完成后刷新列表。
+// 扫 data/15m 全量个股重算（原始口径 merge_below=0，与盘后流水线一致），约 20-30s。
+let _snapPolling = null;
+async function updateSnapshots() {
+    const btn = document.getElementById('snapBtn');
+    if (btn && btn.dataset.running === '1') return;   // 防重复点击
+    if (!confirm('按最新 15m 数据重算全部个股的分布快照？\n这会刷新池里的「当前趋势(15m)/预估目标价」，约需 20-30 秒。')) return;
+    try {
+        const r = await fetch('/screener/api/snapshots/compute', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ merge_below: 0 })
+        });
+        const d = await r.json();
+        if (!d.success) {
+            // 409 = 已有计算在跑：不报错，直接跟随其进度
+            if (r.status === 409) { toast('已有快照计算在进行中，正在跟随进度…', 'warn'); pollSnapshot(); }
+            else toast(d.message || '启动失败', 'err');
+            return;
+        }
+        toast('已开始重算快照…', 'ok');
+        if (btn) { btn.dataset.running = '1'; btn.disabled = true; }
+        pollSnapshot();
+    } catch (e) { toast('启动失败', 'err'); }
+}
+
+function pollSnapshot() {
+    const btn = document.getElementById('snapBtn');
+    if (btn) { btn.dataset.running = '1'; btn.disabled = true; }
+    if (_snapPolling) clearInterval(_snapPolling);
+    _snapPolling = setInterval(async () => {
+        try {
+            const r = await fetch('/screener/api/snapshots/compute_status');
+            const d = await r.json();
+            const s = (d && d.data) || {};
+            if (btn && s.running) btn.textContent = `🔄 计算中 ${s.done || 0}/${s.total || 0}`;
+            if (!s.running) {
+                clearInterval(_snapPolling); _snapPolling = null;
+                if (btn) { btn.textContent = '🔄 更新快照'; btn.disabled = false; btn.dataset.running = '0'; }
+                if (s.error) { toast('快照计算异常：' + s.error, 'err'); return; }
+                toast(`快照已更新：成功 ${s.ok || 0}，空数据 ${s.empty || 0}，失败 ${s.fail || 0}`, 'ok');
+                loadStocks();   // 重新拉列表 → 趋势/预估目标价随之刷新
+            }
+        } catch (e) { /* 单次轮询失败，下个间隔再试 */ }
+    }, 1500);
 }
 
 // === 加载列表 ===
 async function loadStocks(page) {
+    if (currentPoolType === 'board') { loadBoardView(); return; }   // 板块标签 → 板块汇总视图
     if (page) currentPage = page;
+    syncTabUrl();   // 每次列表变化（筛选/排序/翻页/搜索）都把状态写回 URL
     const list = document.getElementById('stockList');
     list.innerHTML = '<div class="loading">加载中...</div>';
 
     const params = new URLSearchParams({
         page: currentPage,
         page_size: 20,
-        pool_type: currentPoolType,
+        pool_type: currentPoolType === 'all' ? '' : currentPoolType,   // all=全部→后端按空(不筛池)处理
         search: document.getElementById('searchInput').value,
+        board: (document.getElementById('boardFilter') || {}).value || '',
+        trend: (document.getElementById('trendFilter') || {}).value || '',
+        amp: (document.getElementById('ampFilter') || {}).value || '',
+        len: (document.getElementById('lenFilter') || {}).value || '',
         sort_by: document.getElementById('sortBy').value,
         is_active: 'true'
     });
@@ -683,10 +966,12 @@ function renderTable(stocks) {
             <th>名称</th>
             <th>池</th>
             <th>评分</th>
+            <th title="当前 15m 周期方向 + 已走振幅/均值振幅 + 周期振幅分位/周期长度分位（经验分位，来自最新分布快照）">当前趋势(15m)</th>
             ${healthCol}
             <th>优先级</th>
             <th>所属板块</th>
             <th>目标价</th>
+            <th title="预估目标价 = 当前周期起点价 ×(1±均值振幅)；上涨=预估顶 / 下跌=预估底">预估目标价</th>
             <th>止损价</th>
             <th>现价</th>
             <th>更新</th>
@@ -727,6 +1012,11 @@ function renderTable(stocks) {
                 <span style="color:#6b7280;font-size:.72rem;margin-left:.25rem;">${h.healthy_count}/${h.total_models}</span>`;
     };
 
+    // 交易中标签：个股链接指向盘中交易界面 /stock/live；其它标签仍看 15m 趋势
+    const isTrading = currentPoolType === 'trading';
+    const stockHref = (code) => isTrading ? `/stock/live?code=${code}` : `/stock/?code=${code}&period=15m`;
+    const stockTitle = isTrading ? '进入盘中交易界面' : '查看 15 分钟趋势';
+
     stocks.forEach(s => {
         const scoreColor = s.score >= 80 ? '#10b981' : s.score >= 60 ? '#f59e0b' : s.score >= 40 ? '#3b82f6' : '#9ca3af';
         const trendIcon = s.score_trend > 0 ? '<span class="score-trend up">&#9650;</span>' : s.score_trend < 0 ? '<span class="score-trend down">&#9660;</span>' : '';
@@ -740,24 +1030,25 @@ function renderTable(stocks) {
 
         html += `<tr>
             <td class="col-cb"><input type="checkbox" value="${s.id}" ${selectedIds.has(s.id)?'checked':''} onchange="toggleSel(${s.id})"></td>
-            <td class="col-code"><a href="/stock_trend/stock/${s.stock_code}" target="_blank" title="查看 ${s.stock_code} 个股详情" style="color:#2563eb;text-decoration:none;font-weight:600;">${s.stock_code}</a></td>
-            <td><a href="/stock_trend/stock/${s.stock_code}" target="_blank" title="查看 ${s.stock_name || s.stock_code} 个股详情" style="color:#2563eb;text-decoration:none;">${s.stock_name || '-'}</a></td>
-            <td><span class="pool-tag ${s.pool_type}">${poolName(s.pool_type)}</span></td>
+            <td class="col-code"><a href="${stockHref(s.stock_code)}" target="_blank" title="${stockTitle}：${s.stock_code}" style="color:#2563eb;text-decoration:none;font-weight:600;">${s.stock_code}</a></td>
+            <td><a href="${stockHref(s.stock_code)}" target="_blank" title="${stockTitle}：${s.stock_name || s.stock_code}" style="color:#2563eb;text-decoration:none;">${s.stock_name || '-'}</a></td>
+            <td>${renderStateTags(s)}</td>
             <td><div class="score-cell">
                 <span class="score-val" style="color:${scoreColor}">${s.score.toFixed(1)}</span>
                 <div class="score-bar"><div class="score-fill" style="width:${s.score}%;background:${scoreColor}"></div></div>
                 ${trendIcon}
                 <a href="/stock_trend/stock/${s.stock_code}" target="_blank" title="查看趋势打分历史与日 K" class="score-link">📊</a>
             </div></td>
+            <td>${renderCurTrend(s)}</td>
             ${healthCell}
             <td><span class="priority-stars">${stars}</span></td>
             <td>${boardCell}</td>
             <td>${s.target_price ? s.target_price.toFixed(2) : '-'}</td>
+            <td>${renderEstTarget(s)}</td>
             <td>${s.stop_loss_price ? s.stop_loss_price.toFixed(2) : '-'}</td>
             <td>${priceCell(s)}</td>
             <td>${s.updated_at || '-'}</td>
             <td><div class="row-actions">
-                ${renderTradeLinks(s)}
                 ${renderPrimaryAction(s)}
                 <button class="act-btn more" onclick="showRowMenu(event,${s.id},'${s.pool_type}','${s.stock_code}')" title="更多操作">&#8943;</button>
             </div></td>
@@ -791,8 +1082,38 @@ function toggleSel(id) { selectedIds.has(id) ? selectedIds.delete(id) : selected
 function clearSelection() { selectedIds.clear(); updateBatch(); }
 function updateBatch() {
     const bar = document.getElementById('batchBar');
+    renderBatchStateButtons();   // 按当前标签刷新"添加/移除"按钮
     if (selectedIds.size > 0) { bar.classList.add('show'); document.getElementById('selectedCount').textContent = selectedIds.size; }
     else { bar.classList.remove('show'); }
+}
+
+// 批量栏的 3 个状态按钮：当前所在标签那个 = 「− 移除该状态」；其余 = 「+ 添加该状态」。
+// 「全部」标签下（currentPoolType=''）全部是添加。
+function renderBatchStateButtons() {
+    const box = document.getElementById('batchStateBtns');
+    if (!box) return;
+    const labels = { watching: '观察', candidate: '候选', trading: '交易中' };
+    box.innerHTML = ['watching', 'candidate', 'trading'].map(st => {
+        if (st === currentPoolType) {
+            return `<button class="btn btn-sm" onclick="batchRemoveState('${st}')" title="从选中股票移除「${labels[st]}」标签">− ${labels[st]}</button>`;
+        }
+        return `<button class="btn btn-sm" onclick="batchAddState('${st}')" title="给选中股票添加「${labels[st]}」标签">+ ${labels[st]}</button>`;
+    }).join('');
+}
+
+// 批量"移除"某状态标签（保留其它状态；不离开股票池）
+async function batchRemoveState(state) {
+    if (!selectedIds.size) return;
+    try {
+        const r = await fetch('/stock_pool/api/remove_state', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ stock_ids: [...selectedIds], state })
+        });
+        const d = await r.json();
+        if (d.success) { toast(d.message, 'ok'); clearSelection(); loadStats(); loadStocks(); }
+        else toast(d.message, 'err');
+    } catch(e) { toast('批量操作失败', 'err'); }
 }
 
 // === 行内「⋯ 更多」菜单：编辑 / 移动到(去掉当前池) / 删除 ===
@@ -801,15 +1122,7 @@ function showRowMenu(e, stockId, poolType, code) {
     e.stopPropagation();
     document.querySelectorAll('.dropdown-menu.show').forEach(m => m.remove());
 
-    const moveItems = [
-        ['trading', '移到交易中'],
-        ['watching', '移到观察中'],
-        ['candidate', '移到候选池'],
-        ['archived', '移到归档'],
-    ].filter(([t]) => t !== poolType)
-     .map(([t, label]) => `<button class="dropdown-item" onclick="confirmAndMove(${stockId},'${t}','${code}','${label}')">${label}</button>`)
-     .join('');
-
+    // 多状态下：加/减状态标签在「池」列用 ＋ / × 完成；此菜单只留 编辑 + 移出股票池
     const menu = document.createElement('div');
     menu.className = 'dropdown-menu show';
     menu.style.position = 'fixed';
@@ -818,10 +1131,7 @@ function showRowMenu(e, stockId, poolType, code) {
     menu.innerHTML = `
         <button class="dropdown-item" onclick="editStock(${stockId})">&#9998; 编辑</button>
         <div class="dropdown-divider"></div>
-        <div class="dropdown-label">移动到</div>
-        ${moveItems}
-        <div class="dropdown-divider"></div>
-        <button class="dropdown-item danger" onclick="removeStock(${stockId},'${code}')">&#8592; 移出股票池</button>
+        <button class="dropdown-item danger" onclick="removeStock(${stockId},'${code}')">&#8592; 移出股票池（清空所有状态）</button>
     `;
     document.body.appendChild(menu);
 
@@ -854,64 +1164,27 @@ async function moveStock(stockId, poolType) {
 // 按当前 pool_type 返回上下文相关的快捷按钮
 // 候选 → 晋升观察 / 排除
 // 观察 → 买入(交易) / 降级候选 / 排除
-// 交易 → 降级观察 / 清仓归档
-// 归档 → 重新激活(候选)
-// 打通 trade/real + 持仓实时 15m：每行加两个跳转按钮
-function renderTradeLinks(s) {
-    const code = s.stock_code;
-    const name = encodeURIComponent(s.stock_name || '');
-    // 1) 实时 15m K
-    const liveBtn = `<a class="act-btn ctx-purple" href="/trade/holdings/realtime/${code}"`
-                  + ` target="_blank" title="查看 ${code} 实时 15m K 线">📈</a>`;
-    // 2) 跳交易管理：watching 池一键预填新建计划；其它池就筛选到该代码
-    let tradeBtn;
-    if (s.pool_type === 'watching' && s.target_price) {
-        const params = new URLSearchParams({
-            mode: 'real',
-            action: 'new',
-            stock_code: code,
-            stock_name: s.stock_name || '',
-            entry_price: s.target_price,
-        });
-        if (s.stop_loss_price) params.set('stop_loss_price', s.stop_loss_price);
-        tradeBtn = `<a class="act-btn ctx-orange" href="/trade/real?${params.toString()}"`
-                 + ` target="_blank" title="预填 ${code} 新建交易计划（entry=${s.target_price}）">📋</a>`;
-    } else {
-        tradeBtn = `<a class="act-btn ctx-orange" href="/trade/real?mode=real&stock_code=${code}"`
-                 + ` target="_blank" title="去 /trade/real 看 ${code} 计划与成交">📋</a>`;
-    }
-    return liveBtn + tradeBtn;
-}
-
 // 每行只保留「主操作」= 该池最常见的下一步；其余移动入 ⋯ 菜单的"移动到"。
-//   候选 → ↑观察    观察 → ↑买入(交易)    交易 → ✓清仓(归档)    归档 → ↻激活(候选)
-function renderPrimaryAction(s) {
-    const id = s.id, code = s.stock_code;
-    const btn = (target, label, color) =>
-        `<button class="act-btn ctx-${color}" onclick="confirmAndMove(${id},'${target}','${code}','${label}')" title="${label}">${label}</button>`;
-    if (s.pool_type === 'candidate') return btn('watching', '↑观察', 'green');
-    if (s.pool_type === 'watching')  return btn('trading', '↑买入', 'blue');
-    if (s.pool_type === 'trading')   return btn('archived', '✓清仓', 'gray');
-    if (s.pool_type === 'archived')  return btn('candidate', '↻激活', 'green');
-    return '';
-}
+//   候选 → ↑观察    观察 → ↑买入(交易)    交易 → ✓清仓(移出股票池)
+// 多状态后不再有单一"下一步"，加/减状态在「池」列完成；操作列只保留 ⋯ 菜单。
+function renderPrimaryAction(s) { return ''; }
 
 async function confirmAndMove(stockId, poolType, code, action) {
-    // 关键操作（买入=入交易池 / 清仓=归档）需要二次确认
-    const needConfirm = poolType === 'trading' || poolType === 'archived'
-        || action.includes('买入') || action.includes('清仓');
+    // 关键操作（买入=入交易池）需要二次确认
+    const needConfirm = poolType === 'trading' || action.includes('买入');
     if (needConfirm && !confirm(`确定${action} ${code} ?`)) return;
     return moveStock(stockId, poolType);
 }
 
 // === 批量操作 ===
-async function batchMove(poolType) {
+// 批量"添加"状态标签（保留已有状态）
+async function batchAddState(state) {
     if (!selectedIds.size) return;
     try {
-        const r = await fetch('/stock_pool/api/batch_update', {
+        const r = await fetch('/stock_pool/api/add_state', {
             method: 'POST',
             headers: {'Content-Type':'application/json'},
-            body: JSON.stringify({ stock_ids: [...selectedIds], updates: { pool_type: poolType }})
+            body: JSON.stringify({ stock_ids: [...selectedIds], state })
         });
         const d = await r.json();
         if (d.success) { toast(d.message, 'ok'); clearSelection(); loadStats(); loadStocks(); }
@@ -919,20 +1192,19 @@ async function batchMove(poolType) {
     } catch(e) { toast('批量操作失败', 'err'); }
 }
 
-async function batchDelete() {
-    if (!selectedIds.size || !confirm(`确定删除选中的 ${selectedIds.size} 只股票？`)) return;
-    let ok = 0;
-    for (const id of selectedIds) {
-        try {
-            const r = await fetch(`/stock_pool/api/delete/${id}`, { method: 'DELETE' });
-            const d = await r.json();
-            if (d.success) ok++;
-        } catch(e) {}
-    }
-    toast(`成功删除 ${ok} 条`, 'ok');
-    clearSelection();
-    loadStats();
-    loadStocks();
+// 批量移出股票池：软删(is_active=false) + 清空所有状态，记录保留可重新添加恢复
+async function batchRemove() {
+    if (!selectedIds.size || !confirm(`确定将选中的 ${selectedIds.size} 只股票移出股票池？(清空状态，记录保留可重新添加)`)) return;
+    try {
+        const r = await fetch('/stock_pool/api/batch_update', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ stock_ids: [...selectedIds], updates: { is_active: false, pool_states: '', pool_type: '' }})
+        });
+        const d = await r.json();
+        if (d.success) { toast(`已移出 ${selectedIds.size} 只`, 'ok'); clearSelection(); loadStats(); loadStocks(); }
+        else toast(d.message, 'err');
+    } catch(e) { toast('批量移出失败', 'err'); }
 }
 
 // === CRUD ===
@@ -1206,16 +1478,16 @@ async function runFilterScan() {
 
 async function applyFilterRemove() {
     if (!_filterScanResult || !_filterScanResult.length) return;
-    if (!confirm(`确定把 ${_filterScanResult.length} 只股票全部归档？`)) return;
+    if (!confirm(`确定把 ${_filterScanResult.length} 只股票全部移出股票池？`)) return;
     const ids = _filterScanResult.map(s => s.id);
     try {
         const r = await fetch('/stock_pool/api/batch_update', {
             method: 'POST', headers: {'Content-Type':'application/json'},
-            body: JSON.stringify({ stock_ids: ids, updates: { pool_type: 'archived' }})
+            body: JSON.stringify({ stock_ids: ids, updates: { is_active: false }})
         });
         const d = await r.json();
         if (d.success) {
-            toast(`已归档 ${ids.length} 只`, 'ok');
+            toast(`已移出 ${ids.length} 只`, 'ok');
             closeModal('filterModal');
             loadStats(); loadStocks();
         } else {
@@ -1249,18 +1521,18 @@ async function runApplyRules() {
         });
         const d = await r.json();
         if (!d.success) { area.innerHTML = `<span style="color:#dc2626;">${d.message}</span>`; return; }
-        const a1 = d.details.archived_old_candidates;
+        const a1 = d.details.removed_old_candidates;
         const a2 = d.details.demoted_degenerate;
         let html = `<div style="margin-bottom:.5rem;">
-            <strong>归档 ${d.archived_count} 只</strong>（候选超期）
+            <strong>移出 ${d.removed_count} 只</strong>（候选超期）
             ・<strong>降级 ${d.demoted_count} 只</strong>（模型退化）
         </div>`;
-        if (a1.length) html += `<div><b>归档:</b> ${a1.map(x => x.stock_code).join(', ')}</div>`;
+        if (a1.length) html += `<div><b>移出:</b> ${a1.map(x => x.stock_code).join(', ')}</div>`;
         if (a2.length) html += `<div style="margin-top:.3rem;"><b>降级:</b> ${a2.map(x => `${x.stock_code} (${x.health_per_model.join('/')})`).join(', ')}</div>`;
         area.innerHTML = html;
         toast('规则应用完成', 'ok');
         loadStats();
-        if (currentPoolType === 'candidate' || currentPoolType === 'watching' || currentPoolType === 'archived') loadStocks();
+        if (currentPoolType === 'candidate' || currentPoolType === 'watching') loadStocks();
     } catch (e) {
         area.innerHTML = `<span style="color:#dc2626;">异常：${e.message}</span>`;
     }
@@ -1315,6 +1587,91 @@ async function runHealthScan() {
 // === 工具 ===
 function poolName(t) {
     return { trading: '交易中', watching: '观察中', candidate: '候选', archived: '归档', general: '通用', training: '训练', testing: '测试', validation: '验证' }[t] || t;
+}
+
+// 「当前趋势(15m)」列：方向 + 已走振幅/均值振幅 + 周期振幅/长度分位（来自最新分布快照）
+function renderCurTrend(s) {
+    const t = s.cur_trend;
+    if (!t || !t.direction) return '<span style="color:#9ca3af;font-size:.75rem;">—</span>';
+    const up = t.direction === 1;
+    const color = up ? '#b91c1c' : '#15803d';
+    const cur = t.amp_current != null ? (t.amp_current * 100).toFixed(1) + '%' : '—';
+    const mean = t.amp_mean != null ? (t.amp_mean * 100).toFixed(1) + '%' : '—';
+    // 经验分位数（0~1 → 百分位），振幅分位越高=当前振幅已接近历史极值；长度分位越高=当前周期已偏长
+    const ampPct = t.amp_pct != null ? Math.round(t.amp_pct * 100) + '分' : '—';
+    const lenPct = t.len_pct != null ? Math.round(t.len_pct * 100) + '分' : '—';
+    const lenCur = t.len_current != null ? Math.round(t.len_current) + '根' : '—';
+    const pctColor = (p) => (p != null && p >= 0.8) ? '#b91c1c' : (p != null && p <= 0.2 ? '#15803d' : '#6b7280');
+    return `<div style="white-space:nowrap;" title="趋势 ${t.signal_name || ''}｜已走振幅 ${cur} / 均值振幅 ${mean}｜周期振幅分位 ${ampPct}｜周期长度 ${lenCur} 分位 ${lenPct}｜快照 ${t.snapshot_date || '—'}">`
+        + `<span style="color:${color};font-weight:600;">${up ? '↑上涨' : '↓下跌'}</span>`
+        + `<div style="font-size:.72rem;color:#6b7280;font-family:monospace;">${cur} / ${mean}</div>`
+        + `<div style="font-size:.7rem;font-family:monospace;">振<span style="color:${pctColor(t.amp_pct)};font-weight:600;">${ampPct}</span> · 长<span style="color:${pctColor(t.len_pct)};font-weight:600;">${lenPct}</span></div></div>`;
+}
+
+// 「预估目标价」列：当前周期起点 ×(1±均值振幅)
+function renderEstTarget(s) {
+    const t = s.cur_trend;
+    if (!t || t.target_price == null) return '<span style="color:#9ca3af;">—</span>';
+    const up = t.direction === 1;
+    const color = up ? '#b91c1c' : '#15803d';
+    const start = t.start_price != null ? t.start_price.toFixed(2) : '—';
+    const mean = t.amp_mean != null ? (t.amp_mean * 100).toFixed(1) + '%' : '—';
+    return `<span style="color:${color};font-weight:600;font-family:monospace;" title="起点 ${start} ×(1${up ? '+' : '-'}均值振幅 ${mean}) = 预估${up ? '顶' : '底'}">${t.target_price.toFixed(2)}</span>`;
+}
+
+// 「池」列：渲染该股全部状态标签（每个带 × 可单独移除）+ 一个 ＋ 添加按钮
+function renderStateTags(s) {
+    const states = s.pool_states || [];
+    const csv = states.join(',');
+    const tags = states.map(st =>
+        `<span class="pool-tag ${st}">${poolName(st)}<i class="tag-x" onclick="removeState(${s.id},'${st}')" title="移除${poolName(st)}">×</i></span>`
+    ).join(' ');
+    const add = `<button class="tag-add" onclick="showAddStateMenu(event,${s.id},'${csv}')" title="添加状态标签">＋</button>`;
+    return `<div class="state-cell">${tags || '<span class="no-state">无状态</span>'}${add}</div>`;
+}
+
+// ＋ 添加状态：弹出"该股尚未拥有的状态"供选择
+function showAddStateMenu(e, stockId, statesCsv) {
+    e.stopPropagation();
+    document.querySelectorAll('.dropdown-menu.show').forEach(m => m.remove());
+    const have = new Set((statesCsv || '').split(',').filter(Boolean));
+    const items = [['watching', '观察中'], ['candidate', '候选'], ['trading', '交易中']]
+        .filter(([t]) => !have.has(t))
+        .map(([t, label]) => `<button class="dropdown-item" onclick="addState(${stockId},'${t}')">+ ${label}</button>`)
+        .join('');
+    const menu = document.createElement('div');
+    menu.className = 'dropdown-menu show';
+    menu.style.position = 'fixed';
+    menu.style.left = e.clientX + 'px';
+    menu.style.top = e.clientY + 'px';
+    menu.innerHTML = items || '<div class="dropdown-item" style="color:#9ca3af;cursor:default;">已包含全部状态</div>';
+    document.body.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight) menu.style.top = Math.max(8, e.clientY - rect.height) + 'px';
+    if (rect.right > window.innerWidth) menu.style.left = Math.max(8, e.clientX - rect.width) + 'px';
+    setTimeout(() => document.addEventListener('click', function h() { menu.remove(); document.removeEventListener('click', h); }), 0);
+}
+
+async function addState(stockId, state) {
+    try {
+        const r = await fetch('/stock_pool/api/add_state', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ stock_ids: [stockId], state })
+        });
+        const d = await r.json();
+        if (d.success) { toast(d.message, 'ok'); loadStats(); loadStocks(); } else toast(d.message, 'err');
+    } catch (e) { toast('添加状态失败', 'err'); }
+}
+
+async function removeState(stockId, state) {
+    try {
+        const r = await fetch('/stock_pool/api/remove_state', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ stock_ids: [stockId], state })
+        });
+        const d = await r.json();
+        if (d.success) { toast(d.message, 'ok'); loadStats(); loadStocks(); } else toast(d.message, 'err');
+    } catch (e) { toast('移除状态失败', 'err'); }
 }
 
 function toast(msg, type='ok') {

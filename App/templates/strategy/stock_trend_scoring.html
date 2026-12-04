@@ -2,12 +2,12 @@
 
 {% block content %}
 <div class="container">
-    <div class="page-header">
-        <div>
-            <h1>个股打分历史</h1>
-            <p>沿用板块趋势打分公式（v1）应用到<b>股票池</b>中的个股；最新评分会自动同步回股票池的「评分」列。</p>
+    <div class="page-header qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">个股打分历史</h1>
+            <p class="qf-head-sub">沿用板块趋势打分公式（v1）应用到<b>股票池</b>中的个股；最新评分会自动同步回股票池的「评分」列。</p>
         </div>
-        <div class="header-actions">
+        <div class="header-actions qf-head-actions">
             <button class="btn btn-outline" onclick="toggleHelp()">ⓘ 字段说明 / 公式</button>
             <button class="btn btn-primary" onclick="openEditModal()">+ 新增/录入</button>
             <button class="btn btn-outline" onclick="syncStocks()" title="从股票池（strategy_stock_pool）拉取活跃个股">⤓ 从股票池同步</button>

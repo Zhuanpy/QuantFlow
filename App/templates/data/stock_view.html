@@ -35,6 +35,8 @@
       <a href="/stock/onemin?code={{ stock_code }}" title="1 分钟数据完整性检测（按年份）"
          style="font-size:.82rem;color:#2563eb;text-decoration:none;white-space:nowrap;">1m 完整性 ↗</a>
       {% endif %}
+      <a href="/trade/real?status=active" target="_blank" title="交易持仓管理（实盘进行中计划）"
+         style="font-size:.82rem;color:#dc2626;text-decoration:none;white-space:nowrap;font-weight:600;">💼 交易持仓 ↗</a>
     </div>
   </div>
 
@@ -96,6 +98,11 @@
           <span id="stockName">—</span>
           <span style="color:#6b7280;font-weight:400;">({{ stock_code }})</span>
           <span id="poolBadge" style="display:none;margin-left:.5rem;font-size:.78rem;font-weight:600;padding:.15rem .5rem;border-radius:9999px;"></span>
+          {% if stock_code %}
+          <a id="emStockLink" href="#" target="_blank" rel="noopener"
+             title="在东方财富查看 {{ stock_code }} 个股信息"
+             style="margin-left:.5rem;font-size:.78rem;font-weight:500;color:#fff;background:#e11d48;padding:.15rem .5rem;border-radius:.35rem;text-decoration:none;vertical-align:middle;">东方财富 ↗</a>
+          {% endif %}
         </h1>
         <div id="overviewMeta" style="color:#6b7280;font-size:.875rem;margin-top:.25rem;">加载中…</div>
         <div id="overviewBoards" style="display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;margin-top:.4rem;">
@@ -121,14 +128,100 @@
 
   <!-- ========== ① 15m K 线图 ========== -->
   <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
-      <h2 id="kTitle" style="margin:0;font-size:1.125rem;">① 15 分钟 K 线</h2>
-      <select id="kRange" class="form-select">
-        <option value="500">最近 500 根</option>
-        <option value="1000" selected>最近 1000 根</option>
-        <option value="2000">最近 2000 根</option>
-        <option value="5000">最近 5000 根</option>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap;margin-bottom:.75rem;">
+      <h2 id="kTitle" style="margin:0;font-size:1.125rem;white-space:nowrap;">① 15 分钟 K 线</h2>
+      <!-- 取数范围：根数 与 日期区间 二选一。填了日期就完全按区间取，清空回到根数。 -->
+      <div style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;justify-content:flex-end;">
+        <select id="kRange" class="form-select" title="未指定日期区间时生效">
+          <option value="500">最近 500 根</option>
+          <option value="1000" selected>最近 1000 根</option>
+          <option value="2000">最近 2000 根</option>
+          <option value="5000">最近 5000 根</option>
+        </select>
+        <span style="color:#d1d5db;">|</span>
+        <input type="date" id="kStart" class="form-select" style="padding:.3rem .4rem;"
+               title="区间起（含）" onchange="onKRangeChange()">
+        <span style="color:#9ca3af;">→</span>
+        <input type="date" id="kEnd" class="form-select" style="padding:.3rem .4rem;"
+               title="区间止（含当天整日）" onchange="onKRangeChange()">
+        <button type="button" class="btn" onclick="clearKRange()"
+                style="padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
+          清除区间
+        </button>
+        <span style="color:#d1d5db;">|</span>
+        <!-- 补充数据：TDX 补 1m（本地 zip 优先）→ 重生成 15m；复用下方「1m 数据体检」的单只修复 -->
+        <span id="k15mFresh" style="font-size:.78rem;color:#6b7280;white-space:nowrap;"></span>
+        <button type="button" id="btnFill15m" onclick="fill15m()"
+                title="从本地 zip / TDX 行情服务器补齐缺失的 1 分钟数据，并重新生成 15 分钟 K 线（TDX 1m 约可回溯 100 个交易日）"
+                style="padding:.3rem .7rem;font-size:.8rem;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:6px;cursor:pointer;">
+          ⬇ 补充数据
+        </button>
+        <button type="button" id="btn1mHealth" onclick="toggle1mHealth()"
+                title="检测 1 分钟历史数据：尾部缺失 / 中间断档 / 不足日 / 跨季度重复，并可一键修复"
+                style="position:relative;padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
+          🩺 1m 数据体检
+          <span id="h1mDot" style="display:none;position:absolute;top:-4px;right:-4px;width:9px;height:9px;border-radius:50%;background:#dc2626;"></span>
+        </button>
+        <button type="button" id="btn1mBackfill" onclick="toggle1mBackfill()"
+                title="用通达信历史分笔聚合 1m，回补最近 3 年的历史（本地已有 / 停牌的日子自动跳过）"
+                style="padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
+          📜 补历史 1m
+        </button>
+      </div>
+    </div>
+    <!-- 1m 数据体检面板（默认收起；页面加载时后台体检一次，有问题按钮亮红点） -->
+    <div id="h1mPanel" style="display:none;margin-bottom:.6rem;padding:.6rem .8rem;border:1px solid #e5e7eb;border-radius:6px;background:#f9fafb;font-size:.84rem;color:#374151;">
+      <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;">
+        <b>1m 数据体检</b>
+        <span id="h1mSummary" style="color:#6b7280;">检测中…</span>
+        <span style="margin-left:auto;display:flex;gap:.4rem;">
+          <button type="button" onclick="run1mHealth()" style="padding:.2rem .6rem;font-size:.78rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">↻ 重新检测</button>
+          <button type="button" id="h1mRepairBtn" onclick="start1mRepair()" style="padding:.2rem .7rem;font-size:.78rem;border:1px solid #dc2626;background:#dc2626;color:#fff;border-radius:6px;cursor:pointer;">一键修复</button>
+        </span>
+      </div>
+      <div id="h1mDetail" style="margin-top:.45rem;"></div>
+      <pre id="h1mLog" style="display:none;margin:.45rem 0 0;padding:.45rem .6rem;max-height:180px;overflow:auto;background:#fff;border:1px solid #e5e7eb;border-radius:4px;font-size:.76rem;white-space:pre-wrap;"></pre>
+    </div>
+    <!-- 补历史 1m 面板：TDX 历史分笔聚合 1m，最近 3 年 -->
+    <div id="bfPanel" style="display:none;margin-bottom:.6rem;padding:.6rem .8rem;border:1px solid #e5e7eb;border-radius:6px;background:#f9fafb;font-size:.84rem;color:#374151;">
+      <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;">
+        <b>补历史 1m</b>
+        <input type="date" id="bfStart" onchange="load1mBackfill()" style="padding:.15rem .3rem;font-size:.8rem;border:1px solid #d1d5db;border-radius:4px;">
+        <span>~</span>
+        <input type="date" id="bfEnd" onchange="load1mBackfill()" style="padding:.15rem .3rem;font-size:.8rem;border:1px solid #d1d5db;border-radius:4px;">
+        <span id="bfSummary" style="color:#6b7280;">统计中…</span>
+        <span style="margin-left:auto;display:flex;gap:.4rem;">
+          <button type="button" id="bfStartBtn" onclick="start1mBackfill()" style="padding:.2rem .7rem;font-size:.78rem;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:6px;cursor:pointer;">开始补</button>
+          <button type="button" id="bfCancelBtn" onclick="cancel1mBackfill()" style="display:none;padding:.2rem .6rem;font-size:.78rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">取消</button>
+        </span>
+      </div>
+      <div id="bfMonths" style="display:flex;flex-wrap:wrap;gap:2px;margin-top:.45rem;"></div>
+      <div style="margin-top:.3rem;font-size:.74rem;color:#6b7280;">
+        <span style="display:inline-block;width:9px;height:9px;background:#16a34a;"></span> 已有(quarters)
+        <span style="display:inline-block;width:9px;height:9px;background:#86efac;margin-left:.5rem;"></span> 旧存档(years)
+        <span style="display:inline-block;width:9px;height:9px;background:#f59e0b;margin-left:.5rem;"></span> 部分缺
+        <span style="display:inline-block;width:9px;height:9px;background:#dc2626;margin-left:.5rem;"></span> 整月缺
+        <span style="margin-left:.5rem;">停牌日不计缺；15m 只由 quarters 生成，years 旧存档不进 15m</span>
+      </div>
+      <div id="bfProg" style="display:none;margin-top:.4rem;height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;"><div id="bfProgBar" style="height:100%;width:0;background:#2563eb;"></div></div>
+      <pre id="bfLog" style="display:none;margin:.45rem 0 0;padding:.45rem .6rem;max-height:180px;overflow:auto;background:#fff;border:1px solid #e5e7eb;border-radius:4px;font-size:.76rem;white-space:pre-wrap;"></pre>
+    </div>
+    <!-- 复盘定位：直接跳到某一笔完整买卖周期 -->
+    <div style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-bottom:.6rem;padding:.4rem .7rem;
+                border:1px solid #e5e7eb;border-radius:6px;background:#f9fafb;">
+      <span style="font-size:.82rem;color:#374151;font-weight:600;white-space:nowrap;">复盘定位</span>
+      <select id="kTradeCycle" class="form-select" style="min-width:330px;font-size:.82rem;"
+              onchange="onTradeCyclePick(this.value)">
+        <option value="">— 选一笔交易，自动框出该周期 —</option>
       </select>
+      <label style="display:flex;align-items:center;gap:.25rem;font-size:.8rem;color:#6b7280;white-space:nowrap;"
+             title="在买入日之前、卖出日之后各多留几个自然日，方便看进出场前后的走势">
+        前后各留
+        <input id="kTradePad" type="number" value="10" min="0" max="120" step="5"
+               style="width:52px;padding:.15rem .3rem;border:1px solid #d1d5db;border-radius:4px;"
+               onchange="reapplyTradeCycle()"> 天
+      </label>
+      <span id="kTradeHint" style="font-size:.78rem;color:#9ca3af;margin-left:auto;"></span>
     </div>
     <div id="currentTrend" style="display:none;margin-bottom:.6rem;padding:.6rem .9rem;border-radius:8px;border:1px solid;display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;"></div>
     <div id="kChart15m" style="width:100%;height:880px;">加载中…</div>
@@ -226,28 +319,51 @@
     </div>
   </div>
 
-  <!-- ========== ①″ 周期(Cycle)长度量化（移到分布图之后） ========== -->
+  <!-- ========== ①″ 历史局数据表（每个周期的长度/振幅/量能，可筛选排序） ========== -->
   <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">①″ 每个周期的 CycleLengthMax（信号周期K线根数）</h2>
+      <h2 style="margin:0;font-size:1.125rem;">①″ 历史局数据表（每个周期的长度 / 振幅 / 量能，可筛选排序）</h2>
       <span id="cycleStats" style="color:#6b7280;font-size:.85rem;"></span>
     </div>
-    <div style="max-height:360px;overflow-y:auto;border:1px solid #f3f4f6;border-radius:6px;margin-top:.75rem;">
-      <table style="width:100%;border-collapse:collapse;font-size:.85rem;">
+    <!-- 筛选控件：方向 / 状态（点表头可按 长度/根数/振幅/量能 排序）-->
+    <style>
+      #cycleTable th.cyc-sort { cursor:pointer; user-select:none; white-space:nowrap; }
+      #cycleTable th.cyc-sort:hover { color:#2563eb; }
+      .cyc-ctl { padding:.3rem .5rem;border:1px solid #d1d5db;border-radius:6px;font-size:.82rem;background:#fff; }
+    </style>
+    <div style="display:flex;gap:.55rem;align-items:center;flex-wrap:wrap;margin-bottom:.6rem;">
+      <span style="color:#6b7280;font-size:.82rem;">方向</span>
+      <select id="cycDirFilter" class="cyc-ctl" onchange="onCycFilterChange()">
+        <option value="">全部</option>
+        <option value="up">↑ 上涨</option>
+        <option value="dn">↓ 下跌</option>
+      </select>
+      <span style="color:#6b7280;font-size:.82rem;">状态</span>
+      <select id="cycStatusFilter" class="cyc-ctl" onchange="onCycFilterChange()">
+        <option value="">全部</option>
+        <option value="done">已完成</option>
+        <option value="active">进行中</option>
+      </select>
+      <span style="color:#9ca3af;font-size:.78rem;">点表头排序</span>
+      <span id="cycleFilterMeta" style="color:#6b7280;font-size:.82rem;margin-left:auto;"></span>
+    </div>
+    <div style="max-height:360px;overflow-y:auto;border:1px solid #f3f4f6;border-radius:6px;margin-top:.25rem;">
+      <table id="cycleTable" style="width:100%;border-collapse:collapse;font-size:.85rem;">
         <thead style="background:#f9fafb;position:sticky;top:0;">
           <tr>
             <th style="padding:.5rem;text-align:left;">#</th>
             <th style="padding:.5rem;text-align:left;">趋势名</th>
             <th style="padding:.5rem;text-align:center;">方向</th>
-            <th style="padding:.5rem;text-align:left;">周期起点(信号)</th>
+            <th class="cyc-sort" style="padding:.5rem;text-align:left;" onclick="cycSortBy('time')">周期起点(信号)<span class="cyc-ind" data-key="time"></span></th>
             <th style="padding:.5rem;text-align:left;">末根</th>
-            <th style="padding:.5rem;text-align:right;">CycleLengthMax</th>
-            <th style="padding:.5rem;text-align:right;">实际根数</th>
-            <th style="padding:.5rem;text-align:right;">周期振幅</th>
+            <th class="cyc-sort" style="padding:.5rem;text-align:right;" onclick="cycSortBy('len')">CycleLengthMax<span class="cyc-ind" data-key="len"></span></th>
+            <th class="cyc-sort" style="padding:.5rem;text-align:right;" onclick="cycSortBy('barcount')">实际根数<span class="cyc-ind" data-key="barcount"></span></th>
+            <th class="cyc-sort" style="padding:.5rem;text-align:right;" onclick="cycSortBy('amp')">周期振幅<span class="cyc-ind" data-key="amp"></span></th>
+            <th class="cyc-sort" style="padding:.5rem;text-align:right;" onclick="cycSortBy('vol')">量能(万)<span class="cyc-ind" data-key="vol"></span></th>
             <th style="padding:.5rem;text-align:center;">状态</th>
           </tr>
         </thead>
-        <tbody id="cycleBody"><tr><td colspan="9" style="text-align:center;color:#9ca3af;padding:1rem;">…</td></tr></tbody>
+        <tbody id="cycleBody"><tr><td colspan="10" style="text-align:center;color:#9ca3af;padding:1rem;">…</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -260,30 +376,6 @@
     </div>
     <div id="oneMinSummary" style="margin-bottom:.5rem;font-size:.875rem;color:#374151;"></div>
     <div id="kChart1m" style="width:100%;height:380px;color:#9ca3af;text-align:center;padding-top:120px;">选择日期查看 1m K 线</div>
-  </div>
-
-  <!-- ========== ③ 标准化参数 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">③ 标准化参数</h2>
-      <select id="paramMonth" class="form-select" style="min-width:140px;"><option>加载月份…</option></select>
-    </div>
-    <div id="paramMeta" style="color:#6b7280;font-size:.85rem;margin-bottom:.5rem;"></div>
-    <div style="overflow-x:auto;">
-      <table style="width:100%;border-collapse:collapse;font-size:.875rem;">
-        <thead style="background:#f9fafb;">
-          <tr>
-            <th style="padding:.5rem;text-align:left;">字段</th>
-            <th style="padding:.5rem;text-align:right;">num_max</th>
-            <th style="padding:.5rem;text-align:right;">num_min</th>
-            <th style="padding:.5rem;text-align:right;">window_months</th>
-            <th style="padding:.5rem;text-align:right;">sample_count</th>
-            <th style="padding:.5rem;text-align:left;">computed_at</th>
-          </tr>
-        </thead>
-        <tbody id="paramBody"><tr><td colspan="6" style="text-align:center;color:#9ca3af;padding:1rem;">…</td></tr></tbody>
-      </table>
-    </div>
   </div>
 
   <!-- ========== ④ 关键指标摘要 ========== -->
@@ -319,7 +411,7 @@
   </div>
 
   <!-- ========== ⑥ 基金持仓时序 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;">
+  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
       <h2 style="margin:0;font-size:1.125rem;">⑥ 基金持仓数时序</h2>
       <select id="fundDays" class="form-select">
@@ -332,26 +424,36 @@
     <div id="fundChart" style="width:100%;height:380px;">加载中…</div>
   </div>
 
-  <!-- ========== ①· 15m 数据字段一览（页面底部） ========== -->
+  <!-- ========== ①· 15m 数据表（最近 N 根，分页） ========== -->
   <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">①· 15m 数据字段一览</h2>
-      <span id="schemaMeta" style="color:#6b7280;font-size:.85rem;"></span>
+      <h2 style="margin:0;font-size:1.125rem;">①· 15m 数据表</h2>
+      <div style="display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;">
+        <span style="font-size:.82rem;color:#6b7280;">时间段</span>
+        <input type="date" id="dataStart" class="form-select" style="padding:.3rem .4rem;" onchange="dataPage=1;loadDataTable()">
+        <span style="color:#9ca3af;">~</span>
+        <input type="date" id="dataEnd" class="form-select" style="padding:.3rem .4rem;" onchange="dataPage=1;loadDataTable()">
+        <button onclick="document.getElementById('dataStart').value='';document.getElementById('dataEnd').value='';dataPage=1;loadDataTable()"
+                style="padding:.3rem .7rem;border:1px solid #e5e7eb;background:#fff;border-radius:6px;cursor:pointer;font-size:.82rem;">清除</button>
+      </div>
+      <span id="dataTableMeta" style="color:#6b7280;font-size:.85rem;"></span>
     </div>
-    <div style="max-height:360px;overflow-y:auto;border:1px solid #f3f4f6;border-radius:6px;">
-      <table style="width:100%;border-collapse:collapse;font-size:.85rem;">
-        <thead style="background:#f9fafb;position:sticky;top:0;">
-          <tr>
-            <th style="padding:.5rem;text-align:left;">#</th>
-            <th style="padding:.5rem;text-align:left;">字段名</th>
-            <th style="padding:.5rem;text-align:left;">类型</th>
-            <th style="padding:.5rem;text-align:right;">非空</th>
-            <th style="padding:.5rem;text-align:right;">空值</th>
-            <th style="padding:.5rem;text-align:left;">最新值示例</th>
-          </tr>
-        </thead>
-        <tbody id="schemaBody"><tr><td colspan="6" style="text-align:center;color:#9ca3af;padding:1rem;">…</td></tr></tbody>
+    <div style="max-height:480px;overflow:auto;border:1px solid #f3f4f6;border-radius:6px;">
+      <table id="dataTable" style="border-collapse:collapse;font-size:.8rem;white-space:nowrap;">
+        <thead id="dataTableHead" style="background:#f9fafb;position:sticky;top:0;z-index:1;"></thead>
+        <tbody id="dataTableBody"><tr><td style="text-align:center;color:#9ca3af;padding:1rem;">加载中…</td></tr></tbody>
       </table>
+    </div>
+    <div style="display:flex;justify-content:flex-end;align-items:center;gap:.5rem;margin-top:.6rem;font-size:.85rem;color:#6b7280;">
+      <label>每页</label>
+      <select id="dataPageSize" class="form-select" style="width:80px;" onchange="dataPage=1;loadDataTable()">
+        <option value="20" selected>20</option><option value="50">50</option><option value="100">100</option>
+      </select>
+      <button id="dataPrev" onclick="if(dataPage>1){dataPage--;loadDataTable()}"
+              style="padding:.35rem .7rem;border:1px solid #e5e7eb;background:#fff;border-radius:6px;cursor:pointer;">上一页</button>
+      <span id="dataPageInfo">第 1 / 1 页</span>
+      <button id="dataNext" onclick="if(dataPage<dataTotalPages){dataPage++;loadDataTable()}"
+              style="padding:.35rem .7rem;border:1px solid #e5e7eb;background:#fff;border-radius:6px;cursor:pointer;">下一页</button>
     </div>
   </div>
 
@@ -387,6 +489,17 @@
 <script>
 const CODE = '{{ stock_code }}';
 const API = `/stock/api/${CODE}`;
+// 东方财富个股页前缀：6→sh，0/3→sz，4/8/920→bj
+function emMarketPrefix(code) {
+  const c = String(code || '');
+  if (c.startsWith('6')) return 'sh';
+  if (c.startsWith('8') || c.startsWith('4') || c.startsWith('920')) return 'bj';
+  return 'sz';
+}
+(function setEmStockLink() {
+  const a = document.getElementById('emStockLink');
+  if (a && CODE) a.href = `https://quote.eastmoney.com/${emMarketPrefix(CODE)}${CODE}.html`;
+})();
 // 链接生成器：跳到另一只股票详情 —— 用新参数式 URL
 function stockUrl(code) { return '/stock/?code=' + encodeURIComponent(code); }
 
@@ -720,9 +833,43 @@ async function quickAddPool(poolType) {
 }
 
 // ---------- ① 15m ----------
+// 给 Plotly 工具栏(modebar)注册中文提示，只注册一次
+let _zhLocaleDone = false;
+function ensureZhLocale() {
+  if (_zhLocaleDone || typeof Plotly === 'undefined' || !Plotly.register) return;
+  try {
+    Plotly.register({
+      moduleType: 'locale',
+      name: 'zh-CN',
+      dictionary: {
+        'Download plot as a png': '下载为 PNG 图片',
+        'Download plot': '下载图片',
+        'Zoom': '缩放',
+        'Pan': '平移',
+        'Box Select': '框选',
+        'Lasso Select': '套索选择',
+        'Zoom in': '放大',
+        'Zoom out': '缩小',
+        'Autoscale': '自适应缩放',
+        'Reset axes': '重置坐标轴',
+        'Toggle Spike Lines': '切换十字参考线',
+        'Show closest data on hover': '悬停显示最近数据点',
+        'Compare data on hover': '悬停对比同列数据',
+      },
+      format: { year: '%Y年', month: '%m月', dayMonth: '%m月%d日', dayMonthYear: '%Y年%m月%d日' },
+    });
+    _zhLocaleDone = true;
+  } catch (e) { console.warn('注册中文 locale 失败', e); }
+}
+
 async function load15m() {
   const limit = document.getElementById('kRange').value;
+  const kStart = document.getElementById('kStart').value;
+  const kEnd = document.getElementById('kEnd').value;
   let u15 = withAsOf(`${API}/15m?limit=${limit}`);
+  // 有区间就带上；后端见到 start/end 会返回整段而不是最近 limit 根
+  if (kStart) u15 += `&start=${kStart}`;
+  if (kEnd) u15 += `&end=${kEnd}`;
   if (typeof MERGE_BELOW !== 'undefined' && MERGE_BELOW > 0) u15 += `&merge_below=${MERGE_BELOW}`;
   const j = await fetchJson(u15);
   if (!j.success) { document.getElementById('kChart15m').innerText = j.message || '加载失败'; return; }
@@ -730,12 +877,18 @@ async function load15m() {
     document.getElementById('kChart15m').innerText = 'Plotly 未加载（检查 /static/js/plotly.min.js）';
     return;
   }
+  ensureZhLocale();
   const data = j.data;
   const segs = j.segments || [];
   const up = segs.filter(s => s.direction > 0).length;
   const dn = segs.filter(s => s.direction < 0).length;
+  // 取数口径要写清楚：区间模式是"整段"，根数模式是"最近 N 根"，被硬上限截断时明说
+  const scopeTxt = j.range
+    ? `时间段 ${document.getElementById('kStart').value || '最早'} ~ ${document.getElementById('kEnd').value || '最新'}`
+      + (j.truncated ? `<span style="color:#d97706;font-weight:600;">（区间过长，仅显示最近 ${j.count} 根）</span>` : '')
+    : `最近 ${document.getElementById('kRange').value} 根`;
   document.getElementById('kSummary15m').innerHTML =
-    `共 ${j.count} 根，${j.first_date} → ${j.last_date}` +
+    `${scopeTxt}&nbsp;|&nbsp;共 ${j.count} 根，${j.first_date} → ${j.last_date}` +
     (segs.length
       ? `&nbsp;|&nbsp;波段 <span style="color:#dc2626;font-weight:600;">■ 上涨 ${up}</span> / <span style="color:#16a34a;font-weight:600;">■ 下跌 ${dn}</span>（底色标注）`
       : '&nbsp;|&nbsp;<span style="color:#9ca3af;">无波段信号数据</span>');
@@ -784,6 +937,19 @@ async function load15m() {
 
   const x = data.map(r => r.date);
   const sname = data.map(r => r.signal_name || '—');
+  // 悬浮框要显示的每根涨跌幅（相对前一根收盘）
+  const chgPct = data.map((r, i) => {
+    const pc = i > 0 ? data[i - 1].close : null;
+    return (pc && r.close != null) ? (r.close - pc) / pc * 100 : null;
+  });
+  // 悬浮框里 K 线那一行的附加文案。
+  // 注意：Plotly 的 candlestick **不支持 hovertemplate**（少数几个不支持的 trace 之一），
+  // 只能走 text/hovertext 通道，所以把涨跌幅和波段名拼成字符串塞进去。
+  const kText = data.map((r, i) => {
+    const c = chgPct[i];
+    const cs = (c == null) ? '—' : (c > 0 ? '+' : '') + c.toFixed(2) + '%';
+    return `${sname[i]}　涨跌 ${cs}`;
+  });
 
   // 用 SignalStartIndex 区段在价格区(yaxis 域 0.48~1.0)铺涨跌底色
   const shapes = segs.map(s => ({
@@ -873,7 +1039,7 @@ async function load15m() {
   Plotly.newPlot('kChart15m', [
     {type:'candlestick', x, open:data.map(r=>r.open), close:data.map(r=>r.close),
      high:data.map(r=>r.high), low:data.map(r=>r.low), name:'K线', xaxis:'x', yaxis:'y',
-     text:sname, hovertext:sname, showlegend:false,
+     text:kText, hovertext:kText, showlegend:false,
      increasing:{line:{color:'#dc2626'}}, decreasing:{line:{color:'#16a34a'}}},
     // 均线：MA12 / MA20 / MA30，叠在 K 线之上
     {type:'scatter', mode:'lines', x, y:emaShort, name:'MA12', xaxis:'x', yaxis:'y',
@@ -885,7 +1051,8 @@ async function load15m() {
     {type:'scatter', mode:'lines', x, y:emaLong, name:'MA30', xaxis:'x', yaxis:'y',
      line:{color:'#475569', width:1.1}, connectgaps:false,
      hovertemplate:'MA30 %{y:.2f}<extra></extra>'},
-    {type:'bar', x, y:data.map(r=>r.volume), name:'量', xaxis:'x', yaxis:'y2', marker:{color:'#94a3b8'}, showlegend:false},
+    {type:'bar', x, y:data.map(r=>r.volume), name:'量', xaxis:'x', yaxis:'y2', marker:{color:'#94a3b8'},
+     showlegend:false, hovertemplate:'%{y:,.0f}<extra>成交量</extra>'},
     // MACD 子图：柱(MACD) + 线(DIF/DEA)
     {type:'bar', x, y:macd, name:'MACD', xaxis:'x', yaxis:'y3',
      marker:{color:macdColors}, showlegend:false,
@@ -899,9 +1066,15 @@ async function load15m() {
     ...tradeTraces
   ], {
     margin:{t:10,r:30,l:60,b:18},
+    // 鼠标在该列任意高度都弹同一个框，框头就是这根K线的完整时间
+    hovermode:'x unified',
+    hoverlabel:{bgcolor:'rgba(255,255,255,0.96)', bordercolor:'#d1d5db',
+                font:{size:11, color:'#111827'}, align:'left'},
     xaxis:{
-      rangeslider:{visible:true, thickness:0.03, bgcolor:'#f9fafb', bordercolor:'#e5e7eb', borderwidth:1},
+      rangeslider:{visible:false},   // 去掉底部时间条：它会把K线/量/MACD缩小重画一遍，造成重复观感；缩放用鼠标在主图拖框
       type:'category', tickangle:-45, nticks:12, tickfont:{size:10},
+      showspikes:true, spikemode:'across', spikesnap:'cursor',
+      spikethickness:1, spikedash:'dot', spikecolor:'#94a3b8',
     },
     yaxis:{domain:[0.48,1.0], title:'价格', rangemode:'normal',
            ...(yRange ? {range: yRange, autorange: false} : {autorange: true})},
@@ -910,7 +1083,7 @@ async function load15m() {
     showlegend: true,
     legend: { orientation: 'h', y: 1.02, x: 0 },
     shapes: shapes.concat(tradeShapes),
-  }, {responsive:true});
+  }, {responsive:true, locale:'zh-CN'});
 
   if (!hasMacd) {
     document.getElementById('kSummary15m').innerHTML +=
@@ -922,31 +1095,47 @@ async function load15m() {
   }
 }
 
-// ---------- ①· 15m 字段一览 ----------
-async function loadSchema() {
-  const body = document.getElementById('schemaBody');
-  const j = await fetchJson(`${API}/15m/schema`);
+// ---------- ①· 15m 数据表（最近 N 根，分页，全字段）----------
+let dataPage = 1, dataTotalPages = 1;
+async function loadDataTable() {
+  const limit = document.getElementById('kRange').value;
+  const ps = document.getElementById('dataPageSize').value;
+  const start = document.getElementById('dataStart').value;
+  const end = document.getElementById('dataEnd').value;
+  const head = document.getElementById('dataTableHead');
+  const body = document.getElementById('dataTableBody');
+  let url = `${API}/15m/rows?limit=${limit}&page=${dataPage}&page_size=${ps}`;
+  if (start) url += `&start=${start}`;
+  if (end) url += `&end=${end}`;
+  const j = await fetchJson(withAsOf(url));
   if (!j.success) {
-    document.getElementById('schemaMeta').innerText = '';
-    body.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#dc2626;padding:1rem;">${j.message || '加载失败'}</td></tr>`;
+    document.getElementById('dataTableMeta').innerText = '';
+    head.innerHTML = '';
+    body.innerHTML = `<tr><td style="text-align:center;color:#dc2626;padding:1rem;">${j.message || '加载失败'}</td></tr>`;
     return;
   }
-  document.getElementById('schemaMeta').innerText = `共 ${j.column_count} 个字段，${j.total_rows} 行`;
-  body.innerHTML = j.columns.map((c, i) => {
-    const hasNull = c.null > 0;
-    let sample = c.sample;
-    if (sample === null || sample === undefined) sample = '<span style="color:#9ca3af;">null</span>';
-    else if (typeof sample === 'number') sample = `<span style="font-family:monospace;">${sample}</span>`;
-    else sample = `<span style="font-family:monospace;">${String(sample)}</span>`;
-    return `<tr style="border-top:1px solid #f3f4f6;">
-      <td style="padding:.4rem .5rem;color:#9ca3af;">${i + 1}</td>
-      <td style="padding:.4rem .5rem;font-weight:600;font-family:monospace;">${c.name}</td>
-      <td style="padding:.4rem .5rem;color:#2563eb;font-family:monospace;">${c.dtype}</td>
-      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;">${c.non_null}</td>
-      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;color:${hasNull ? '#b91c1c' : '#9ca3af'};">${c.null}</td>
-      <td style="padding:.4rem .5rem;">${sample}</td>
-    </tr>`;
-  }).join('');
+  const cols = j.columns || [];
+  const th = c => `<th style="padding:.4rem .55rem;text-align:left;border-bottom:1px solid #e5e7eb;font-family:monospace;font-weight:600;">${c}</th>`;
+  head.innerHTML = '<tr>' + cols.map(th).join('') + '</tr>';
+  if (!j.data.length) {
+    body.innerHTML = `<tr><td colspan="${cols.length || 1}" style="text-align:center;color:#9ca3af;padding:1rem;">无数据</td></tr>`;
+  } else {
+    body.innerHTML = j.data.map(r => '<tr style="border-top:1px solid #f3f4f6;">' + cols.map(c => {
+      let v = r[c];
+      if (v === null || v === undefined) v = '<span style="color:#d1d5db;">–</span>';
+      else if (typeof v === 'number') v = Number.isInteger(v) ? v : v.toFixed(4).replace(/\.?0+$/, '');
+      const isDate = (c === 'date');
+      return `<td style="padding:.35rem .55rem;font-family:monospace;${isDate ? 'font-weight:600;color:#111827;' : ''}">${v}</td>`;
+    }).join('') + '</tr>').join('');
+  }
+  const pg = j.pagination || { page: 1, total_pages: 1, total_items: 0 };
+  dataPage = pg.page; dataTotalPages = pg.total_pages;
+  document.getElementById('dataTableMeta').innerText = j.range
+    ? `时间段 ${start || '最早'} ~ ${end || '最新'} · 共 ${pg.total_items} 行 · ${cols.length} 字段（最新在前）`
+    : `最近 ${limit} 根 · 共 ${pg.total_items} 行 · ${cols.length} 字段（最新在前）`;
+  document.getElementById('dataPageInfo').innerText = `第 ${pg.page} / ${pg.total_pages} 页`;
+  document.getElementById('dataPrev').disabled = pg.page <= 1;
+  document.getElementById('dataNext').disabled = pg.page >= pg.total_pages;
 }
 
 // ---------- ①' 15m 数据完整性 ----------
@@ -1065,7 +1254,7 @@ async function loadCycles() {
         if (el) el.innerHTML = `<div style="color:#dc2626;padding:2rem;text-align:center;">渲染失败：${(e && e.message) || e}</div>`;
       });
     const body = document.getElementById('cycleBody');
-    if (body) body.innerHTML = `<tr><td colspan="9" style="text-align:center;color:#dc2626;padding:1rem;">渲染失败：${(e && e.message) || e}</td></tr>`;
+    if (body) body.innerHTML = `<tr><td colspan="10" style="text-align:center;color:#dc2626;padding:1rem;">渲染失败：${(e && e.message) || e}</td></tr>`;
   }
 }
 let MERGE_BELOW = 5;   // 默认开启合并(去噪)：合并振幅 < 5% 的小周期；取消勾选 → 0 看原始
@@ -1075,6 +1264,87 @@ function onMergeToggle() {
   loadCycles();
   load15m();   // K 线底色也按同口径重画
 }
+// ---------------- 历史局数据表：筛选 + 排序（纯前端，基于已加载的 cycles）----------------
+let CYCLES_DATA = [];
+let CYC_FILTER = { dir: '', status: '' };          // dir: ''|up|dn ; status: ''|done|active
+let CYC_SORT = { key: 'time', dir: 'desc' };       // key: time|len|barcount|amp|vol
+
+function onCycFilterChange() {
+  CYC_FILTER.dir = document.getElementById('cycDirFilter').value;
+  CYC_FILTER.status = document.getElementById('cycStatusFilter').value;
+  renderCycleTable();
+}
+
+// 点表头：同列再点切换升/降；换列默认降序（看"最大的几局"更常用）
+function cycSortBy(key) {
+  if (CYC_SORT.key === key) CYC_SORT.dir = CYC_SORT.dir === 'asc' ? 'desc' : 'asc';
+  else { CYC_SORT.key = key; CYC_SORT.dir = 'desc'; }
+  renderCycleTable();
+}
+
+function renderCycleTable() {
+  const body = document.getElementById('cycleBody');
+  if (!body) return;
+  const dirBadge = (dir) => dir > 0 ? '<span style="color:#dc2626;font-weight:600;">↑ 上涨</span>'
+    : dir < 0 ? '<span style="color:#16a34a;font-weight:600;">↓ 下跌</span>'
+    : '<span style="color:#9ca3af;">—</span>';
+
+  // 原始时间序编号（#1 = 最早），过滤/排序后仍展示这个编号
+  let rows = CYCLES_DATA.map((c, i) => ({ c, n: i + 1 }));
+  if (CYC_FILTER.dir === 'up') rows = rows.filter(r => r.c.direction > 0);
+  else if (CYC_FILTER.dir === 'dn') rows = rows.filter(r => r.c.direction < 0);
+  if (CYC_FILTER.status === 'done') rows = rows.filter(r => r.c.completed === true);
+  else if (CYC_FILTER.status === 'active') rows = rows.filter(r => r.c.completed === false);
+
+  const getv = r => {
+    switch (CYC_SORT.key) {
+      case 'len': return r.c.cycle_length_max;
+      case 'barcount': return r.c.bar_count;
+      case 'amp': return r.c.amplitude_max;
+      case 'vol': return r.c.cycle_1m_vol_max5;
+      default: return r.n;                  // time：n 与时间同序
+    }
+  };
+  const sgn = CYC_SORT.dir === 'asc' ? 1 : -1;
+  rows.sort((a, b) => {
+    const va = getv(a), vb = getv(b);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;               // 空值始终沉底
+    if (vb == null) return -1;
+    return (va - vb) * sgn;
+  });
+
+  // 表头排序指示箭头
+  document.querySelectorAll('#cycleTable .cyc-ind').forEach(s => {
+    s.textContent = s.dataset.key === CYC_SORT.key ? (CYC_SORT.dir === 'asc' ? ' ▲' : ' ▼') : '';
+  });
+
+  const meta = document.getElementById('cycleFilterMeta');
+  if (meta) meta.innerText = (CYC_FILTER.dir || CYC_FILTER.status)
+    ? `筛选后 ${rows.length} / ${CYCLES_DATA.length} 局` : `共 ${CYCLES_DATA.length} 局`;
+
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#9ca3af;padding:1rem;">无符合条件的周期</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map(({ c, n }) => `
+    <tr style="border-top:1px solid #f3f4f6;${c.completed === false ? 'background:#fffbeb;' : ''}">
+      <td style="padding:.4rem .5rem;color:#9ca3af;">${n}</td>
+      <td style="padding:.4rem .5rem;font-family:monospace;font-weight:600;color:${c.direction > 0 ? '#b91c1c' : c.direction < 0 ? '#15803d' : '#6b7280'};">${c.signal_name || '—'}</td>
+      <td style="padding:.4rem .5rem;text-align:center;">${dirBadge(c.direction)}</td>
+      <td style="padding:.4rem .5rem;font-family:monospace;">${c.signal_start}</td>
+      <td style="padding:.4rem .5rem;font-family:monospace;color:#6b7280;">${c.last_bar}</td>
+      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;font-weight:600;">${c.cycle_length_max ?? '—'}</td>
+      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;color:#6b7280;">${c.bar_count}</td>
+      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;">${c.amplitude_max != null ? (c.amplitude_max * 100).toFixed(1) + '%' : '—'}</td>
+      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;color:#6b7280;">${c.cycle_1m_vol_max5 != null ? (c.cycle_1m_vol_max5 / 1e4).toFixed(1) : '—'}</td>
+      <td style="padding:.4rem .5rem;text-align:center;">${c.completed === false
+        ? '<span style="background:#fef3c7;color:#92400e;padding:.1rem .5rem;border-radius:9999px;font-size:.78rem;">进行中</span>'
+        : c.completed === true ? '<span style="background:#dcfce7;color:#15803d;padding:.1rem .5rem;border-radius:9999px;font-size:.78rem;">已完成</span>'
+        : '—'}</td>
+    </tr>`).join('');
+}
+
 async function _loadCyclesImpl() {
   let cyclesUrl = withAsOf(`${API}/cycles`);
   if (MERGE_BELOW > 0) cyclesUrl += (cyclesUrl.includes('?') ? '&' : '?') + 'merge_below=' + MERGE_BELOW;
@@ -1104,18 +1374,18 @@ async function _loadCyclesImpl() {
   if (!j.success) {
     statsEl.innerText = '';
     const retryBtn = `<button onclick="loadCycles()" style="margin-left:.5rem;padding:.15rem .6rem;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;background:#fff;font-size:.8rem;">↻ 重试</button>`;
-    body.innerHTML = `<tr><td colspan="9" style="text-align:center;color:#dc2626;padding:1rem;">${j.message || '加载失败'}${retryBtn}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="10" style="text-align:center;color:#dc2626;padding:1rem;">${j.message || '加载失败'}${retryBtn}</td></tr>`;
     distMsg(`${j.message || '加载失败'}<br>${retryBtn}`, '#dc2626');
     return;
   }
   if (typeof Plotly === 'undefined') {
     statsEl.innerText = '';
-    body.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#dc2626;padding:1rem;">Plotly 未加载（强制刷新页面 Ctrl+F5）</td></tr>';
+    body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#dc2626;padding:1rem;">Plotly 未加载（强制刷新页面 Ctrl+F5）</td></tr>';
     distMsg('Plotly 未加载（强制刷新 Ctrl+F5）', '#dc2626');
     return;
   }
   if (!j.count) {
-    body.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#9ca3af;padding:1rem;">无周期数据</td></tr>';
+    body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#9ca3af;padding:1rem;">无周期数据</td></tr>';
     distMsg('无周期数据', '#9ca3af');
     return;
   }
@@ -1125,30 +1395,9 @@ async function _loadCyclesImpl() {
 
   const d = j.data;
 
-  const dirBadge = (dir) => {
-    if (dir > 0) return '<span style="color:#dc2626;font-weight:600;">↑ 上涨</span>';
-    if (dir < 0) return '<span style="color:#16a34a;font-weight:600;">↓ 下跌</span>';
-    return '<span style="color:#9ca3af;">—</span>';
-  };
-  // 表格按时间倒序展示：最新周期排最前；编号仍保留原始时间序的 #1 = 最早
-  // （这样最新那个的编号 = d.length，方便看"一共多少周期"）
-  body.innerHTML = d.map((c, i) => ({ c, n: i + 1 }))
-    .slice().reverse()
-    .map(({ c, n }) => `
-    <tr style="border-top:1px solid #f3f4f6;${c.completed === false ? 'background:#fffbeb;' : ''}">
-      <td style="padding:.4rem .5rem;color:#9ca3af;">${n}</td>
-      <td style="padding:.4rem .5rem;font-family:monospace;font-weight:600;color:${c.direction > 0 ? '#b91c1c' : c.direction < 0 ? '#15803d' : '#6b7280'};">${c.signal_name || '—'}</td>
-      <td style="padding:.4rem .5rem;text-align:center;">${dirBadge(c.direction)}</td>
-      <td style="padding:.4rem .5rem;font-family:monospace;">${c.signal_start}</td>
-      <td style="padding:.4rem .5rem;font-family:monospace;color:#6b7280;">${c.last_bar}</td>
-      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;font-weight:600;">${c.cycle_length_max ?? '—'}</td>
-      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;color:#6b7280;">${c.bar_count}</td>
-      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;">${c.amplitude_max != null ? c.amplitude_max.toFixed(2) : '—'}</td>
-      <td style="padding:.4rem .5rem;text-align:center;">${c.completed === false
-        ? '<span style="background:#fef3c7;color:#92400e;padding:.1rem .5rem;border-radius:9999px;font-size:.78rem;">进行中</span>'
-        : c.completed === true ? '<span style="background:#dcfce7;color:#15803d;padding:.1rem .5rem;border-radius:9999px;font-size:.78rem;">已完成</span>'
-        : '—'}</td>
-    </tr>`).join('');
+  // 历史局数据表：把整段 cycles 存全局，由筛选/排序状态驱动渲染（见 renderCycleTable）
+  CYCLES_DATA = d;
+  renderCycleTable();
 
   const all = d.filter(c => c.cycle_length_max != null);
   // 当前周期 = 最新那个（通常"进行中"），只标在与其方向一致的图上
@@ -1351,45 +1600,6 @@ async function load1m() {
   }, {responsive:true});
 }
 
-// ---------- ③ 标准化参数 ----------
-async function loadParamMonths() {
-  const j = await fetchJson(`${API}/params/months`);
-  const sel = document.getElementById('paramMonth');
-  if (!j.success || !j.months.length) {
-    sel.innerHTML = '<option>无标准化参数</option>';
-    document.getElementById('paramBody').innerHTML = '<tr><td colspan="6" style="text-align:center;color:#9ca3af;padding:1rem;">该股票无标准化参数</td></tr>';
-    return;
-  }
-  sel.innerHTML = j.months.map((m,i) => `<option value="${m}"${i===0?' selected':''}>${m}</option>`).join('');
-  loadParams();
-}
-
-async function loadParams() {
-  const month = document.getElementById('paramMonth').value;
-  if (!month) return;
-  const j = await fetchJson(`${API}/params?month=${month}`);
-  const tbody = document.getElementById('paramBody');
-  if (!j.success) { tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#dc2626;padding:1rem;">${j.message}</td></tr>`; return; }
-  const fields = j.normalized_fields;
-  const keys = Object.keys(fields).sort();
-  document.getElementById('paramMeta').innerText = `共 ${j.normalized_fields_count} 个归一化字段`;
-  if (keys.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#9ca3af;padding:1rem;">无归一化字段</td></tr>';
-    return;
-  }
-  tbody.innerHTML = keys.map(k => {
-    const v = fields[k];
-    return `<tr style="border-top:1px solid #e5e7eb;">
-      <td style="padding:.4rem .5rem;font-weight:600;">${k}</td>
-      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;">${fmtNum(v.num_max)}</td>
-      <td style="padding:.4rem .5rem;text-align:right;font-family:monospace;color:#6b7280;">${fmtNum(v.num_min)}</td>
-      <td style="padding:.4rem .5rem;text-align:right;color:${v.window_months ? '#16a34a' : '#9ca3af'};">${v.window_months || '—'}</td>
-      <td style="padding:.4rem .5rem;text-align:right;color:#6b7280;">${v.sample_count || '—'}</td>
-      <td style="padding:.4rem .5rem;color:#6b7280;font-size:.78rem;">${v.computed_at || '老格式'}</td>
-    </tr>`;
-  }).join('');
-}
-
 function fmtNum(v) {
   if (v == null) return '—';
   if (Math.abs(v) >= 10000) return v.toLocaleString(undefined, {maximumFractionDigits:0});
@@ -1480,10 +1690,92 @@ async function loadFundHoldings() {
   }, {responsive:true});
 }
 
-document.getElementById('kRange').onchange = load15m;
+document.getElementById('kRange').onchange = () => { load15m(); dataPage = 1; loadDataTable(); };
+
+// ---------- ① K 线取数范围：根数 / 日期区间 二选一 ----------
+// K 线图与下方数据表共用同一个区间：数据表自己那两个输入框由这里同步驱动，
+// 避免同一页面上两套区间各说各话。
+function _syncDataTableRange() {
+  const s = document.getElementById('kStart').value;
+  const e = document.getElementById('kEnd').value;
+  const ds = document.getElementById('dataStart');
+  const de = document.getElementById('dataEnd');
+  if (ds) ds.value = s;
+  if (de) de.value = e;
+}
+
+function onKRangeChange() {
+  _syncDataTableRange();
+  load15m();
+  dataPage = 1;
+  loadDataTable();
+}
+
+function clearKRange() {
+  document.getElementById('kStart').value = '';
+  document.getElementById('kEnd').value = '';
+  document.getElementById('kTradeCycle').value = '';
+  document.getElementById('kTradeHint').textContent = '';
+  onKRangeChange();
+}
+
+// ---------- ① 复盘定位：按成交周期一键框选 ----------
+// 周期数据复用 /api/trade/records/statistics?stock=<code> 的 all_completed，
+// 不在前端重新做买卖配对——周期切分口径只保留后端一份。
+let _tradeCycles = [];
+
+async function loadTradeCycles() {
+  const sel = document.getElementById('kTradeCycle');
+  if (!sel) return;
+  try {
+    const j = await fetchJson(`/api/trade/records/statistics?stock=${encodeURIComponent(CODE)}`);
+    if (!j.success) return;
+    // 该接口按代码/名称模糊匹配，可能命中别的股票，这里再按代码精确过滤一次
+    _tradeCycles = (j.data.all_completed || []).filter(t => t.stock_code === CODE);
+    if (!_tradeCycles.length) {
+      sel.innerHTML = '<option value="">— 该股票暂无完整买卖周期 —</option>';
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    sel.innerHTML = '<option value="">— 选一笔交易，自动框出该周期 —</option>'
+      + _tradeCycles.map((t, i) => {
+          const e = (t.entry_time || '').slice(0, 10);
+          const x = (t.exit_time || '').slice(0, 10);
+          const pnl = (t.profit_loss >= 0 ? '+' : '') + t.profit_loss.toFixed(0);
+          const pct = (t.profit_loss_pct >= 0 ? '+' : '') + t.profit_loss_pct.toFixed(2) + '%';
+          return `<option value="${i}">${e} 买 → ${x} 卖 · ${t.hold_days ?? '-'}天 · ${pnl} (${pct})</option>`;
+        }).join('');
+  } catch (e) {
+    console.warn('加载成交周期失败', e);
+  }
+}
+
+function _shiftDays(isoDate, days) {
+  const d = new Date(isoDate + 'T00:00:00');
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function onTradeCyclePick(idx) {
+  const hint = document.getElementById('kTradeHint');
+  if (idx === '' || !_tradeCycles[idx]) { hint.textContent = ''; return; }
+  const t = _tradeCycles[idx];
+  const pad = Math.max(0, parseInt(document.getElementById('kTradePad').value, 10) || 0);
+  document.getElementById('kStart').value = _shiftDays((t.entry_time || '').slice(0, 10), -pad);
+  document.getElementById('kEnd').value = _shiftDays((t.exit_time || '').slice(0, 10), pad);
+  const pnl = (t.profit_loss >= 0 ? '+' : '') + t.profit_loss.toFixed(2);
+  hint.textContent = `买 ${t.avg_entry_price} → 卖 ${t.avg_exit_price} · ${t.bought_qty ?? '-'} 股 · 盈亏 ${pnl}`;
+  onKRangeChange();
+}
+
+// 改「前后各留 N 天」时，按当前选中的那笔重新框一次
+function reapplyTradeCycle() {
+  const sel = document.getElementById('kTradeCycle');
+  if (sel && sel.value !== '') onTradeCyclePick(sel.value);
+}
 document.getElementById('dsOnlyIssues').onchange = loadDailySummary;
 document.getElementById('oneMinDate').onchange = load1m;
-document.getElementById('paramMonth').onchange = loadParams;
 document.getElementById('fundDays').onchange = loadFundHoldings;
 
 // ---------- 历史回放：时光机日期 ----------
@@ -1564,9 +1856,183 @@ if (VIEW_MODE === 'replay') {
   };
 })();
 
+// ---------- 1m 数据体检 / 修复 ----------
+let _h1mTimer = null;
+function toggle1mHealth() {
+  const p = document.getElementById('h1mPanel');
+  p.style.display = p.style.display === 'none' ? '' : 'none';
+}
+function render1mHealth(h) {
+  const dot = document.getElementById('h1mDot');
+  const sum = document.getElementById('h1mSummary');
+  const det = document.getElementById('h1mDetail');
+  dot.style.display = h.ok ? 'none' : '';
+  if (!h.first) {
+    sum.innerHTML = '<span style="color:#dc2626;">本地没有任何 1m 数据</span>';
+    det.innerHTML = ''; return;
+  }
+  const cal = h.calendar === 'calendar' ? '' : '（交易日历不可用，按工作日估算，节假日会被误报）';
+  sum.innerHTML = `1m ${h.first} → <b>${h.last}</b>，应有 ${h.expected_days} 个交易日、实有 ${h.have_days}；`
+    + `15m 最新 ${h.last_15m ? h.last_15m.slice(0, 10) : '无'}；最近交易日 ${h.last_trading_day}${cal}`
+    + (h.ok ? ' <b style="color:#16a34a;">✓ 完整</b>' : '');
+  const rows = [];
+  const li = (color, label, body) => rows.push(
+    `<div style="margin:.15rem 0;"><span style="display:inline-block;min-width:88px;color:${color};font-weight:600;">${label}</span>${body}</div>`);
+  if (h.tail) li('#dc2626', '尾部缺失', `${h.tail.start} ~ ${h.tail.end}，${h.tail.days} 个交易日`);
+  if (h.gaps.length) li('#dc2626', '中间断档', h.gaps.map(g => `${g.start} ~ ${g.end}（${g.days} 天）`).join('；'));
+  if (h.short.length) li('#d97706', '不足日', `${h.short.length} 天：` + h.short.slice(0, 12).map(s => `${s.date}(${s.bars})`).join('、') + (h.short.length > 12 ? ' …' : ''));
+  if (h.patched) li('#2563eb', '15m 直接补入', `${h.patched.start} ~ ${h.patched.end}，${h.patched.days} 个交易日：1m 已无源可补（免费源只回溯约一周），由新浪 15m 直接补成 15m，这些天没有 1m 量能字段`);
+  if (h.misplaced.length) li('#d97706', '跨季度重复', h.misplaced.map(m => `${m.file} 文件混入 ${m.start} ~ ${m.end} 共 ${m.days} 天 / ${m.rows} 根`).join('；') + '（修复时自动归位去重）');
+  det.innerHTML = rows.join('');
+  document.getElementById('h1mRepairBtn').style.display = h.ok ? 'none' : '';
+  render15mFresh(h);
+}
+// 15m 标题栏的新鲜度提示：15m 最新一根 vs 最近交易日
+function render15mFresh(h) {
+  const el = document.getElementById('k15mFresh');
+  if (!el) return;
+  const last15 = h.last_15m ? h.last_15m.slice(0, 10) : null;
+  const ltd = h.last_trading_day;
+  if (!last15) { el.innerHTML = '<span style="color:#dc2626;">本地无 15m 数据</span>'; return; }
+  const pnote = h.patched
+    ? `<span style="color:#2563eb;" title="${h.patched.start} ~ ${h.patched.end} 由新浪 15m 直接补入，无 1m 量能字段">（含 ${h.patched.days} 天 15m 直补）</span>` : '';
+  if (ltd && last15 >= ltd) { el.innerHTML = `15m 截至 ${last15.slice(5)} <span style="color:#16a34a;">✓ 最新</span>${pnote}`; return; }
+  const lag = h.tail ? `，缺 ${h.tail.days} 个交易日` : '';
+  el.innerHTML = `<span style="color:#dc2626;">15m 截至 ${last15.slice(5)}${lag}</span>`
+    + (ltd ? `<span style="color:#9ca3af;">（最近交易日 ${ltd.slice(5)}）</span>` : '');
+}
+function fill15m() {
+  document.getElementById('h1mPanel').style.display = '';   // 展开面板看进度日志
+  start1mRepair();
+}
+function render1mRepair(st) {
+  const logEl = document.getElementById('h1mLog');
+  const btn = document.getElementById('h1mRepairBtn');
+  if (st && (st.log || []).length) { logEl.style.display = ''; logEl.textContent = st.log.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+  btn.disabled = !!(st && st.running);
+  btn.textContent = st && st.running ? '修复中…' : '一键修复';
+  btn.style.opacity = btn.disabled ? '.6' : '1';
+  const fb = document.getElementById('btnFill15m');
+  if (fb) {
+    fb.disabled = btn.disabled;
+    fb.textContent = st && st.running ? `⏳ 补充中…${st.phase ? '（' + st.phase + '）' : ''}` : '⬇ 补充数据';
+    fb.style.opacity = fb.disabled ? '.7' : '1';
+    fb.style.cursor = fb.disabled ? 'default' : 'pointer';
+  }
+}
+async function run1mHealth() {
+  document.getElementById('h1mSummary').textContent = '检测中…';
+  const j = await fetchJson(`${API}/1m/health`).catch(() => null);
+  if (!j || !j.success) { document.getElementById('h1mSummary').textContent = '检测失败：' + ((j && j.message) || '网络错误'); return; }
+  render1mHealth(j.data);
+  render1mRepair(j.repair);
+  if (j.repair && j.repair.running) poll1mRepair();   // 刷新页面时接上正在跑的修复
+}
+async function start1mRepair() {
+  const r = await fetch(`${API}/1m/repair`, { method: 'POST' }).then(r => r.json()).catch(() => null);
+  if (!r) { alert('启动修复失败：网络错误'); return; }
+  if (!r.success) { alert(r.message); return; }
+  render1mRepair(r.status);
+  poll1mRepair();
+}
+function poll1mRepair() {
+  clearTimeout(_h1mTimer);
+  _h1mTimer = setTimeout(async () => {
+    const j = await fetchJson(`${API}/1m/repair`).catch(() => null);
+    const st = j && j.status;
+    render1mRepair(st);
+    if (st && st.running) { poll1mRepair(); return; }
+    if (st && st.result) render1mHealth(st.result);
+    if (st && st.changed) { load15m(); loadDataTable(); loadDailySummary(); loadCycles(); }  // 数据变了，重画
+  }, 1500);
+}
+if (CODE && VIEW_MODE !== 'replay') run1mHealth();
+
+// ---------- 补历史 1m（TDX 分笔聚合，最近 3 年） ----------
+let _bfTimer = null;
+function toggle1mBackfill() {
+  const p = document.getElementById('bfPanel');
+  p.style.display = p.style.display === 'none' ? '' : 'none';
+  if (p.style.display === '') load1mBackfill();
+}
+function _bfQuery() {
+  const s = document.getElementById('bfStart').value, e = document.getElementById('bfEnd').value;
+  return new URLSearchParams(Object.assign({}, s ? { start: s } : {}, e ? { end: e } : {})).toString();
+}
+function renderBfCoverage(c) {
+  if (!c) return;
+  const si = document.getElementById('bfStart'), ei = document.getElementById('bfEnd');
+  si.min = c.min_start; si.max = c.max_end; ei.min = c.min_start; ei.max = c.max_end;
+  si.value = c.start; ei.value = c.end;
+  const sum = document.getElementById('bfSummary');
+  if (c.error) { sum.textContent = c.error; return; }
+  const est = c.est_seconds >= 60 ? `约 ${Math.round(c.est_seconds / 60)} 分钟` : `约 ${c.est_seconds} 秒`;
+  sum.innerHTML = `应有 ${c.expected} 个交易日（${c.days_source === 'sina' ? '新浪日K' : '交易日历'}`
+    + `${c.listed ? '，上市 ' + c.listed : ''}），`
+    + (c.missing ? `<b style="color:#dc2626;">缺 ${c.missing} 天</b>，预计${est}` : '<b style="color:#16a34a;">✓ 区间内无缺</b>');
+  document.getElementById('bfMonths').innerHTML = c.months.map(m => {
+    const color = m.missing === 0 ? (m.years > m.quarters ? '#86efac' : '#16a34a')
+      : (m.missing >= m.expected - m.notrade ? '#dc2626' : '#f59e0b');
+    const tip = `${m.month}：应有 ${m.expected}，quarters ${m.quarters}，years 存档 ${m.years}，停牌 ${m.notrade}，缺 ${m.missing}`;
+    return `<div title="${tip}" style="width:22px;height:16px;background:${color};border-radius:2px;font-size:.6rem;color:#fff;text-align:center;line-height:16px;">${m.month.slice(5)}</div>`;
+  }).join('');
+  document.getElementById('bfStartBtn').style.display = c.missing ? '' : 'none';
+}
+function renderBfStatus(st) {
+  const running = !!(st && st.running);
+  const sb = document.getElementById('bfStartBtn'), cb = document.getElementById('bfCancelBtn');
+  sb.disabled = running || !!(st && st.busy_other);
+  sb.textContent = running ? '补充中…' : (st && st.busy_other ? `${st.busy_other} 在补` : '开始补');
+  sb.style.opacity = sb.disabled ? '.6' : '1';
+  cb.style.display = running ? '' : 'none';
+  const btn = document.getElementById('btn1mBackfill');
+  btn.textContent = running ? `⏳ 补历史 ${st.done || 0}/${st.total || '?'}` : '📜 补历史 1m';
+  const logEl = document.getElementById('bfLog');
+  if (st && (st.log || []).length) { logEl.style.display = ''; logEl.textContent = st.log.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+  const prog = document.getElementById('bfProg');
+  if (st && st.total) {
+    prog.style.display = '';
+    document.getElementById('bfProgBar').style.width = `${Math.round(100 * (st.done || 0) / st.total)}%`;
+  }
+}
+async function load1mBackfill() {
+  document.getElementById('bfSummary').textContent = '统计中…';
+  const q = _bfQuery();
+  const j = await fetchJson(`${API}/1m/backfill${q ? '?' + q : ''}`).catch(() => null);
+  if (!j || !j.success) { document.getElementById('bfSummary').textContent = '统计失败：' + ((j && j.message) || '网络错误'); return; }
+  renderBfCoverage(j.coverage);
+  renderBfStatus(j.status);
+  if (j.status && j.status.running) poll1mBackfill();
+}
+async function start1mBackfill() {
+  const body = { start: document.getElementById('bfStart').value, end: document.getElementById('bfEnd').value };
+  const r = await fetch(`${API}/1m/backfill`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(r => r.json()).catch(() => null);
+  if (!r) { alert('启动失败：网络错误'); return; }
+  if (!r.success) { alert(r.message); return; }
+  renderBfStatus(r.status);
+  poll1mBackfill();
+}
+async function cancel1mBackfill() {
+  const r = await fetch(`${API}/1m/backfill/cancel`, { method: 'POST' }).then(r => r.json()).catch(() => null);
+  if (r && !r.success) alert(r.message);
+}
+function poll1mBackfill() {
+  clearTimeout(_bfTimer);
+  _bfTimer = setTimeout(async () => {
+    const j = await fetchJson(`${API}/1m/backfill?status_only=1`).catch(() => null);
+    const st = j && j.status;
+    renderBfStatus(st);
+    if (st && st.running) { poll1mBackfill(); return; }
+    if (st && st.result) renderBfCoverage(st.result);
+    if (st && st.changed) { run1mHealth(); load15m(); loadDataTable(); loadDailySummary(); loadCycles(); }
+  }, 2000);
+}
+
 // 所有加载相互独立，互不阻塞（loadOverview 如果挂起也不应让 K 线/分布图卡死）
 loadOverview().catch(e => console.error('[loadOverview]', e));
-load15m(); loadSchema(); loadDailySummary(); loadCycles(); load1mDates(); loadParamMonths();
+load15m(); loadDataTable(); loadDailySummary(); loadCycles(); load1mDates();
 loadMetrics(); loadPredictions(); loadFundHoldings();
+loadTradeCycles().catch(e => console.error('[loadTradeCycles]', e));
 </script>
 {% endblock %}
