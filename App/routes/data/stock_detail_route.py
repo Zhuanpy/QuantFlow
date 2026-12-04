@@ -917,8 +917,8 @@ def api_15m(code):
 def api_1m_refresh(code):
     """盘中拉一次当天的 1m 数据，写到 data/quarters_live/<today>/<code>.parquet。
 
-    前端 live 模式每 15min 调一次。复用现有 download_1m_by_type（pytdx → 东方财富 → selenium
-    三级策略），覆盖式写入临时目录，不污染历史 quarters。
+    前端 live 模式每 15min 调一次。源：新浪盘中 1m（sina_1m_today）→ pytdx，
+    覆盖式写入临时目录，不污染历史 quarters。
 
     返回：
       - written:    本次写入的 1m 根数
@@ -929,27 +929,34 @@ def api_1m_refresh(code):
     if not StockData1m._validate_stock_code(code):
         return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
 
-    try:
-        from App.codes.downloads.DlStockData import download_1m_by_type, StockType
-    except Exception as e:
-        return jsonify({'success': False, 'message': f'下载模块不可用: {e}'}), 500
-
     today = pd.Timestamp.now().normalize()
+    # 源：新浪盘中 1m → pytdx（兜底）。
+    # 不能走 download_1m_by_type：TDX 失效后它落到 sina_1m，而 sina_1m 在 15:05 前会丢掉今天
+    # （防止盘后把半天当整天入库），盘中永远拿不到当天 → 2026-12 live 页盘中一直不更新。
+    # 新浪放前面：TDX 熔断只有 600s，比 15min 轮询短，TDX 在前每次刷新都要白等 ~30s 探服务器。
+    # quarters_live 只是盘中临时数据，收盘后由正式 1m 取代，新浪分钟边界口径差异无妨。
+    df, source = None, None
     try:
-        df, _end = download_1m_by_type(code, days=1, stock_type=StockType.STOCK_1M)
+        from App.codes.downloads.DlSina import sina_1m_today
+        df, source = sina_1m_today(code), 'sina'
     except Exception:
-        logger.exception(f'{code} 1m refresh 下载失败')
-        return jsonify({'success': False, 'message': '下载异常，看后端日志'}), 500
+        logger.warning(f'{code} 1m refresh 新浪失败', exc_info=True)
+    if df is None or df.empty:
+        try:
+            from App.codes.downloads.DlPytdx import download_stock_1m_pytdx
+            df, _end = download_stock_1m_pytdx(code, 1)
+            if df is not None and not df.empty:
+                df = df.copy()
+                df['date'] = pd.to_datetime(df['date'])
+                df = df[df['date'].dt.date == today.date()]
+                source = 'pytdx'
+        except Exception:
+            logger.exception(f'{code} 1m refresh pytdx 失败')
+            return jsonify({'success': False, 'message': '下载异常，看后端日志'}), 500
 
     if df is None or df.empty:
-        return jsonify({'success': False, 'message': '下载结果为空（非交易时段或代码无效）'}), 404
-
-    df = df.copy()
-    df['date'] = pd.to_datetime(df['date'])
-    df = df[df['date'].dt.date == today.date()]
-    if df.empty:
         return jsonify({'success': False,
-                        'message': f'下载到数据但没有今天 {today.date()} 的行（盘前/非交易日？）'}), 404
+                        'message': f'没取到今天 {today.date()} 的 1m（盘前/非交易日/停牌？）'}), 404
 
     df = df.sort_values('date').drop_duplicates(subset=['date']).reset_index(drop=True)
 
@@ -978,6 +985,7 @@ def api_1m_refresh(code):
         'code': code,
         'date': today.strftime('%Y-%m-%d'),
         'written': len(df),
+        'source': source,
         'last_ts': df['date'].iloc[-1].strftime('%Y-%m-%d %H:%M:%S'),
         'bars_15m': bars_15m,
         'path': str(out_path.relative_to(root)).replace('\\', '/'),
@@ -1973,6 +1981,44 @@ def api_1m_repair(code):
     from flask import current_app
     ok, msg = start_repair(current_app._get_current_object(), code)
     return jsonify({'success': ok, 'message': msg, 'status': get_status(code)}), (200 if ok else 409)
+
+
+@stock_detail_bp.route('/api/<code>/1m/backfill', methods=['GET', 'POST'])
+def api_1m_backfill(code):
+    """补历史 1m（TDX 分笔聚合，最近 3 年）。GET ?start=&end= 覆盖情况 + 进度；POST {start,end} 启动。"""
+    if not StockData1m._validate_stock_code(code):
+        return jsonify({'success': False, 'message': f'非法股票代码: {code}'}), 400
+    from datetime import date as _date
+    from App.services import stock_1m_backfill as bf
+    src = request.args if request.method == 'GET' else (request.get_json(silent=True) or {})
+    try:
+        start = _date.fromisoformat(src['start']) if src.get('start') else None
+        end = _date.fromisoformat(src['end']) if src.get('end') else None
+    except ValueError:
+        return jsonify({'success': False, 'message': '日期格式应为 YYYY-MM-DD'}), 400
+    if request.method == 'GET':
+        if request.args.get('status_only'):
+            return jsonify({'success': True, 'status': bf.get_status(code)})
+        try:
+            return jsonify({'success': True, 'coverage': bf.coverage(code, start, end),
+                            'status': bf.get_status(code)})
+        except Exception as e:
+            logger.exception(f'{code} 补历史覆盖统计失败')
+            return jsonify({'success': False, 'message': str(e)}), 500
+    cov = bf.coverage(code, start, end)            # 用它夹好的区间
+    if cov.get('error'):
+        return jsonify({'success': False, 'message': cov['error']}), 400
+    from flask import current_app
+    ok, msg = bf.start(current_app._get_current_object(), code,
+                       _date.fromisoformat(cov['start']), _date.fromisoformat(cov['end']))
+    return jsonify({'success': ok, 'message': msg, 'status': bf.get_status(code)}), (200 if ok else 409)
+
+
+@stock_detail_bp.route('/api/<code>/1m/backfill/cancel', methods=['POST'])
+def api_1m_backfill_cancel(code):
+    from App.services import stock_1m_backfill as bf
+    ok, msg = bf.cancel(code)
+    return jsonify({'success': ok, 'message': msg})
 
 
 def _list_param_months(code: str):

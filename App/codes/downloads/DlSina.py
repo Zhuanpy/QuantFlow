@@ -75,8 +75,10 @@ def _session_done_cutoff():
     return None
 
 
-def fetch_kline(code: str, scale: int, datalen: int | None = None, retries: int = 3) -> pd.DataFrame:
-    """拉新浪 K 线。scale: 1/5/15/30/60/240(日)。失败/限流返回空表，不抛。"""
+def fetch_kline(code: str, scale: int, datalen: int | None = None, retries: int = 3,
+                keep_today: bool = False) -> pd.DataFrame:
+    """拉新浪 K 线。scale: 1/5/15/30/60/240(日)。失败/限流返回空表，不抛。
+    keep_today: 盘中也保留今天未收盘的 K 线（只给盘中实时用，别拿去入库）。"""
     sym = sina_symbol(code)
     if not sym:
         return pd.DataFrame(columns=_COLS)
@@ -106,7 +108,7 @@ def fetch_kline(code: str, scale: int, datalen: int | None = None, retries: int 
             if 'money' not in df or df['money'].isna().all():
                 df['money'] = df['close'] * df['volume']
             df = df[_COLS].dropna(subset=['close']).drop_duplicates('date').sort_values('date')
-            cut = _session_done_cutoff()
+            cut = None if keep_today else _session_done_cutoff()
             if cut is not None:
                 df = df[df['date'] < cut]
             return df.reset_index(drop=True)
@@ -152,6 +154,15 @@ def _drop_truncated_first_day(df: pd.DataFrame, first_bar: dt_time) -> pd.DataFr
 def sina_1m(code: str) -> pd.DataFrame:
     """最近约 8 个交易日的 1m（已收盘、且从开盘起完整的日子），schema 与 pytdx 1m 一致。"""
     return _fill_close_auction(_drop_truncated_first_day(fetch_kline(code, 1), dt_time(9, 31)))
+
+
+def sina_1m_today(code: str) -> pd.DataFrame:
+    """盘中实时：今天到目前为止的 1m（含正在走的那根），不补收盘竞价、不截断。
+    只给 live 页写 quarters_live 用——sina_1m 在 15:05 前会丢掉今天，盘中拿不到当天。"""
+    df = fetch_kline(code, 1, 300, keep_today=True)
+    if df.empty:
+        return df
+    return df[df['date'].dt.date == datetime.now().date()].reset_index(drop=True)
 
 
 def sina_15m(code: str) -> pd.DataFrame:

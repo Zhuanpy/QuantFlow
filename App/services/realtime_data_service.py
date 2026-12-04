@@ -187,7 +187,7 @@ def get_focus_stocks() -> List[Dict]:
 
 
 # ------------------------------------------------------------------
-# pytdx 实时拉取 + 落盘
+# 当日 1m 实时拉取（新浪 → pytdx）+ 落盘
 # ------------------------------------------------------------------
 def fetch_today_1m(code: str, save: bool = True) -> pd.DataFrame:
     """拉取当日 1m 数据并落到临时文件夹
@@ -200,11 +200,19 @@ def fetch_today_1m(code: str, save: bool = True) -> pd.DataFrame:
         pd.DataFrame  cols: date, open, close, high, low, volume, money
     """
     try:
-        from App.codes.downloads.DlPytdx import download_stock_1m_pytdx
-
-        df, _end = download_stock_1m_pytdx(code, days=1)
+        # 源：新浪盘中 1m → pytdx。2026-11 起 TDX K 线全空，只靠 pytdx 时盯盘盘中拿不到当天。
+        # 新浪在前：TDX 熔断 600s，轮询下 TDX 在前会周期性白等 ~30s 探服务器。
+        df = None
+        try:
+            from App.codes.downloads.DlSina import sina_1m_today
+            df = sina_1m_today(code)
+        except Exception:
+            logger.warning(f'新浪当日 1m 失败 {code}', exc_info=True)
         if df is None or df.empty:
-            logger.warning(f'pytdx 当日 1m 返回空: {code}')
+            from App.codes.downloads.DlPytdx import download_stock_1m_pytdx
+            df, _end = download_stock_1m_pytdx(code, days=1)
+        if df is None or df.empty:
+            logger.warning(f'当日 1m 返回空（新浪 / pytdx）: {code}')
             return pd.DataFrame()
 
         df = df.copy()

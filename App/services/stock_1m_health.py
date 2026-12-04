@@ -11,7 +11,8 @@
 
 修复（start_repair，后台线程 + 轮询）：
   1) 错放行归位：每个季度文件只留本季度的行；错放行并入正确季度（正确文件已有的以它为准）
-  2) 缺口先找本地 zip（只取缺的那几天），剩下的用 TDX 从最早缺口翻页补到最新
+  2) 缺口先找本地 zip（只取缺的那几天），剩下的用 TDX 从最早缺口翻页补到最新；
+     TDX K 线不可用时 → TDX 历史分笔聚合 1m（近 120 个交易日）→ 新浪 1m（约 8 天）→ 新浪 15m 补丁
   3) 有变化 → 重生成 15m、补日 K、回写 1m 下载账本
   4) 复检，把仍未补上的日子列出来（TDX 1m 只能回溯约 100 个交易日，更早的补不回）
 
@@ -55,6 +56,57 @@ def _quarter_files(code: str, dq: Path):
             if p.exists():
                 out.append((int(ydir.name), q, p))
     return sorted(out)
+
+
+def quarter_days(code: str, dq: Path | None = None) -> set:
+    """quarters parquet 里该股已有 1m 的交易日。"""
+    dq = dq or _dirs()[0]
+    out = set()
+    for _y, _q, p in _quarter_files(code, dq):
+        try:
+            out.update(pd.to_datetime(pd.read_parquet(p, columns=['date'])['date']).dt.date.unique())
+        except Exception as e:
+            logger.warning(f'[1m-health] 读 {p} 失败: {e}')
+    return out
+
+
+# data/years/<Y>/1m/<code>.csv：2020~2024 年的旧 1m 存档（约 380 只自维护股）。
+# 15m 重生成 / 体检都只认 quarters，但判断「这天有没有 1m」时它也算数，避免重复下载或误报断档。
+_years_cache: dict = {}
+
+
+def years_archive_days(code: str, years=None) -> set:
+    from config import Config
+    root = Path(Config.get_project_root()) / 'data' / 'years'
+    out = set()
+    if not root.exists():
+        return out
+    for ydir in root.iterdir():
+        if not (ydir.is_dir() and ydir.name.isdigit()):
+            continue
+        if years is not None and int(ydir.name) not in years:
+            continue
+        p = ydir / '1m' / f'{code}.csv'
+        if not p.exists():
+            continue
+        key = (str(p), p.stat().st_mtime)
+        if key not in _years_cache:
+            try:
+                d = pd.read_csv(p, usecols=['date'], encoding='utf-8-sig')
+                _years_cache[key] = set(pd.to_datetime(d['date'], errors='coerce').dropna().dt.date.unique())
+            except Exception as e:
+                logger.warning(f'[1m-health] 读 {p} 失败: {e}')
+                _years_cache[key] = set()
+        out |= _years_cache[key]
+    return out
+
+
+def notrade_days(code: str) -> set:
+    """分笔确认「当天无成交」（停牌）的日子，data/tick_notrade.json。"""
+    from config import Config
+    from App.services.minute_data_repair import _load_notrade
+    return {date.fromisoformat(x) for x in
+            _load_notrade(Path(Config.get_project_root())).get(code, set())}
 
 
 def _expected_days(first: date, last_trading: date):
@@ -142,7 +194,16 @@ def scan(code: str) -> dict:
     pd_in = sorted(d for d in expected if d in patched and d not in counts)
     res['patched'] = ({'start': pd_in[0].isoformat(), 'end': pd_in[-1].isoformat(), 'days': len(pd_in)}
                       if pd_in else None)
-    missing = [d for d in expected if d not in counts and d not in patched]
+    # 停牌日（分笔确认无成交）、years 旧存档里已有的日子都不算缺
+    skip = set()
+    try:
+        skip |= notrade_days(code)
+    except Exception:
+        pass
+    if first.year < 2025:
+        skip |= years_archive_days(code, years=range(first.year, 2025))
+    res['skipped_days'] = sum(1 for d in expected if d in skip and d not in counts)
+    missing = [d for d in expected if d not in counts and d not in patched and d not in skip]
     tail = [d for d in missing if d > last]
     mid = [d for d in missing if d < last]
     if tail:
@@ -199,6 +260,53 @@ def _fix_misplaced(code: str, dq: Path) -> int:
         moved += int((~own).sum())
         logger.info(f'[1m-health] {code} {y}/Q{q} 错放 {int((~own).sum())} 行已归位')
     return moved
+
+
+def tick_fetch_write(pool, code: str, days, dq: Path, root: Path) -> dict:
+    """用 TickPool 取 days 的分笔聚合成 1m，整天覆盖写进 quarters；空 = 停牌记入 tick_notrade.json。
+    返回 {'written': 天数, 'bars': 根数, 'notrade': [...], 'failed': [...]}。"""
+    from App.services import minute_data_repair as mdr
+    res = pool.fetch_1m_days(code, days)
+    frames, empty, failed = [], [], []
+    for d, df in res.items():
+        if df is None:
+            failed.append(d)
+        elif df.empty:
+            empty.append(d)
+        else:
+            frames.append(df)
+    bars = mdr._replace_days(pd.concat(frames, ignore_index=True), code, dq) if frames else 0
+    if empty:
+        nt = mdr._load_notrade(root)
+        nt.setdefault(code, set()).update(d.isoformat() for d in empty)
+        mdr._save_notrade(root, nt)
+    return {'written': len(frames), 'bars': bars, 'notrade': sorted(empty), 'failed': sorted(failed)}
+
+
+def _tick_fill(code: str, dq: Path, todo, last_trading: date, step) -> dict:
+    from App.codes.downloads.DlTdxTick import TickPool
+    from App.services import minute_data_repair as mdr
+    window = set(mdr._tick_window(pd.Timestamp(last_trading)))
+    days = [d for d in todo if d in window]
+    if not days:
+        step(f'缺的日子都早于分笔窗口（近 {mdr.TICK_WINDOW_DAYS} 个交易日），跳过分笔')
+        return {}
+    step(f'TDX 历史分笔聚合 1m：{len(days)} 个交易日…')
+    pool = TickPool(last_trading, size=mdr.TICK_POOL_SIZE)
+    try:
+        if not pool.ok:
+            step('分笔服务器不可用，跳过')
+            return {}
+        r = tick_fetch_write(pool, code, days, dq, dq.parent.parent)
+    finally:
+        pool.close()
+    msg = f'分笔补入 {r["written"]} 天 / {r["bars"]} 根'
+    if r['notrade']:
+        msg += f'；{len(r["notrade"])} 天无成交（停牌）已记录'
+    if r['failed']:
+        msg += f'；{len(r["failed"])} 天取数失败'
+    step(msg)
+    return r
 
 
 def _set(code, **kw):
@@ -291,6 +399,16 @@ def _run(app, code: str):
                 if todo:
                     h = scan(code)
                     todo = _todo_days(h)
+
+            # 3a) TDX 历史分笔 → 1m：K 线接口失效后仍可用，口径与原 TDX 1m 一致（见 DlTdxTick）。
+            #     只补近 TICK_WINDOW_DAYS 个交易日；更早的历史走个股页「补历史 1m」。
+            tick_note = None
+            if todo:
+                tick_note = _tick_fill(code, dq, todo, date.fromisoformat(h['last_trading_day']), step)
+                if tick_note.get('written'):
+                    changed = True
+                h = scan(code)
+                todo = _todo_days(h)
 
             # 3b) 新浪 1m：只有最近约 8 个交易日，但字段完整（TDX 失效后的主力兜底）
             sina_note = None
@@ -396,6 +514,9 @@ def start_repair(app, code: str):
     from App.services.minute_data_repair import get_status as board_status
     if board_status().get('running'):
         return False, '板块批量修复正在运行，等它结束再修单只（两者会写同一批文件）'
+    from App.services.stock_1m_backfill import get_status as bf_status
+    if bf_status(code).get('running'):
+        return False, '该股正在「补历史 1m」，等它结束再修复'
     with _lock:
         st = _states.get(code)
         if st and st.get('running'):

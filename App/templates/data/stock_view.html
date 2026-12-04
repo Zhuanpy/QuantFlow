@@ -162,6 +162,11 @@
           🩺 1m 数据体检
           <span id="h1mDot" style="display:none;position:absolute;top:-4px;right:-4px;width:9px;height:9px;border-radius:50%;background:#dc2626;"></span>
         </button>
+        <button type="button" id="btn1mBackfill" onclick="toggle1mBackfill()"
+                title="用通达信历史分笔聚合 1m，回补最近 3 年的历史（本地已有 / 停牌的日子自动跳过）"
+                style="padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
+          📜 补历史 1m
+        </button>
       </div>
     </div>
     <!-- 1m 数据体检面板（默认收起；页面加载时后台体检一次，有问题按钮亮红点） -->
@@ -176,6 +181,30 @@
       </div>
       <div id="h1mDetail" style="margin-top:.45rem;"></div>
       <pre id="h1mLog" style="display:none;margin:.45rem 0 0;padding:.45rem .6rem;max-height:180px;overflow:auto;background:#fff;border:1px solid #e5e7eb;border-radius:4px;font-size:.76rem;white-space:pre-wrap;"></pre>
+    </div>
+    <!-- 补历史 1m 面板：TDX 历史分笔聚合 1m，最近 3 年 -->
+    <div id="bfPanel" style="display:none;margin-bottom:.6rem;padding:.6rem .8rem;border:1px solid #e5e7eb;border-radius:6px;background:#f9fafb;font-size:.84rem;color:#374151;">
+      <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;">
+        <b>补历史 1m</b>
+        <input type="date" id="bfStart" onchange="load1mBackfill()" style="padding:.15rem .3rem;font-size:.8rem;border:1px solid #d1d5db;border-radius:4px;">
+        <span>~</span>
+        <input type="date" id="bfEnd" onchange="load1mBackfill()" style="padding:.15rem .3rem;font-size:.8rem;border:1px solid #d1d5db;border-radius:4px;">
+        <span id="bfSummary" style="color:#6b7280;">统计中…</span>
+        <span style="margin-left:auto;display:flex;gap:.4rem;">
+          <button type="button" id="bfStartBtn" onclick="start1mBackfill()" style="padding:.2rem .7rem;font-size:.78rem;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:6px;cursor:pointer;">开始补</button>
+          <button type="button" id="bfCancelBtn" onclick="cancel1mBackfill()" style="display:none;padding:.2rem .6rem;font-size:.78rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">取消</button>
+        </span>
+      </div>
+      <div id="bfMonths" style="display:flex;flex-wrap:wrap;gap:2px;margin-top:.45rem;"></div>
+      <div style="margin-top:.3rem;font-size:.74rem;color:#6b7280;">
+        <span style="display:inline-block;width:9px;height:9px;background:#16a34a;"></span> 已有(quarters)
+        <span style="display:inline-block;width:9px;height:9px;background:#86efac;margin-left:.5rem;"></span> 旧存档(years)
+        <span style="display:inline-block;width:9px;height:9px;background:#f59e0b;margin-left:.5rem;"></span> 部分缺
+        <span style="display:inline-block;width:9px;height:9px;background:#dc2626;margin-left:.5rem;"></span> 整月缺
+        <span style="margin-left:.5rem;">停牌日不计缺；15m 只由 quarters 生成，years 旧存档不进 15m</span>
+      </div>
+      <div id="bfProg" style="display:none;margin-top:.4rem;height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;"><div id="bfProgBar" style="height:100%;width:0;background:#2563eb;"></div></div>
+      <pre id="bfLog" style="display:none;margin:.45rem 0 0;padding:.45rem .6rem;max-height:180px;overflow:auto;background:#fff;border:1px solid #e5e7eb;border-radius:4px;font-size:.76rem;white-space:pre-wrap;"></pre>
     </div>
     <!-- 复盘定位：直接跳到某一笔完整买卖周期 -->
     <div style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-bottom:.6rem;padding:.4rem .7rem;
@@ -1918,6 +1947,87 @@ function poll1mRepair() {
   }, 1500);
 }
 if (CODE && VIEW_MODE !== 'replay') run1mHealth();
+
+// ---------- 补历史 1m（TDX 分笔聚合，最近 3 年） ----------
+let _bfTimer = null;
+function toggle1mBackfill() {
+  const p = document.getElementById('bfPanel');
+  p.style.display = p.style.display === 'none' ? '' : 'none';
+  if (p.style.display === '') load1mBackfill();
+}
+function _bfQuery() {
+  const s = document.getElementById('bfStart').value, e = document.getElementById('bfEnd').value;
+  return new URLSearchParams(Object.assign({}, s ? { start: s } : {}, e ? { end: e } : {})).toString();
+}
+function renderBfCoverage(c) {
+  if (!c) return;
+  const si = document.getElementById('bfStart'), ei = document.getElementById('bfEnd');
+  si.min = c.min_start; si.max = c.max_end; ei.min = c.min_start; ei.max = c.max_end;
+  si.value = c.start; ei.value = c.end;
+  const sum = document.getElementById('bfSummary');
+  if (c.error) { sum.textContent = c.error; return; }
+  const est = c.est_seconds >= 60 ? `约 ${Math.round(c.est_seconds / 60)} 分钟` : `约 ${c.est_seconds} 秒`;
+  sum.innerHTML = `应有 ${c.expected} 个交易日（${c.days_source === 'sina' ? '新浪日K' : '交易日历'}`
+    + `${c.listed ? '，上市 ' + c.listed : ''}），`
+    + (c.missing ? `<b style="color:#dc2626;">缺 ${c.missing} 天</b>，预计${est}` : '<b style="color:#16a34a;">✓ 区间内无缺</b>');
+  document.getElementById('bfMonths').innerHTML = c.months.map(m => {
+    const color = m.missing === 0 ? (m.years > m.quarters ? '#86efac' : '#16a34a')
+      : (m.missing >= m.expected - m.notrade ? '#dc2626' : '#f59e0b');
+    const tip = `${m.month}：应有 ${m.expected}，quarters ${m.quarters}，years 存档 ${m.years}，停牌 ${m.notrade}，缺 ${m.missing}`;
+    return `<div title="${tip}" style="width:22px;height:16px;background:${color};border-radius:2px;font-size:.6rem;color:#fff;text-align:center;line-height:16px;">${m.month.slice(5)}</div>`;
+  }).join('');
+  document.getElementById('bfStartBtn').style.display = c.missing ? '' : 'none';
+}
+function renderBfStatus(st) {
+  const running = !!(st && st.running);
+  const sb = document.getElementById('bfStartBtn'), cb = document.getElementById('bfCancelBtn');
+  sb.disabled = running || !!(st && st.busy_other);
+  sb.textContent = running ? '补充中…' : (st && st.busy_other ? `${st.busy_other} 在补` : '开始补');
+  sb.style.opacity = sb.disabled ? '.6' : '1';
+  cb.style.display = running ? '' : 'none';
+  const btn = document.getElementById('btn1mBackfill');
+  btn.textContent = running ? `⏳ 补历史 ${st.done || 0}/${st.total || '?'}` : '📜 补历史 1m';
+  const logEl = document.getElementById('bfLog');
+  if (st && (st.log || []).length) { logEl.style.display = ''; logEl.textContent = st.log.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+  const prog = document.getElementById('bfProg');
+  if (st && st.total) {
+    prog.style.display = '';
+    document.getElementById('bfProgBar').style.width = `${Math.round(100 * (st.done || 0) / st.total)}%`;
+  }
+}
+async function load1mBackfill() {
+  document.getElementById('bfSummary').textContent = '统计中…';
+  const q = _bfQuery();
+  const j = await fetchJson(`${API}/1m/backfill${q ? '?' + q : ''}`).catch(() => null);
+  if (!j || !j.success) { document.getElementById('bfSummary').textContent = '统计失败：' + ((j && j.message) || '网络错误'); return; }
+  renderBfCoverage(j.coverage);
+  renderBfStatus(j.status);
+  if (j.status && j.status.running) poll1mBackfill();
+}
+async function start1mBackfill() {
+  const body = { start: document.getElementById('bfStart').value, end: document.getElementById('bfEnd').value };
+  const r = await fetch(`${API}/1m/backfill`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(r => r.json()).catch(() => null);
+  if (!r) { alert('启动失败：网络错误'); return; }
+  if (!r.success) { alert(r.message); return; }
+  renderBfStatus(r.status);
+  poll1mBackfill();
+}
+async function cancel1mBackfill() {
+  const r = await fetch(`${API}/1m/backfill/cancel`, { method: 'POST' }).then(r => r.json()).catch(() => null);
+  if (r && !r.success) alert(r.message);
+}
+function poll1mBackfill() {
+  clearTimeout(_bfTimer);
+  _bfTimer = setTimeout(async () => {
+    const j = await fetchJson(`${API}/1m/backfill?status_only=1`).catch(() => null);
+    const st = j && j.status;
+    renderBfStatus(st);
+    if (st && st.running) { poll1mBackfill(); return; }
+    if (st && st.result) renderBfCoverage(st.result);
+    if (st && st.changed) { run1mHealth(); load15m(); loadDataTable(); loadDailySummary(); loadCycles(); }
+  }, 2000);
+}
 
 // 所有加载相互独立，互不阻塞（loadOverview 如果挂起也不应让 K 线/分布图卡死）
 loadOverview().catch(e => console.error('[loadOverview]', e));
