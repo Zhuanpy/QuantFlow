@@ -374,7 +374,7 @@ def boards_with_daily_data(conn) -> set:
     have = set()
     rows = conn.execute(text(
         "SELECT DISTINCT stock_code FROM data_stock_daily "
-        "WHERE stock_code LIKE 'BK%'"
+        "WHERE stock_code LIKE 'BK%' OR stock_code LIKE 'SW%'"
     )).fetchall()
     for r in rows:
         if r[0]:

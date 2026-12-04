@@ -717,6 +717,14 @@ def api_list():
             q = q.filter(Board.board_name.like(f'%{board_name}%'))
         if classification and classification in CLASSIFICATIONS:
             q = q.filter(Board.classification == classification)
+        # 体系/层级：em=东财(非申万) / sw=申万全部 / sw1=申万一级 / sw2=申万二级
+        system = request.args.get('system', '').strip()
+        if system == 'em':
+            q = q.filter(db.or_(Board.source.is_(None), Board.source != 'sw'))
+        elif system == 'sw':
+            q = q.filter(Board.source == 'sw')
+        elif system in ('sw1', 'sw2'):
+            q = q.filter(Board.source == 'sw', Board.sw_level == int(system[-1]))
         if enabled in ('0', '1'):
             q = q.filter(Board.enabled.is_(enabled == '1'))
         if has_data in ('0', '1'):
@@ -738,7 +746,23 @@ def api_list():
             codes = [it['board_code'] for it in items if it.get('board_code')]
             status_map = query_data_status_batch(codes)
             ref_date = latest_trading_date()
+            # 申万指数只有日 K（不走 DailyTaskStatus），直接看 data_stock_daily 最新日期
+            sw_codes = [c for c in codes if c.upper().startswith('SW')]
+            sw_latest = {}
+            if sw_codes:
+                with db.engines['quanttradingsystem'].connect() as conn:
+                    sw_latest = {r[0]: r[1] for r in conn.execute(text(
+                        "SELECT stock_code, MAX(date) FROM data_stock_daily "
+                        "WHERE stock_code IN :c GROUP BY stock_code"), {'c': tuple(sw_codes)}).fetchall()}
             for it in items:
+                if it['board_code'] in sw_codes:
+                    d = sw_latest.get(it['board_code'])
+                    ds = classify_data_status(d, None, None, ref_date)
+                    lag = max(0, (ref_date - d).days) if d else 9999
+                    ds.update(overall='stale' if (ds['daily'] == 'lag' and lag >= 4) else ds['daily'],
+                              min1='na', min15='na', lag_days=lag)
+                    it['data_status'] = ds
+                    continue
                 hit = status_map.get(it['board_code'], {})
                 it['data_status'] = classify_data_status(
                     hit.get('latest_daily'), hit.get('latest_1m'),
@@ -945,6 +969,22 @@ def api_sync_boards():
         db.session.rollback()
         logger.exception('同步板块主表失败')
         return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@board_data_bp.route('/api/sync_sw', methods=['POST'])
+def api_sync_sw():
+    """同步申万一级/二级行业进主表（source=sw，带 sw_level/parent_code），并增量下载日 K。
+    body: { with_daily: true(默认) }。后台跑，进度看 /api/sync_sw_status。"""
+    from App.services.sw_board_service import start_sync
+    data = request.get_json(silent=True) or {}
+    ok, msg = start_sync(current_app._get_current_object(), with_daily=data.get('with_daily', True))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 409)
+
+
+@board_data_bp.route('/api/sync_sw_status')
+def api_sync_sw_status():
+    from App.services.sw_board_service import get_status
+    return jsonify({'success': True, 'data': get_status()})
 
 
 @board_data_bp.route('/api/cleanup_empty', methods=['POST'])

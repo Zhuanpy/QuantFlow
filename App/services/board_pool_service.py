@@ -282,6 +282,7 @@ def ensure_industry_in_pool():
     rows = (Board.query
             .filter(Board.classification == '行业板块',
                     Board.enabled.isnot(False),
+                    db.or_(Board.source.is_(None), Board.source != 'sw'),   # 申万指数无 1m，不进 L1
                     db.or_(Board.tracking_tier.is_(None),
                            Board.tracking_tier < TIER_L1))
             .all())

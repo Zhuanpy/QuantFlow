@@ -94,6 +94,15 @@
     <div class="chart-title">15 分钟 K 线（交易主周期）<span class="chart-status" id="kChart15mStatus"></span></div>
     <div id="kChart15m" class="chart-box"></div>
 
+    <!-- 周期空间：趋势分回答"走得好不好"，这里回答"还能走多远/多久" -->
+    <div class="room-card" id="roomCard">
+      <div class="room-head">
+        <h3 style="margin:0;font-size:1rem;">📏 周期空间（15m 主周期）</h3>
+        <span class="room-sub" id="roomSub">加载中…</span>
+      </div>
+      <div id="roomBody"><div class="empty" style="padding:1rem;">加载中…</div></div>
+    </div>
+
     <div class="chart-title">1 小时 K 线 <span class="chart-status" id="kChart60mStatus"></span></div>
     <div id="kChart60m" class="chart-box"></div>
 
@@ -295,6 +304,23 @@
     .hist-pager { display:flex; justify-content:flex-end; align-items:center; gap:.45rem; margin-top:.55rem; font-size:.82rem; color:#6b7280; }
     .hist-pager button { padding:.25rem .65rem; border:1px solid #d1d5db; background:#fff; border-radius:.3rem; cursor:pointer; font-size:.82rem; }
     .hist-pager button:disabled { opacity:.45; cursor:not-allowed; }
+    .room-card { background:#fff; border:1px solid #e5e7eb; border-radius:8px;
+                 padding:.9rem 1rem; margin:.9rem 0; }
+    .room-head { display:flex; align-items:baseline; gap:.7rem; flex-wrap:wrap; margin-bottom:.5rem; }
+    .room-sub { color:#6b7280; font-size:.8rem; }
+    .room-grid { display:flex; gap:1.2rem; flex-wrap:wrap; }
+    .room-col { flex:1; min-width:340px; }
+    .room-t { font-size:.85rem; font-weight:700; margin-bottom:.35rem; }
+    .room-tbl { width:100%; border-collapse:collapse; font-size:.8rem; }
+    .room-tbl th { text-align:right; color:#6b7280; font-weight:600; padding:.28rem .45rem;
+                   border-bottom:1px solid #eef; white-space:nowrap; }
+    .room-tbl th:first-child, .room-tbl td:first-child { text-align:left; }
+    .room-tbl td { text-align:right; padding:.28rem .45rem; border-bottom:1px solid #f6f7f9;
+                   font-family:monospace; white-space:nowrap; }
+    .room-now { background:#f8fafc; border-radius:6px; padding:.5rem .7rem; margin-bottom:.55rem;
+                font-size:.82rem; line-height:1.75; }
+    .room-warn { color:#92400e; background:#fffbeb; border:1px solid #fde68a;
+                 border-radius:6px; padding:.4rem .6rem; font-size:.78rem; margin-top:.5rem; }
 </style>
 
 <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
@@ -795,6 +821,135 @@ async function loadChart15m() {
     chart15m.resize();
 }
 
+// ===== 周期空间 =====
+// 趋势分（上面那张卡）回答的是"这一波走得好不好"，是**当前健康度**；
+// 分越高往往意味着已经走了越远（up_late 的判定里就有 RSI≥70 / 60日位置≥90），
+// 拿它当"上涨空间"排序等于系统性追高。
+// 这里回答另一个问题：**照这个板块自己的历史，本段还能走多远、还能走多久**。
+// 口径与个股预估完全一致：本段已走振幅/长度 → 在该板块历史同向周期分布中的分位
+// → 到更高分位还差多少。板块的 15m parquet 就在本地，cycles 接口对板块代码直接可用。
+let ROOM_DATA = null;
+
+function _q(sorted, p) {           // 经验分位（样本少时比正态拟合稳）
+  if (!sorted.length) return null;
+  const i = Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * p)));
+  return sorted[i];
+}
+function _pctOf(sorted, v) {       // v 在样本中的分位 0-1
+  if (!sorted.length || v == null) return null;
+  let n = 0;
+  for (const x of sorted) if (x <= v) n++;
+  return n / sorted.length;
+}
+
+async function loadRoom() {
+  const sub = document.getElementById('roomSub');
+  const box = document.getElementById('roomBody');
+  if (!box) return;
+  try {
+    const [cyc, k15] = await Promise.all([
+      fetch(`/stock/api/${BOARD_CODE}/cycles?period=15m`).then(r => r.json()),
+      fetch(`/stock/api/${BOARD_CODE}/15m?limit=400`).then(r => r.json()).catch(() => ({})),
+    ]);
+    if (!cyc.success || !(cyc.data || []).length) {
+      sub.textContent = '';
+      box.innerHTML = '<div class="empty" style="padding:1rem;">该板块暂无 15m 周期数据（需要先有 data/15m 文件）</div>';
+      return;
+    }
+    const all = cyc.data;
+    const cur = all[all.length - 1];
+    const dir = cur.direction > 0 ? 1 : -1;
+    const dirTxt = dir > 0 ? '上涨' : '下跌';
+    // 同向的**历史**周期（不含当前这段，否则拿自己算自己的分位）
+    const hist = all.slice(0, -1).filter(c => Math.sign(c.direction) === dir);
+    const amps = hist.map(c => c.amplitude_extreme).filter(v => v != null).map(v => v * 100).sort((a, b) => a - b);
+    const lens = hist.map(c => c.cycle_length_max).filter(v => v != null).sort((a, b) => a - b);
+
+    const curAmp = cur.amplitude_extreme != null ? cur.amplitude_extreme * 100 : null;
+    const curLen = cur.cycle_length_max != null ? cur.cycle_length_max : cur.bar_count;
+    const ct = (k15 && k15.current_trend) || {};
+    const startPrice = ct.amp_start != null ? Number(ct.amp_start) : null;
+    const lastPrice = ct.last_price != null ? Number(ct.last_price) : null;
+
+    ROOM_DATA = {dir, amps, lens, curAmp, curLen, startPrice, lastPrice,
+                 signal: cur.signal_name, since: cur.first_bar};
+
+    const ampPct = _pctOf(amps, curAmp), lenPct = _pctOf(lens, curLen);
+    sub.innerHTML = `当前 <b>${dirTxt}</b> 段 ${cur.signal_name || ''}　`
+      + `已走 <b>${curAmp == null ? '—' : curAmp.toFixed(2) + '%'}</b>`
+      + `（历史 ${ampPct == null ? '—' : (ampPct * 100).toFixed(0) + ' 分位'}）`
+      + `、<b>${curLen}</b> 根（${lenPct == null ? '—' : (lenPct * 100).toFixed(0) + ' 分位'}）`
+      + `　历史同向样本 ${amps.length} 段`;
+
+    // 目标分位 → 还差多少
+    const rowsAmp = [0.5, 0.75, 0.9].map(p => {
+      const t = _q(amps, p);
+      if (t == null || curAmp == null) return null;
+      const left = t - curAmp;
+      const price = (startPrice == null) ? null
+        : startPrice * (dir > 0 ? (1 + t / 100) : (1 - t / 100));
+      // 从**现价**还需要走多少，才是能直接下单的数
+      const move = (price == null || lastPrice == null) ? null
+        : (dir > 0 ? (price - lastPrice) / lastPrice * 100 : (lastPrice - price) / lastPrice * 100);
+      return {p, t, left, price, move};
+    }).filter(Boolean);
+
+    const rowsLen = [0.5, 0.75, 0.9].map(p => {
+      const t = _q(lens, p);
+      if (t == null || curLen == null) return null;
+      return {p, t, left: t - curLen};
+    }).filter(Boolean);
+
+    const fmtLeft = (v, unit) => v <= 0
+      ? `<span style="color:#9a3412;">已超过</span>`
+      : `<b style="color:${dir > 0 ? '#b91c1c' : '#15803d'}">+${v.toFixed(unit === '%' ? 2 : 0)}${unit}</b>`;
+
+    box.innerHTML = `
+      <div class="room-now">
+        起点价 <b>${startPrice == null ? '—' : startPrice.toFixed(2)}</b>
+        现价 <b>${lastPrice == null ? '—' : lastPrice.toFixed(2)}</b>
+        本段自 ${cur.first_bar || '—'} 起
+      </div>
+      <div class="room-grid">
+        <div class="room-col">
+          <div class="room-t" style="color:#b91c1c;">还能走多远（振幅）</div>
+          <table class="room-tbl">
+            <thead><tr><th>目标分位</th><th>该分位振幅</th><th>还差</th><th>对应${dir > 0 ? '顶' : '底'}部价</th><th>较现价</th></tr></thead>
+            <tbody>${rowsAmp.map(r => `<tr>
+              <td>P${(r.p * 100).toFixed(0)}</td>
+              <td>${r.t.toFixed(2)}%</td>
+              <td>${fmtLeft(r.left, '%')}</td>
+              <td>${r.price == null ? '—' : r.price.toFixed(2)}</td>
+              <td>${r.move == null ? '—' : (r.move > 0 ? '还需' + (dir > 0 ? '涨' : '跌') + ' ' + r.move.toFixed(2) + '%' : '<span style="color:#9a3412;">已达</span>')}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="room-col">
+          <div class="room-t" style="color:#2563eb;">还能走多久（长度）</div>
+          <table class="room-tbl">
+            <thead><tr><th>目标分位</th><th>该分位长度</th><th>还差</th><th>约合交易日</th></tr></thead>
+            <tbody>${rowsLen.map(r => `<tr>
+              <td>P${(r.p * 100).toFixed(0)}</td>
+              <td>${r.t} 根</td>
+              <td>${fmtLeft(r.left, ' 根')}</td>
+              <td>${r.left <= 0 ? '—' : (r.left / 16).toFixed(1) + ' 日'}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </div>
+      ${amps.length < 12 ? `<div class="room-warn">⚠ 历史同向样本只有 ${amps.length} 段，分位估计很粗；样本越少越只能当参考。</div>` : ''}
+      <div style="color:#9ca3af;font-size:.72rem;margin-top:.5rem;line-height:1.6;">
+        口径：振幅=周期内极值相对<b>段起点价</b>（与个股预估同源）；分位取<b>经验分位</b>而非正态拟合（样本少时更稳），
+        且只用<b>历史同向</b>周期、不含当前这段。<br>
+        <b>空间大 ≠ 会兑现</b>：还要看热度、板块量能、以及成分股是不是也都还在低位——
+        指数在低位但成分股普遍高位，那个"空间"是统计幻觉。
+      </div>`;
+  } catch (e) {
+    sub.textContent = '';
+    box.innerHTML = `<div class="empty" style="padding:1rem;">加载失败：${e.message}</div>`;
+  }
+}
+
 async function loadChart60m() {
     const bars = document.getElementById('barsSel60').value;
     const r = await fetch(`/board_data/api/board/${DATA_CODE}/chart_60m?bars=${bars}${rangeQuery()}`).then(r=>r.json());
@@ -1003,6 +1158,7 @@ loadHistory();
 loadChart();
 loadChart60m();
 loadChart15m();
+loadRoom();          // 周期空间：本段还能走多远/多久
 loadStocks();
 loadTrackStatus();
 </script>

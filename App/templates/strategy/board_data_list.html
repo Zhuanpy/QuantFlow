@@ -11,6 +11,7 @@
             <button class="btn btn-primary" onclick="openEditModal()">+ 新增板块</button>
             <button class="btn btn-outline" onclick="syncBoards()">⤓ 同步板块清单</button>
             <button class="btn btn-outline" onclick="refreshAllMembers()" title="从东方财富刷新所有行业板块成分股名单（约 86 个板块，2-5 分钟）">↻ 更新所有成分股</button>
+            <button class="btn btn-outline" id="swSyncBtn" onclick="syncSw()" title="从申万官网同步一级(31)/二级(124)行业清单并增量下载日K（约 3-5 分钟）">⤓ 同步申万行业</button>
             <button class="btn btn-outline" onclick="cleanupEmpty()">🧹 清理无数据板块</button>
         </div>
     </div>
@@ -20,6 +21,15 @@
             <select id="filterClass" onchange="reload()">
                 <option value="">全部</option>
                 {% for c in classifications %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>体系
+            <select id="filterSystem" onchange="reload()">
+                <option value="">全部</option>
+                <option value="em">东财</option>
+                <option value="sw">申万（全部）</option>
+                <option value="sw1">申万一级</option>
+                <option value="sw2">申万二级</option>
             </select>
         </label>
         <label>启用
@@ -53,12 +63,13 @@
             <thead>
                 <tr>
                     <th>板块</th><th>分类</th><th>来源</th>
+                    <th title="申万行业层级；二级显示所属一级">层级</th>
                     <th title="成分股数量（来自 industry_eastmoney 最新快照）">成分股</th>
                     <th title="日K/1m/15m 是否覆盖到最近交易日">数据</th>
                     <th>启用</th><th>备注</th><th>操作</th>
                 </tr>
             </thead>
-            <tbody id="tbody"><tr><td colspan="8" class="empty">加载中...</td></tr></tbody>
+            <tbody id="tbody"><tr><td colspan="9" class="empty">加载中...</td></tr></tbody>
         </table>
     </div>
 
@@ -112,6 +123,10 @@
     .btn-outline { background:#fff; color:#374151; border-color:#d1d5db; }
     .btn-sm { padding:.3rem .65rem; font-size:.8rem; }
     .btn-danger { background:#ef4444; color:#fff; }
+    .lv-tag { display:inline-block; padding:.05rem .45rem; border-radius:.3rem; font-size:.74rem; white-space:nowrap; }
+    .lv-tag.lv1 { background:#dbeafe; color:#1d4ed8; }
+    .lv-tag.lv2 { background:#ede9fe; color:#6d28d9; }
+    .lv-tag.lv-em { background:#f3f4f6; color:#6b7280; }
     .filter-bar { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; background:#fff;
                   padding:.6rem .75rem; border-radius:.5rem; margin-bottom:.75rem; box-shadow:var(--shadow-sm); font-size:.85rem; }
     .filter-bar label { display:flex; align-items:center; gap:.3rem; color:#374151; }
@@ -130,7 +145,7 @@
     .ds-cell { display:inline-flex; gap:3px; align-items:center; padding:.1rem .3rem; border-radius:.3rem; cursor:help; }
     .ds-cell.ok{background:#d1fae5;} .ds-cell.lag{background:#fef3c7;} .ds-cell.stale{background:#fee2e2;} .ds-cell.missing{background:#fecaca;}
     .ds-dot { width:8px; height:8px; border-radius:50%; }
-    .ds-dot.ok{background:#10b981;} .ds-dot.lag{background:#f59e0b;} .ds-dot.missing{background:#ef4444;}
+    .ds-dot.ok{background:#10b981;} .ds-dot.lag{background:#f59e0b;} .ds-dot.missing{background:#ef4444;} .ds-dot.na{background:#e5e7eb;}
     .ds-lag-num { font-size:.7rem; color:#6b7280; margin-left:2px; }
     .pagination-wrap { display:flex; justify-content:space-between; align-items:center; margin-top:.75rem; font-size:.85rem; color:#6b7280; }
     .pagination button { padding:.3rem .6rem; border:1px solid #d1d5db; background:#fff; border-radius:.3rem; margin:0 .15rem; cursor:pointer; }
@@ -153,7 +168,7 @@ const pageSize = 30;
 
 function renderDataStatus(ds) {
     if (!ds) return '<span style="color:#9ca3af;">-</span>';
-    const dotColor = (s) => (s === 'ok') ? 'ok' : (s === 'lag') ? 'lag' : 'missing';
+    const dotColor = (s) => (s === 'na') ? 'na' : (s === 'ok') ? 'ok' : (s === 'lag') ? 'lag' : 'missing';
     const lagSuffix = (ds.lag_days != null && ds.lag_days > 0) ? `<span class="ds-lag-num">${ds.lag_days}d</span>` : '';
     const tip = [
         `状态：${({ok:'正常',lag:'轻度滞后',stale:'严重滞后',missing:'无数据'})[ds.overall] || ds.overall}`,
@@ -167,12 +182,25 @@ function renderDataStatus(ds) {
          + `<span class="ds-dot ${dotColor(ds.min15)}"></span>${lagSuffix}</span>`;
 }
 
+function renderLevel(it) {
+    if (it.sw_level === 1) return '<span class="lv-tag lv1">申万一级</span>';
+    if (it.sw_level === 2) {
+        const p = it.parent_code ? `<br><span style="color:#9ca3af;font-size:.74rem;">↑ ${swParentName[it.parent_code] || it.parent_code}</span>` : '';
+        return '<span class="lv-tag lv2">申万二级</span>' + p;
+    }
+    if (it.source === 'industry') return '<span class="lv-tag lv-em" title="东方财富行业板块，不分申万层级">东财</span>';
+    if (it.source === 'concept') return '<span class="lv-tag lv-em" title="概念板块，没有层级">概念</span>';
+    return '<span style="color:#9ca3af;">-</span>';
+}
+let swParentName = {};
+
 async function reload() { currentPage = 1; loadList(); }
 
 async function loadList() {
     const params = new URLSearchParams({
         page: currentPage, page_size: pageSize,
         classification: document.getElementById('filterClass').value,
+        system: document.getElementById('filterSystem').value,
         enabled: document.getElementById('filterEnabled').value,
         has_data: document.getElementById('filterData').value,
         sort_by: document.getElementById('filterSort').value,
@@ -181,16 +209,18 @@ async function loadList() {
     });
     const r = await fetch('/board_data/api/list?' + params).then(r => r.json());
     const tbody = document.getElementById('tbody');
-    if (!r.success) { tbody.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${r.message || ''}</td></tr>`; return; }
+    if (!r.success) { tbody.innerHTML = `<tr><td colspan="9" class="empty">加载失败：${r.message || ''}</td></tr>`; return; }
     const items = r.data.items || [];
+    await ensureParentNames(items);
     if (!items.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="empty">暂无板块。点「同步板块清单」从行业/概念源导入。</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="empty">暂无板块。点「同步板块清单」从行业/概念源导入。</td></tr>`;
     } else {
         tbody.innerHTML = items.map(it => `
             <tr>
                 <td><a href="/board_data/board?code=${it.board_code}" class="board-link" title="查看日K/15m/成分股"><strong>${it.board_code}</strong><br><span style="color:#6b7280;font-size:.78rem;">${it.board_name || ''}</span></a></td>
                 <td style="text-align:center;"><span class="cls-tag">${it.classification || '-'}</span></td>
                 <td style="text-align:center;color:#6b7280;">${it.source || '-'}</td>
+                <td style="text-align:center;">${renderLevel(it)}</td>
                 <td>${it.member_count == null ? '-' : it.member_count}</td>
                 <td style="text-align:center;">${renderDataStatus(it.data_status)}</td>
                 <td style="text-align:center;" class="${it.enabled ? 'badge-on' : 'badge-off'}">${it.enabled ? '✔' : '✕'}</td>
@@ -264,6 +294,39 @@ async function syncBoards() {
     loadList();
 }
 
+async function ensureParentNames(items) {
+    const need = [...new Set(items.map(it => it.parent_code).filter(c => c && !(c in swParentName)))];
+    if (!need.length) return;
+    const r = await fetch('/board_data/api/list?system=sw1&page_size=100').then(r => r.json()).catch(() => null);
+    (r && r.success ? r.data.items : []).forEach(b => { swParentName[b.board_code] = b.board_name; });
+    need.forEach(c => { if (!(c in swParentName)) swParentName[c] = c; });
+}
+
+const NL = '\n';
+async function syncSw() {
+    if (!confirm('从申万官网同步一级(31)/二级(124)行业进主表，并增量下载日K（首次约 3-5 分钟）。' + NL + '新导入的申万板块默认「停用」：只有日K、还没接入趋势打分。继续？')) return;
+    const r = await fetch('/board_data/api/sync_sw', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ with_daily: true }),
+    }).then(r => r.json()).catch(() => ({ success: false, message: '请求失败（服务未重启？）' }));
+    if (!r.success) { alert(r.message || '启动失败'); return; }
+    pollSw();
+}
+
+async function pollSw() {
+    const btn = document.getElementById('swSyncBtn');
+    const r = await fetch('/board_data/api/sync_sw_status').then(r => r.json()).catch(() => null);
+    const d = r && r.data;
+    if (!d) { btn.disabled = false; btn.textContent = '⤓ 同步申万行业'; return; }
+    if (d.running) {
+        btn.disabled = true;
+        btn.textContent = d.total ? `申万日K ${d.done}/${d.total}…` : `${d.stage || '同步中'}…`;
+        setTimeout(pollSw, 2000);
+        return;
+    }
+    btn.disabled = false; btn.textContent = '⤓ 同步申万行业';
+    if (d.message) { alert(d.message + (d.failed && d.failed.length ? NL + '失败：' + d.failed.slice(0, 10).join(', ') : '')); loadList(); }
+}
+
 async function cleanupEmpty() {
     if (!confirm('将从主表删除所有「无日 K 数据」的板块（source=manual 的手工板块保留）。继续？')) return;
     const r = await fetch('/board_data/api/cleanup_empty', {
@@ -294,5 +357,6 @@ async function refreshAllMembers() {
 }
 
 loadList();
+fetch('/board_data/api/sync_sw_status').then(r => r.json()).then(r => { if (r && r.data && r.data.running) pollSw(); }).catch(() => {});
 </script>
 {% endblock %}

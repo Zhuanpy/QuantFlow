@@ -54,7 +54,8 @@ def _compute_stage_distribution():
     返回 (stage_counts:dict, total_boards:int, snapshot_date:date|None)。
     snapshot_date 取「最新评分日期」，无任何评分时回退到最新交易日。
     """
-    all_boards = Board.query.all()
+    # 申万行业（source=sw）还没接入趋势打分，不计入概览
+    all_boards = Board.query.filter(db.or_(Board.source.is_(None), Board.source != 'sw')).all()
     all_codes = [b.board_code for b in all_boards]
     trend_map = _latest_trend_map(all_codes)
 
@@ -131,7 +132,8 @@ def api_overview():
         sort_by = request.args.get('sort_by', 'trend_desc')
 
         # 全量主表板块（用于 summary），筛选只作用于明细分页
-        all_boards = Board.query.order_by(Board.board_code.asc()).all()
+        all_boards = (Board.query.filter(db.or_(Board.source.is_(None), Board.source != 'sw'))
+                      .order_by(Board.board_code.asc()).all())
         all_codes = [b.board_code for b in all_boards]
         trend_map = _latest_trend_map(all_codes)
         pref_map = BoardPreference.map_for(all_codes)

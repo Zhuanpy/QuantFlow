@@ -13,7 +13,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 CLASSIFICATIONS = ('行业板块', '概念板块', '自定义')
-SOURCES = ('industry', 'concept', 'manual')
+SOURCES = ('industry', 'concept', 'manual', 'sw')
+
+# 申万行业层级（source='sw' 的板块才有；东财/概念/自定义为 NULL）
+SW_LEVELS = {1: '申万一级', 2: '申万二级'}
 
 # 跟踪层级（见《资金流热点监控系统_设计说明书》§11.1）
 #   0 = L0 仅记录（只在 mkt_sector_flow_daily 里留每日热度快照，不做成分/合成/评分）
@@ -58,6 +61,10 @@ class Board(db.Model):
     exclude_reason = db.Column(db.String(40),
                                comment='被挡在 L1 外的原因 attribute_tag/too_broad/alias/manual')
 
+    # —— 申万行业层级 ——
+    sw_level = db.Column(db.Integer, comment='申万行业层级 1=一级 2=二级；非申万板块为 NULL')
+    parent_code = db.Column(db.String(20), comment='上级板块代码（申万二级 → 所属一级，如 SW801010）')
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow, comment='创建时间')
     updated_at = db.Column(db.DateTime, default=datetime.utcnow,
                            onupdate=datetime.utcnow, comment='更新时间')
@@ -83,6 +90,8 @@ class Board(db.Model):
             'last_top_date': self.last_top_date.isoformat() if self.last_top_date else None,
             'alias_of': self.alias_of,
             'exclude_reason': self.exclude_reason,
+            'sw_level': self.sw_level,
+            'parent_code': self.parent_code,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -95,6 +104,8 @@ class Board(db.Model):
         'last_top_date': 'DATE NULL COMMENT "最后一次进热度榜的日期"',
         'alias_of': 'VARCHAR(20) NULL COMMENT "折叠到的主线板块代码"',
         'exclude_reason': 'VARCHAR(40) NULL COMMENT "被挡在L1外的原因"',
+        'sw_level': 'INT NULL COMMENT "申万行业层级 1一级/2二级"',
+        'parent_code': 'VARCHAR(20) NULL COMMENT "上级板块代码(申万二级→一级)"',
     }
 
     @classmethod
