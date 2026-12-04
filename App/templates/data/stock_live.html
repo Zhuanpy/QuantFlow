@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 {% set view_mode = 'live' %}
-<div class="stock-live" style="padding:1.25rem;max-width:1400px;margin:0 auto;">
+<div class="stock-live" style="padding:1.25rem;max-width:min(1760px,96vw);margin:0 auto;">
 
   <!-- 视角导航 tabs + period 切换器 -->
   <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:.5rem;">
@@ -184,22 +184,59 @@
        所以必须排在这两个预估面板之后 —— 夹在中间就成了"参数没看全就让你存"。 -->
   <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
     <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;">
-      <h2 style="margin:0;font-size:1.125rem;color:#4f46e5;">💾 我的预估</h2>
-      <span id="fcHint" style="color:#9ca3af;font-size:.78rem;">存下当前 P 的<b>价格振幅</b>与<b>周期长度</b>，K线上会画出这条预估路径</span>
-      <label style="color:#6b7280;font-size:.76rem;cursor:pointer;white-space:nowrap;" title="默认只画还在跟踪的预估">
+      <h2 style="margin:0;font-size:1.125rem;color:#4f46e5;">💾 我的预估
+        <span style="font-size:.8rem;color:#9ca3af;font-weight:400;">· 本股 {{ stock_code }}</span></h2>
+      <span id="fcHint" style="color:#9ca3af;font-size:.78rem;">存下当前 P 的<b>价格振幅</b>与<b>周期长度</b>，K线上会画出这条预估路径，并在下判断的那根 K 线上打个 △/▽ 预估点</span>
+      <label style="color:#6b7280;font-size:.76rem;cursor:pointer;white-space:nowrap;" title="只管预估路径线；△/▽ 预估点无论结案与否都一直画在图上">
         <input type="checkbox" onchange="toggleClosedForecasts(this)" style="vertical-align:-1px;"> 画已结案的</label>
       <span style="flex:1"></span>
       <input id="fcNote" placeholder="备注（为什么这么预估）" style="flex:1;min-width:180px;max-width:340px;padding:.25rem .5rem;border:1px solid #d1d5db;border-radius:5px;font-size:.8rem;">
       <button onclick="saveForecast()" id="fcSaveBtn"
               style="padding:.35rem 1.1rem;border:none;border-radius:5px;background:#4f46e5;color:#fff;font-size:.85rem;cursor:pointer;">保存预估</button>
     </div>
-    <div id="fcList" style="margin-top:.7rem;"></div>
+    <!-- 量能参考：下判断时就该看到，而不是存完才在列表里回看 -->
+    <div id="fcVolBar" style="margin-top:.6rem;padding:.5rem .7rem;background:#f8fafc;
+         border:1px solid #eef2f7;border-radius:6px;font-size:.8rem;color:#6b7280;">
+      量能读取中…
+    </div>
+    <div id="fcList" style="margin-top:.7rem;overflow-x:auto;"></div>
+    <!-- 这张表只有本股最近 20 条。跨股票的全量记录、按分位 P 分档的校准统计、
+         放量分组对比都在汇总页 —— 之前只在侧边栏能找到，盘中页看完这一只没路过去。 -->
+    <div style="margin-top:.6rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;
+                font-size:.78rem;color:#9ca3af;">
+      <span>本表只列 {{ stock_code }} 最近 20 条</span>
+      <span style="flex:1"></span>
+      <a href="{{ url_for('stock_detail_bp.forecasts_page') }}?code={{ stock_code }}"
+         style="color:#4f46e5;text-decoration:none;" title="汇总页里按本股筛选">
+        本股全部记录 →</a>
+      <a href="{{ url_for('stock_detail_bp.forecasts_page') }}"
+         style="padding:.3rem .8rem;border:1px solid #4f46e5;border-radius:5px;color:#4f46e5;
+                text-decoration:none;white-space:nowrap;"
+         title="所有股票的预估 + 分位P校准统计 + 放量分组对比">
+        📐 查看全部股票的预估 →</a>
+    </div>
+    <style>
+      /* 预估列表：幅度组 / 周期组 之间的竖分隔线（.grp 是每组的第一列）。
+         本页其余样式都是内联的，这里只为这张表加一处，避免到处重复写 border-left。 */
+      #fcList .grp { border-left:2px solid #e5e7eb; }
+      /* 单元格默认没有横向内边距，文字会直接贴上这条竖线（分组标题居中时两边都贴），
+         看着像被网格切了一刀。统一留出内边距，分隔线两侧再多留一点。 */
+      #fcList th, #fcList td { padding:.25rem .45rem; }
+      #fcList th.grp, #fcList td.grp { padding-left:.75rem; }
+      /* 分组标题行（📈幅度预估 / ⏱周期预估）：跨列居中，留足呼吸位再上下松一点 */
+      #fcList thead tr:first-child th { padding:.3rem 1rem .35rem; letter-spacing:.02em; }
+      /* 13 列在窄屏必然放不下：整表横向滚动，单元格不折行，
+         数字挤成两行比滚动更难读 */
+      #fcList table { min-width:1180px; }
+      #fcList th, #fcList td { white-space:nowrap; }
+    </style>
   </div>
 
   {% endif %}
 </div>
 
 <script src="{{ url_for('static', filename='js/plotly.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/forecast_compare.js') }}"></script>
 <script>
 const CODE = '{{ stock_code }}';
 const API = `/stock/api/${CODE}`;
@@ -733,6 +770,13 @@ function drawKline() {
     shapes.push(...(fcp.shapes || []));
   }
 
+  // 预估点（下判断的那一刻）—— 与买卖点同款标注；结案的也画，只是淡一档
+  const fcm = buildForecastMarks(data, x, yRange);
+  if (fcm) {
+    if (yRange) yRange = [Math.min(yRange[0], fcm.yLo), Math.max(yRange[1], fcm.yHi)];
+    shapes.push(...(fcm.shapes || []));
+  }
+
   Plotly.newPlot('kChart15m', [
     {type:'candlestick', x, open:data.map(r=>r.open), close:data.map(r=>r.close),
      high:data.map(r=>r.high), low:data.map(r=>r.low), name:'K线', xaxis:'x', yaxis:'y',
@@ -751,7 +795,8 @@ function drawKline() {
     {type:'scatter', mode:'lines', x, y:dea, name:'DEA', xaxis:'x', yaxis:'y3', line:{color:'#f59e0b', width:1.2}, connectgaps:false, hovertemplate:'DEA %{y:.3f}<extra></extra>'},
     ...tradeTraces,
     ...projTraces,
-    ...(fcp ? fcp.traces : [])
+    ...(fcp ? fcp.traces : []),
+    ...(fcm ? fcm.traces : [])
   ], {
     margin:{t:10,r:30,l:60,b:18},
     // 鼠标在该列任意高度都弹同一个框，框头就是这根K线的完整时间
@@ -842,7 +887,6 @@ function buildForecastTraces(data, x) {
     // proj_amp_pct 和 proj_len_bars 都是**整段**口径（振幅从段起点算、长度从段起点数），
     // 从保存时刻画起的话，线的跨度对不上保存下来的那两个数。
     const xSeg = fcXCat(f.seg_start_at, data, x, false);
-    const xNow = fcXCat(f.forecast_at, data, x, false);   // 保存时刻钉在已收的最后一根
     const xEnd = fcXCat(f.proj_end_at, data, x, true);
     const ySeg = f.seg_start_price, yEnd = f.target_price;
     if (!xEnd || yEnd == null) return;
@@ -874,16 +918,8 @@ function buildForecastTraces(data, x) {
       });
       yLo = Math.min(yLo, ySeg); yHi = Math.max(yHi, ySeg);
     }
-    // 我下判断的那一刻
-    if (xNow && f.price_at != null) {
-      traces.push({
-        type:'scatter', mode:'markers', x:[xNow], y:[f.price_at], xaxis:'x', yaxis:'y',
-        showlegend:false, marker:{color:c, size:9, symbol:'circle',
-                                  line:{color:'#fff', width:1.5}, opacity: closed?0.4:1},
-        hovertemplate:`📌 存于 ${(f.forecast_at||'').slice(5,16)} @ ${f.price_at}<extra></extra>`,
-      });
-      yLo = Math.min(yLo, f.price_at); yHi = Math.max(yHi, f.price_at);
-    }
+    // 「我下判断的那一刻」不在这里画 —— 交给 buildForecastMarks，
+    // 那边标在 K 线外侧且结案的也照画（见下）。
     // 目标点（带价签）
     traces.push({
       type:'scatter', mode:'markers+text', x:[xEnd], y:[yEnd], xaxis:'x', yaxis:'y',
@@ -918,6 +954,77 @@ function buildForecastTraces(data, x) {
   });
   if (!traces.length) return null;
   return { traces, shapes, yLo, yHi };
+}
+
+// ===== 预估点：把「我在哪一刻下过判断」标到 K 线上（画法同买卖点） =====
+// 与上面的预估路径线分工明确：
+//   路径线只画还在跟踪的（结案的一起画会糊成一片，靠「画已结案的」开关放出来）；
+//   而"某时某刻我下过一个预估"是既成事实，复盘时必须一直看得见，所以这层不受开关控制。
+// 位置沿用买卖点：看涨预估 ▲ 标在 K 线下方、看跌预估 ▼ 标在上方，比买卖点再外一档，
+// 免得同一根 bar 上和成交标注叠在一起；同一根 bar 的多条预估合并成一个点，悬浮里逐条列。
+function buildForecastMarks(data, x, yRange) {
+  if (!FORECASTS || !FORECASTS.length || !data || !data.length) return null;
+  const barTs = data.map(r => new Date(String(r.date).replace(/-/g, '/')).getTime());
+  const firstT = barTs[0], lastT = barTs[barTs.length - 1];
+  let span = yRange ? (yRange[1] - yRange[0]) : 0;
+  if (!span) {
+    const his = data.map(r => r.high).filter(v => v > 0), los = data.map(r => r.low).filter(v => v > 0);
+    span = (his.length && los.length) ? Math.max(...his) - Math.min(...los) : 1;
+  }
+  const off = (span || 1) * 0.075;
+
+  const groups = new Map();       // `${bi}|${dir}` → 同一根 bar 同方向的预估合并
+  FORECASTS.slice(0, 20).forEach(f => {
+    const t = new Date(String(f.forecast_at || '').replace(/-/g, '/').replace('T', ' ')).getTime();
+    if (!t || isNaN(t) || t < firstT - 9e5 || t > lastT + 9e5) return;   // 不在当前 K 线区间内
+    let bi = -1;
+    for (let i = barTs.length - 1; i >= 0; i--) { if (barTs[i] <= t) { bi = i; break; } }
+    if (bi < 0) bi = 0;
+    const dir = (f.direction === 'down') ? 'down' : 'up';
+    const key = bi + '|' + dir;
+    const g = groups.get(key) || { bi, dir, txt: [], closed: true };
+    const dirTxt = dir === 'down' ? '看跌·预估底' : '看涨·预估顶';
+    g.txt.push(`📌 预估#${f.id} ${dirTxt}　${f.status_label || ''}`
+      + `<br>存于 ${(f.forecast_at || '').slice(5, 16)} @ ${f.price_at}`
+      + `${f.signal_name ? '　' + f.signal_name : ''}`
+      + `<br>目标 ${f.target_price}　整段振幅 ${f.proj_amp_pct}% / ${f.proj_len_bars} 根`
+      + `<br>预估结束 ${(f.proj_end_at || '—').slice(5, 16)}　P 幅${f.amp_p}/长${f.len_p}`
+      + (f.reached_at ? `<br>✓ 触达 ${f.reached_price} @ ${(f.reached_at || '').slice(5, 16)}` : ''));
+    if (FC_OPEN_STATUS.includes(f.status)) g.closed = false;   // 有一条还在跟踪就画实一点
+    groups.set(key, g);
+  });
+  if (!groups.size) return null;
+
+  const UP_C = '#b91c1c', DN_C = '#15803d';   // 与页面口径一致：涨红 / 跌绿
+  const mk = () => ({ x: [], y: [], txt: [], op: [] });
+  const up = mk(), dn = mk();
+  const shapes = [];
+  let yLo = Infinity, yHi = -Infinity;
+  groups.forEach(g => {
+    const bar = data[g.bi];
+    const isUp = g.dir === 'up';
+    const my = isUp ? (bar.low > 0 ? bar.low : bar.close) - off
+                    : (bar.high > 0 ? bar.high : bar.close) + off;
+    const t = isUp ? up : dn;
+    t.x.push(x[g.bi]); t.y.push(my); t.op.push(g.closed ? 0.5 : 1);
+    t.txt.push(g.txt.join('<br>──────<br>'));
+    yLo = Math.min(yLo, my); yHi = Math.max(yHi, my);
+    shapes.push({
+      type: 'line', xref: 'x', yref: 'paper', x0: g.bi, x1: g.bi, y0: 0.48, y1: 1.0,
+      line: { color: isUp ? UP_C : DN_C, width: 1, dash: 'dot' },
+      opacity: g.closed ? 0.22 : 0.4, layer: 'below',
+    });
+  });
+
+  const traces = [];
+  const mkTrace = (t, name, color, sym) => ({
+    type: 'scatter', mode: 'markers', x: t.x, y: t.y, name,
+    xaxis: 'x', yaxis: 'y', text: t.txt, hoverinfo: 'text',
+    marker: { color, size: 15, symbol: sym, opacity: t.op, line: { color, width: 2.5 } },
+  });
+  if (up.x.length) traces.push(mkTrace(up, '△ 预估(看涨)', UP_C, 'triangle-up-open'));
+  if (dn.x.length) traces.push(mkTrace(dn, '▽ 预估(看跌)', DN_C, 'triangle-down-open'));
+  return { traces, shapes, yLo: yLo - off * 0.4, yHi: yHi + off * 0.4 };
 }
 
 function toggleClosedForecasts(el) {
@@ -1296,6 +1403,18 @@ function projAmpTarget() {
 let AMP_P_SRC = 'auto', LEN_P_SRC = 'auto';   // 当前 P 是「多周期自动定」还是手调的
 let FORECASTS = [];        // 已保存的预估，K 线上要画出来
 let FC_SHOW_CLOSED = false; // 是否连已结案(作废/被覆盖)的一起画
+// 仍在跟踪"到没到价"的状态（与后端 TRACK_STATUSES 对应）
+const FC_TRACKED = ['pending','reached','expired','converted'];
+
+// 量能单元格：个股RVOL/板块RVOL，命中底部放量三条件的标 ★
+// 只是记录，不参与任何判定 —— 能不能用它调预估，要等样本够了统计说话
+function fcVolCell(f){
+  if (f.rvol_15m == null) return '—';
+  const hot = f.rvol_15m >= 2 ? '#b91c1c' : (f.rvol_15m >= 1.5 ? '#ea580c' : '#6b7280');
+  const b = (f.board_rvol == null) ? '' : `<span style="color:#9ca3af;">/${f.board_rvol}</span>`;
+  const star = f.bottom_vol_hit ? '<span style="color:#b91c1c;" title="命中底部放量">★</span>' : '';
+  return `<span style="color:${hot}">${f.rvol_15m}</span>${b}${star}`;
+}
 const FC_ST_COLOR = {
   pending:['#4f46e5','#eef2ff'], reached:['#b91c1c','#fee2e2'],
   expired:['#9a3412','#ffedd5'], invalidated:['#6b7280','#f3f4f6'],
@@ -1361,6 +1480,47 @@ async function saveForecast(){
   finally{ btn.disabled = false; btn.textContent = txt; }
 }
 
+// 量能参考条：与保存时落库用的是同一个采集函数，所见即所存
+async function loadVolBar(){
+  const el = document.getElementById('fcVolBar');
+  if (!el) return;
+  const dir = CUR_DIR < 0 ? 'down' : (CUR_DIR > 0 ? 'up' : '');
+  try{
+    // 后端返回 404/500 时给的是 HTML 错误页，直接 .json() 会抛
+    // "Unexpected token '<'"，光看这句根本想不到是路由不存在（多半是服务没重启）。
+    // 所以先看状态码，把原因说清楚。
+    const resp = await fetch(`/stock/api/${CODE}/volume_context?direction=${dir}`);
+    if (!resp.ok) {
+      el.innerHTML = resp.status === 404
+        ? '<span style="color:#92400e;">量能接口不存在（HTTP 404）—— 多半是<b>服务未重启</b>，新路由还没加载。</span>'
+        : `<span style="color:#92400e;">量能读取失败：HTTP ${resp.status}</span>`;
+      return;
+    }
+    const r = await resp.json();
+    if (!r.success) { el.textContent = '量能读取失败：' + (r.message||''); return; }
+    const v = r.data, t = v.thresholds || {};
+    const rv = n => n == null ? '—' : n;
+    const rvColor = n => n == null ? '#9ca3af' : (n >= (t.rvol_min||2) ? '#b91c1c' : (n >= 1.5 ? '#ea580c' : '#6b7280'));
+    const pct = n => n == null ? '—' : (n*100).toFixed(1) + '%';
+    const ampOk = v.amp_dn_pct != null && v.amp_dn_pct >= (t.amp_dn_min || 0.9);
+    const badge = v.bottom_vol_hit
+      ? '<b style="background:#fee2e2;color:#b91c1c;padding:1px 8px;border-radius:9999px;">★ 命中底部放量</b>'
+      : `<span style="background:#f3f4f6;color:#6b7280;padding:1px 8px;border-radius:9999px;">未命中</span>`;
+    el.innerHTML =
+        `<b style="color:#374151;">🔊 量能参考</b>　`
+      + `个股 RVOL <b style="color:${rvColor(v.rvol_15m)}">${rv(v.rvol_15m)}</b>`
+      + `<span style="color:#9ca3af;">（本根/前${v.rvol_base_n||20}根均量${v.rvol_projected?'，当根已外推':''}）</span>　`
+      + `板块 ${v.vol_board_name || '—'} <b style="color:${rvColor(v.board_rvol)}">${rv(v.board_rvol)}</b>　`
+      + `下跌振幅分位 <b style="color:${ampOk?'#b91c1c':'#6b7280'}">${pct(v.amp_dn_pct)}</b>`
+      + `<span style="color:#9ca3af;">（底部区门槛 ${pct(t.amp_dn_min)}）</span>　`
+      + `周期量能分位 <b>${pct(v.v5_dn_pct)}</b>　${badge}`
+      + `<div style="color:#9ca3af;font-size:.72rem;margin-top:.3rem;">`
+      + `${v.vol_note || ''}　—— 保存预估时这组数会一并存下来；`
+      + `「底部放量→反弹概率增加」还是待验证的假设，样本够了在`
+      + `<a href="/stock/forecasts" style="color:#4f46e5;">「我的预估」汇总页</a>看分组对比。</div>`;
+  }catch(e){ el.textContent = '量能读取失败：' + e.message; }
+}
+
 async function loadForecasts(){
   const box = document.getElementById('fcList');
   if (!box) return;
@@ -1372,51 +1532,154 @@ async function loadForecasts(){
     drawKline();                 // 预估点要画到 15m 图上
     if (!list.length) { box.innerHTML = '<span style="color:#9ca3af;font-size:.8rem;">还没有保存过预估</span>'; return; }
     const cur = curPrice();
-    box.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:.78rem;">
-      <thead><tr style="color:#6b7280;">
+    box.innerHTML = `<table class="fc-tbl" style="width:100%;border-collapse:collapse;font-size:.78rem;">
+      <thead>
+      <tr style="color:#9ca3af;font-size:.72rem;">
+        <th colspan="2"></th>
+        <th colspan="4" class="grp" style="text-align:center;color:#b91c1c;">📈 幅度预估（价格走多远）</th>
+        <th class="grp" style="text-align:center;color:#0f766e;">🔊 量能</th>
+        <th colspan="3" class="grp" style="text-align:center;color:#2563eb;">⏱ 周期预估（走多久）</th>
+        <th colspan="3" class="grp"></th>
+      </tr>
+      <tr style="color:#6b7280;">
         <th style="text-align:left;padding:.2rem .35rem;">保存时间</th>
         <th style="text-align:left;" title="下预估时的趋势段名，趋势一翻就换名">趋势</th>
-        <th style="text-align:right;">目标价</th><th style="text-align:right;">距现价</th>
+        <th style="text-align:right;" class="grp">目标价</th><th style="text-align:right;">距现价</th>
         <th style="text-align:right;" title="预估的整段价格振幅">振幅%</th>
-        <th style="text-align:right;" title="预估的整段周期长度(15m根数)">长度</th>
-        <th style="text-align:right;">P(幅/长)</th><th style="text-align:left;">预估结束</th>
-        <th style="text-align:left;">状态</th><th style="text-align:left;">复盘</th><th></th>
+        <th style="text-align:right;" title="振幅分位">P幅</th>
+        <th style="text-align:right;" class="grp" title="下预估时的量能快照：个股RVOL / 板块RVOL；★=命中底部放量三条件">个股/板块</th>
+        <th style="text-align:right;" class="grp" title="预估的整段周期长度(15m根数)">长度</th>
+        <th style="text-align:left;">预估结束</th>
+        <th style="text-align:right;" title="长度分位">P长</th>
+        <th style="text-align:left;" class="grp">状态</th><th style="text-align:left;">复盘</th><th></th>
       </tr></thead><tbody>` + list.map(f=>{
       const [fg,bg] = FC_ST_COLOR[f.status] || FC_ST_COLOR.pending;
+      // 触达是事实、状态是流程，分开显示：到过价就直接标出来（含已转计划的——
+      // 那正是"挂单买点到了没有"），没到过才算还差多少
       let gap = '—';
-      if (cur != null && f.target_price != null && ['pending','expired'].includes(f.status)) {
+      if (f.reached_at) {
+        gap = `<b style="color:#b91c1c;" title="${f.reached_at} 触达">✓ 已到 ${f.reached_price}</b>`;
+      } else if (cur != null && f.target_price != null && FC_TRACKED.includes(f.status)) {
         const g = (f.direction === 'down') ? (cur - f.target_price)/cur*100 : (f.target_price - cur)/cur*100;
         gap = g > 0.05 ? `还需${f.direction==='down'?'跌':'涨'} ${g.toFixed(2)}%`
                        : '<b style="color:#b91c1c;">已到位</b>';
       }
-      const rev = (f.actual_amp_pct != null)
-        ? `实际 ${f.actual_amp_pct}% / ${f.actual_len_bars}根　误差 ${f.amp_err_pct>0?'+':''}${f.amp_err_pct}% / ${f.len_err_bars>0?'+':''}${f.len_err_bars}根`
-        : (f.reviewed_at ? '—' : '<span style="color:#9ca3af;">段未结束</span>');
+      // 段走完 → 给一个可展开的「预估 vs 实际」对比块（见 static/js/forecast_compare.js）
+      const rev = fcCompareLink(f);
       const live = ['pending','reached','expired'].includes(f.status);
-      const act = (live
+      const act = `<a onclick="fcEdit(${f.id}, 13)" style="color:#2563eb;cursor:pointer;" title="改目标价/结束时间/备注">编辑</a> · `
+        + (live
           ? `<a onclick="convertForecast(${f.id})" style="color:#15803d;cursor:pointer;">转计划</a>
              · <a onclick="cancelForecast(${f.id})" style="color:#9ca3af;cursor:pointer;" title="只改状态，记录保留为校准样本">作废</a> · `
-          : (f.plan_id ? `<span style="color:#9ca3af;" title="已转成的交易计划">${f.plan_id}</span> · ` : ''))
+          : (f.plan_id
+              ? `<a onclick="fcUnconvert(${f.id})" style="color:#9a3412;cursor:pointer;" title="解除与该计划的关联，回到可编辑">撤销转计划</a> · `
+              : ''))
         + `<a onclick="deleteForecast(${f.id})" style="color:#dc2626;cursor:pointer;" title="彻底删除，不可恢复">删除</a>`;
-      return `<tr style="border-top:1px solid #f3f4f6;">
+      return `<tr id="fc-row-${f.id}" style="border-top:1px solid #f3f4f6;">
         <td style="padding:.25rem .35rem;font-family:monospace;">${(f.forecast_at||'').slice(5,16)}</td>
         <td style="font-family:monospace;color:${f.direction==='down'?'#15803d':'#b91c1c'};"
             title="趋势名与当前是否一致，决定这条预估还成不成立">${f.signal_name||'—'}${
               (CURRENT_TREND && f.signal_name && CURRENT_TREND.signal_name === f.signal_name)
               ? '<span style="color:#4f46e5;" title="仍是当前这一波"> ●</span>' : ''}</td>
-        <td style="text-align:right;font-family:monospace;font-weight:700;color:${f.direction==='down'?'#15803d':'#b91c1c'};">${f.target_price}</td>
+        <td class="grp" style="text-align:right;font-family:monospace;font-weight:700;color:${f.direction==='down'?'#15803d':'#b91c1c'};">${f.target_price}</td>
         <td style="text-align:right;">${gap}</td>
         <td style="text-align:right;font-family:monospace;">${f.proj_amp_pct==null?'—':f.proj_amp_pct+'%'}</td>
-        <td style="text-align:right;font-family:monospace;">${f.proj_len_bars==null?'—':f.proj_len_bars+'根'}</td>
-        <td style="text-align:right;font-family:monospace;">P${f.amp_p}/P${f.len_p}</td>
+        <td style="text-align:right;font-family:monospace;color:#9ca3af;">P${f.amp_p}</td>
+        <td class="grp" style="text-align:right;font-family:monospace;" title="${f.vol_note||'无量能快照'}">${fcVolCell(f)}</td>
+        <td class="grp" style="text-align:right;font-family:monospace;">${f.proj_len_bars==null?'—':f.proj_len_bars+'根'}</td>
         <td style="font-family:monospace;">${(f.proj_end_at||'—').slice(5,16)}</td>
-        <td><span style="padding:1px 6px;border-radius:3px;background:${bg};color:${fg};" title="${f.status_note||''}">${f.status_label}</span></td>
+        <td style="text-align:right;font-family:monospace;color:#9ca3af;">P${f.len_p}</td>
+        <td class="grp"><span style="padding:1px 6px;border-radius:3px;background:${bg};color:${fg};${f.seg_closed?'box-shadow:inset 2px 0 0 '+fg+';':''}" title="${f.status_note||''}">${f.seg_closed?'✓ ':'● '}${f.status_label}</span></td>
         <td style="color:#6b7280;">${rev}</td>
         <td style="text-align:right;white-space:nowrap;">${act}</td>
-      </tr>`;
+      </tr>` + (f.seg_closed ? fcCompareRowHtml(f, 13) : '');
     }).join('') + '</tbody></table>';
   }catch(e){ box.innerHTML = `<span style="color:#9ca3af;font-size:.8rem;">读取失败：${e.message}</span>`; }
 }
+
+// ===== 行内编辑 =====
+// 可改：目标价 / 预估结束时间 / 备注。
+// 不可改分位 P —— 目标价是由 P 经正态拟合算出来的，只改 P 不重算目标价，这条记录
+// 就自相矛盾（P 写 80、目标价却来自 P65），校准统计会被这种脏样本带偏。
+// 想换 P：回盘中页拖滑块重新保存，同段旧记录自动置 superseded，轨迹照样留着。
+// 只有这些状态能改目标价/结束时间；备注任何状态都能改
+const FC_PRICE_EDITABLE = ['pending','reached','expired'];
+
+function fcEditRowHtml(f, colspan){
+  const endVal = (f.proj_end_at || '').slice(0, 16).replace(' ', 'T');
+  const esc = v => String(v == null ? '' : v).replace(/"/g, '&quot;');
+  const locked = !FC_PRICE_EDITABLE.includes(f.status);
+  const dis = locked ? ' disabled' : '';
+  const dstyle = locked ? 'background:#f3f4f6;color:#9ca3af;' : '';
+  // 锁住时说清为什么、以及怎么才能改
+  const why = !locked ? ''
+    : (f.status === 'converted'
+        ? `<span style="color:#92400e;">目标价与结束时间已锁：这条已转成交易计划 ${f.plan_id || ''}。
+           想改就先<a onclick="fcUnconvert(${f.id})" style="color:#2563eb;cursor:pointer;text-decoration:underline;">撤销转计划</a>
+           （原计划不会被删），或直接去交易管理改那张计划。备注仍可编辑。</span>`
+        : `<span style="color:#92400e;">目标价与结束时间已锁：${f.status_label || f.status}，
+           预估的前提已经不在了，改它没有意义。备注仍可编辑。</span>`);
+  return `<tr id="fc-edit-${f.id}"><td colspan="${colspan}" style="background:#f8fafc;padding:.6rem;font-family:inherit;text-align:left;">
+    <div style="display:flex;gap:.7rem;flex-wrap:wrap;align-items:center;font-size:.8rem;">
+      <b style="color:#4f46e5;">编辑 #${f.id} ${f.signal_name || ''}</b>
+      <label>目标价
+        <input id="fce-t-${f.id}" type="number" step="0.01" value="${f.target_price}"${dis}
+               style="width:6.5rem;padding:.2rem .35rem;border:1px solid #d1d5db;border-radius:4px;font-family:monospace;${dstyle}"></label>
+      <label>预估结束
+        <input id="fce-e-${f.id}" type="datetime-local" value="${endVal}"${dis}
+               style="padding:.2rem .35rem;border:1px solid #d1d5db;border-radius:4px;${dstyle}"></label>
+      <label style="flex:1;min-width:180px;">备注
+        <input id="fce-n-${f.id}" value="${esc(f.note)}" placeholder="为什么这么预估 / 复盘心得"
+               style="width:70%;padding:.2rem .35rem;border:1px solid #d1d5db;border-radius:4px;"></label>
+      <button onclick="fcSaveEdit(${f.id})"
+              style="padding:.25rem .8rem;border:none;border-radius:4px;background:#4f46e5;color:#fff;cursor:pointer;">保存</button>
+      <button onclick="fcReload()"
+              style="padding:.25rem .8rem;border:1px solid #d1d5db;border-radius:4px;background:#fff;cursor:pointer;">取消</button>
+    </div>
+    <div style="color:#9ca3af;font-size:.72rem;margin-top:.4rem;line-height:1.6;">
+      ${why || `改目标价 → 同步重算振幅%（相对段起点 ${f.seg_start_price}），并按新价重新判定触达；
+      改结束时间 → 同步重算预估长度（根）。分位 P 不能直接改，想换 P 请回盘中页重新保存。`}
+    </div>
+  </td></tr>`;
+}
+
+async function fcUnconvert(id){
+  const f = (FC_SOURCE() || []).find(x => x.id === id) || {};
+  if (!confirm(['撤销「转计划」，让这条预估回到可编辑状态？',
+                `原交易计划 ${f.plan_id || ''} 不会被删除，如不需要请去交易管理处理。`
+               ].join('\n'))) return;
+  const r = await fetch(`/stock/api/forecast/${id}/unconvert`, {method:'POST'}).then(x=>x.json());
+  if (!r.success) { alert('撤销失败：' + (r.message || '')); return; }
+  fcReload();
+}
+
+function fcEdit(id, colspan){
+  const f = (FC_SOURCE() || []).find(x => x.id === id);
+  if (!f) return;
+  const tr = document.getElementById('fc-row-' + id);
+  if (!tr) return;
+  document.querySelectorAll('[id^="fc-edit-"]').forEach(e => e.remove());
+  tr.insertAdjacentHTML('afterend', fcEditRowHtml(f, colspan));
+  const t = document.getElementById('fce-t-' + id);
+  if (t) { t.focus(); t.select(); }
+}
+
+async function fcSaveEdit(id){
+  const g = p => (document.getElementById(`fce-${p}-${id}`) || {}).value;
+  const f = (FC_SOURCE() || []).find(x => x.id === id) || {};
+  // 锁住时只提交备注 —— 把只读字段一起发过去会被后端拒掉，连备注都存不了
+  const body = FC_PRICE_EDITABLE.includes(f.status)
+    ? {target_price: g('t'), proj_end_at: g('e') || null, note: g('n')}
+    : {note: g('n')};
+  const r = await fetch(`/stock/api/forecast/${id}`, {
+    method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)}).then(x=>x.json());
+  if (!r.success) { alert('保存失败：' + (r.message || '')); return; }
+  fcReload();
+}
+// 适配层：本页的数据源与刷新入口
+function FC_SOURCE(){ return FORECASTS; }
+function fcReload(){ loadForecasts(); }
 
 async function convertForecast(id){
   const qty = prompt('转成交易计划，买入数量（股）：', '100');
@@ -1622,6 +1885,9 @@ document.getElementById('liveRefreshNow').onclick = liveRefreshOnce;
 loadOverview().catch(e => console.error(e));
 load15m();
 loadCycles();
+// 量能参考独立加载：它只依赖 15m 与分布快照，与周期拟合无关。
+// 之前挂在 loadCycles 的拟合完成之后，任何一只票拟合失败就会让它永远停在"读取中…"。
+loadVolBar();
 liveRefreshOnce();
 livePollTimer = setInterval(liveRefreshOnce, 15 * 60 * 1000);
 {% endif %}

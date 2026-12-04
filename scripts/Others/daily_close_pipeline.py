@@ -184,7 +184,10 @@ def run_cycle_forecast() -> int:
       「多周期自动定 P」那张硬编码表的唯一依据。
     """
     try:
-        from App.services.cycle_forecast_service import refresh_all
+        from App.services.cycle_forecast_service import refresh_all, backfill_volume
+        bf = backfill_volume()
+        if bf.get('filled'):
+            logger.info(f'[STEP7] 量能回补 {bf["filled"]} 条')
         res = refresh_all()
         logger.info(f'[STEP7] 周期预估：检查 {res.get("checked")} 条 / '
                     f'{res.get("stocks")} 只股票，状态变更 {res.get("status_changed")}，'

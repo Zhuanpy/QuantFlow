@@ -44,9 +44,54 @@ LIVE_STATUSES = (ST_PENDING, ST_REACHED)
 
 STATUS_LABEL = {
     ST_PENDING: '等待中', ST_REACHED: '已触达', ST_EXPIRED: '已过期',
-    ST_INVALIDATED: '已作废(段翻转)', ST_SUPERSEDED: '被覆盖',
+    ST_INVALIDATED: '周期走完·未达标', ST_SUPERSEDED: '被覆盖',
     ST_CONVERTED: '已转计划', ST_CANCELLED: '手工作废',
 }
+
+# —— 段走完之后的结算说法 ——
+# 段走完不是"作废"，恰恰相反：那是这条预估**唯一能结算**的时刻，它从"待验证"
+# 变成"已验证"，而且不管中没中都是校准 P 表的有效样本（只统计中了的会把分位调偏）。
+# 所以 status 一走到段末，说法就该从"我的流程状态"切成"这一周期的结果"。
+# 注意 status 一个字段同时扛了两件正交的事 —— 段生命周期(进行中/已走完) 与
+# 预估结果(达标/未达标) —— 这里不改枚举（改了要迁历史+改全部筛选统计），
+# 而是按 reviewed_at 派生 seg_closed，再合成结果导向的 label。
+SETTLED_LABEL = {
+    ST_INVALIDATED: '周期走完·未达标',
+    ST_EXPIRED: '周期走完·未达标',
+    ST_PENDING: '周期走完·未达标',
+    ST_REACHED: '周期走完·已达标',
+    ST_CONVERTED: '周期走完·已转计划',
+    # 撤销/被覆盖是我自己中途收回的，与这一周期走出什么结果无关，保持原说法
+    ST_CANCELLED: '手工作废', ST_SUPERSEDED: '被覆盖',
+}
+
+
+def _norm_cdf_p(x, mean, std):
+    """实际值落在拟合正态分布的哪个分位（1-99）。
+
+    这是下预估时那步的**逆运算** —— 前端按 `proj = mean + invNorm(P/100)*std`
+    从 P 算出目标，这里就从实际值反算 P。它比 amp_err_pct（绝对百分点差）更有用：
+    不同股票振幅量级不同，pt 差没法横向汇总，分位可以。
+    「预估 P65 → 实际 P82」直接就是调 MTF_P_TABLE 的证据。
+    """
+    import math
+    if x is None or mean is None or std is None or std <= 0:
+        return None
+    z = (float(x) - float(mean)) / float(std)
+    p = 0.5 * (1.0 + math.erf(z / math.sqrt(2.0))) * 100.0
+    return int(round(min(99.0, max(1.0, p))))
+
+
+def _p_verdict(p_proj, p_actual, what, unit_up, unit_dn, tol=8):
+    """一句人话结论：这次的 P 定高了还是定低了。tol 内算准。"""
+    if p_proj is None or p_actual is None:
+        return None
+    d = p_actual - p_proj
+    if abs(d) <= tol:
+        return f'{what}准（预估 P{p_proj} → 实际 P{p_actual}）'
+    if d > 0:
+        return f'{what}偏保守：预估 P{p_proj}，实际{unit_up}到 P{p_actual} —— 档位可上调'
+    return f'{what}偏乐观：预估 P{p_proj}，实际只{unit_dn} P{p_actual} —— 档位应下调'
 
 
 class CycleForecast(db.Model):
@@ -94,6 +139,19 @@ class CycleForecast(db.Model):
     len_fit_mean = db.Column(db.Float, comment='长度分布拟合均值(根)')
     len_fit_std = db.Column(db.Float, comment='长度分布拟合σ')
 
+    # —— 量能快照（下预估那一刻，见 services/forecast_volume_context.py）——
+    # 只采集不判定：「底部放量→反弹概率增加」还是未验证的假设，先记录，
+    # 攒够样本做"放量组 vs 非放量组"的触达率对比，验证成立才谈得上让它影响预估。
+    rvol_15m = db.Column(db.Float, comment='个股最新15m相对量 = 本根量/前N根均量')
+    rvol_base_n = db.Column(db.Integer, comment='相对量的基准根数')
+    v5_dn_pct = db.Column(db.Float, comment='本波最大分钟量在历史下跌周期中的经验分位 0-1')
+    amp_dn_pct = db.Column(db.Float, comment='下跌振幅经验分位 0-1（底部程度）')
+    vol_board_code = db.Column(db.String(20), comment='所属板块（取不到则空，不阻断保存）')
+    vol_board_name = db.Column(db.String(50), comment='所属板块名')
+    board_rvol = db.Column(db.Float, comment='板块同口径相对量（看有没有板块共振）')
+    bottom_vol_hit = db.Column(db.Boolean, comment='是否命中现有「底部放量」三条件')
+    vol_note = db.Column(db.String(200), comment='命中/差在哪一条的说明')
+
     # —— 状态 ——
     status = db.Column(db.String(20), default=ST_PENDING, comment='见 STATUSES')
     reached_at = db.Column(db.DateTime, comment='触达目标价的时间')
@@ -119,6 +177,15 @@ class CycleForecast(db.Model):
     # 表已存在时靠这里补列（项目没有迁移工具）
     _ADD_COLUMNS = {
         'signal_name': 'VARCHAR(40) NULL COMMENT "下预估时的趋势名 如 ↓跌#260818-1000"',
+        'rvol_15m': 'DOUBLE NULL COMMENT "个股15m相对量"',
+        'rvol_base_n': 'INT NULL COMMENT "相对量基准根数"',
+        'v5_dn_pct': 'DOUBLE NULL COMMENT "周期量能经验分位0-1"',
+        'amp_dn_pct': 'DOUBLE NULL COMMENT "下跌振幅经验分位0-1"',
+        'vol_board_code': 'VARCHAR(20) NULL COMMENT "所属板块"',
+        'vol_board_name': 'VARCHAR(50) NULL COMMENT "所属板块名"',
+        'board_rvol': 'DOUBLE NULL COMMENT "板块相对量"',
+        'bottom_vol_hit': 'TINYINT(1) NULL COMMENT "是否命中底部放量三条件"',
+        'vol_note': 'VARCHAR(200) NULL COMMENT "量能说明"',
     }
 
     @classmethod
@@ -145,14 +212,51 @@ class CycleForecast(db.Model):
                 except Exception as e:
                     logger.warning(f'[forecast] 补列 {name} 失败: {e}')
 
+    # ---- 段走完后的结算派生（不落库，实时算：改口径不用回填历史）----
+    @property
+    def seg_closed(self) -> bool:
+        """这一周期是不是已经走完了。
+
+        review() 只在段走完时回填，所以 reviewed_at 是主要标志（status 不是 ——
+        reached/converted 的记录段走完后状态原地不动，光看 status 分不出段还在不在）。
+        再并上 invalidated：它正是 refresh() 判出"段已不活跃"时才置的；有一种情况
+        review() 永远回不了填 —— 弱段被合并吸收后 SignalStartIndex 消失，段找不到了，
+        这时只有 status 还记得这一周期已经结束。"""
+        return self.reviewed_at is not None or self.status == ST_INVALIDATED
+
+    @property
+    def amp_p_actual(self):
+        return _norm_cdf_p(self.actual_amp_pct, self.amp_fit_mean, self.amp_fit_std)
+
+    @property
+    def len_p_actual(self):
+        return _norm_cdf_p(self.actual_len_bars, self.len_fit_mean, self.len_fit_std)
+
+    def settle_verdict(self):
+        """段走完后的一句话结论，给行内对比块收尾用。"""
+        if not self.seg_closed:
+            return None
+        parts = [_p_verdict(self.amp_p, self.amp_p_actual, '幅度', '走', '走到'),
+                 _p_verdict(self.len_p, self.len_p_actual, '周期', '拖', '走到')]
+        parts = [x for x in parts if x]
+        return '；'.join(parts) if parts else None
+
     def to_dict(self):
         def _dt(v):
             return v.strftime('%Y-%m-%d %H:%M:%S') if v else None
+        closed = self.seg_closed
+        base_label = STATUS_LABEL.get(self.status, self.status)
         return {
             'id': self.id,
             'stock_code': self.stock_code, 'stock_name': self.stock_name,
             'timeframe': self.timeframe, 'direction': self.direction,
             'signal_name': self.signal_name,
+            'rvol_15m': self.rvol_15m, 'rvol_base_n': self.rvol_base_n,
+            'v5_dn_pct': self.v5_dn_pct, 'amp_dn_pct': self.amp_dn_pct,
+            'vol_board_code': self.vol_board_code, 'vol_board_name': self.vol_board_name,
+            'board_rvol': self.board_rvol,
+            'bottom_vol_hit': (None if self.bottom_vol_hit is None else bool(self.bottom_vol_hit)),
+            'vol_note': self.vol_note,
             'seg_start_at': _dt(self.seg_start_at), 'seg_start_price': self.seg_start_price,
             'forecast_at': _dt(self.forecast_at), 'price_at': self.price_at,
             'bars_at': self.bars_at, 'amp_walked_pct': self.amp_walked_pct,
@@ -163,7 +267,12 @@ class CycleForecast(db.Model):
             'proj_len_bars': self.proj_len_bars, 'remaining_bars': self.remaining_bars,
             'proj_end_at': _dt(self.proj_end_at),
             'len_fit_mean': self.len_fit_mean, 'len_fit_std': self.len_fit_std,
-            'status': self.status, 'status_label': STATUS_LABEL.get(self.status, self.status),
+            'status': self.status,
+            # 段走完 → 说结果；段还在 → 说流程状态
+            'status_label': (SETTLED_LABEL.get(self.status, base_label) if closed
+                             else base_label),
+            'status_base_label': base_label,
+            'seg_closed': closed,
             'reached_at': _dt(self.reached_at), 'reached_price': self.reached_price,
             'status_note': self.status_note,
             'actual_extreme': self.actual_extreme,
@@ -171,6 +280,9 @@ class CycleForecast(db.Model):
             'actual_amp_pct': self.actual_amp_pct, 'actual_len_bars': self.actual_len_bars,
             'amp_err_pct': self.amp_err_pct, 'len_err_bars': self.len_err_bars,
             'reviewed_at': _dt(self.reviewed_at),
+            # 实际值落在拟合分布的哪个分位 —— 与 amp_p/len_p 直接对照就是校准证据
+            'amp_p_actual': self.amp_p_actual, 'len_p_actual': self.len_p_actual,
+            'settle_verdict': self.settle_verdict(),
             'plan_id': self.plan_id, 'note': self.note,
         }
 

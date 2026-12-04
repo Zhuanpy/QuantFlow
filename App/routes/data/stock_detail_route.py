@@ -1156,6 +1156,98 @@ def api_forecast_cancel(fc_id):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+@stock_detail_bp.route('/forecasts')
+def forecasts_page():
+    """「我的预估」总表：跨股票汇总 + 分位 P 校准统计。"""
+    return render_template('data/stock_forecasts.html')
+
+
+@stock_detail_bp.route('/api/forecasts/all', methods=['GET'])
+def api_forecasts_all():
+    """跨股票预估列表 + 汇总。
+
+    query: status=open|all|reviewed|<具体状态>, direction=up|down, code=, limit=
+    """
+    from App.services.cycle_forecast_service import list_all
+    status = (request.args.get('status') or 'open').strip()
+    direction = (request.args.get('direction') or '').strip()
+    code = (request.args.get('code') or '').strip()
+    try:
+        limit = max(1, min(1000, int(request.args.get('limit', 300))))
+    except (TypeError, ValueError):
+        limit = 300
+    try:
+        return jsonify({'success': True, 'data': list_all(
+            status_group=status, code=(code or None),
+            direction=(direction or None), limit=limit)})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception('读取预估总表失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecast/<int:fc_id>', methods=['PATCH', 'POST'])
+def api_forecast_update(fc_id):
+    """编辑一条预估：目标价 / 预估结束时间 / 预估长度 / 备注。
+
+    分位 P 不可直接改 —— 目标价是由 P 算出来的，只改 P 会让记录自相矛盾。
+    """
+    from App.services.cycle_forecast_service import update
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify({'success': True, 'data': update(fc_id, body)})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'预估 {fc_id} 编辑失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/<code>/volume_context', methods=['GET'])
+def api_volume_context(code):
+    """当前量能状态（个股/板块相对量、振幅与量能分位、是否命中底部放量）。
+
+    给盘中页在**保存预估之前**当参考用 —— 与保存时落库的是同一个采集函数，
+    所以"看到的"和"存下来的"必然一致。
+    """
+    from App.services.forecast_volume_context import collect
+    direction = (request.args.get('direction') or '').strip().lower() or None
+    try:
+        return jsonify({'success': True, 'data': collect(code, direction)})
+    except Exception as e:
+        logger.exception(f'{code} 量能状态读取失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecasts/backfill_volume', methods=['POST'])
+def api_forecast_backfill_volume():
+    """给量能字段为空的老预估回补（用下预估当时的 15m 与分位快照重建）。"""
+    from App.services.cycle_forecast_service import backfill_volume
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify({'success': True,
+                        'data': backfill_volume(force=bool(body.get('force')))})
+    except Exception as e:
+        db.session.rollback()
+        logger.exception('量能回补失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@stock_detail_bp.route('/api/forecast/<int:fc_id>/unconvert', methods=['POST'])
+def api_forecast_unconvert(fc_id):
+    """撤销「转计划」，预估退回可编辑状态（原 TradePlan 保留不动）。"""
+    from App.services.cycle_forecast_service import unconvert
+    try:
+        return jsonify({'success': True, 'data': unconvert(fc_id)})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'预估 {fc_id} 撤销转计划失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
 @stock_detail_bp.route('/api/forecast/<int:fc_id>', methods=['DELETE'])
 def api_forecast_delete(fc_id):
     """彻底删除一条预估（与「作废」不同：作废留样本，删除是真没了）。"""
