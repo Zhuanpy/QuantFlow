@@ -63,6 +63,7 @@ NAV_SECTIONS = [
             {'title': '资讯 / 美股', 'links': [
                 {'endpoint': 'news_hotspots_bp.hotspots_page', 'label': '新闻热点话题'},
                 {'endpoint': 'us_data.us_profile_page', 'label': '🇺🇸 美股档案 SPCX'},
+                {'endpoint': 'superinvestor.page', 'label': '🧭 大佬持仓追踪'},
             ]},
         ],
     },

@@ -77,7 +77,22 @@ def create_app(config_name='default'):
     # 美股 SEC 披露监控（每 30 分钟）——后台 daemon 线程
     _maybe_start_us_sec_watch(app)
 
+    # 美股大佬持仓（Dataroma/13F）季度抓取——后台 daemon 线程，每 6 小时判断一次是否需要抓
+    _maybe_start_superinvestor_watch(app)
+
     return app
+
+
+def _maybe_start_superinvestor_watch(app):
+    """同 SEC 监控：只在 reloader 子进程起；未走 reloader 时由首次打开 /us/superinvestors 兜底自启。"""
+    if os.environ.get('WERKZEUG_RUN_MAIN') != 'true':
+        return
+    try:
+        from App.services.superinvestor_service import start_watch
+        ok, msg = start_watch(app)
+        print(f"美股大佬持仓追踪: {msg}")
+    except Exception as e:
+        print(f"警告: 美股大佬持仓追踪未启动: {e}")
 
 
 def _warm_trading_calendar():
@@ -194,6 +209,12 @@ def register_blueprints(app):
         app.register_blueprint(us_data_bp)
     except ImportError as e:
         print(f"警告: 无法导入 us_data_route 蓝图: {e}")
+
+    try:
+        from App.routes.data.superinvestor_route import superinvestor_bp
+        app.register_blueprint(superinvestor_bp)
+    except ImportError as e:
+        print(f"警告: 无法导入 superinvestor_route 蓝图: {e}")
 
     try:
         from App.routes.data.stock_detail_route import stock_detail_bp

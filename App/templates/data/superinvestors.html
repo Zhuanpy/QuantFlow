@@ -1,0 +1,518 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="si-container">
+
+    <div class="si-header qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">🧭 大佬持仓追踪 <span id="symTitle"></span></h1>
+            <div class="qf-head-sub hint" id="calLine">数据源 Dataroma（SEC 13F，每季度披露，季末后 45 天截止）</div>
+        </div>
+        <div class="qf-head-actions si-actions">
+            {% if symbol %}
+            <a class="btn ghost" href="{{ url_for('superinvestor.page') }}">← 返回总览</a>
+            <button class="btn" onclick="syncNow()" id="btnSync">立即更新</button>
+            {% else %}
+            <input id="symInput" class="inp" placeholder="股票代码，如 PDD" maxlength="10"
+                   onkeydown="if(event.key==='Enter')addSymbol()">
+            <button class="btn" onclick="addSymbol()" id="btnAdd">查看 / 添加跟踪</button>
+            <button class="btn ghost" onclick="mgrSync(false)" id="btnMgrSync" title="抓 Dataroma 首页，只重抓更新过的大佬">检查大佬更新</button>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if not symbol %}
+    <div class="hint si-job" id="jobLine"></div>
+    <div class="tabs">
+        <button class="tab" data-tab="managers" onclick="showTab('managers')">👤 大佬 <span id="tabMgrN"></span><span class="dot-n" id="tabMgrNew" style="display:none"></span></button>
+        <button class="tab" data-tab="consensus" onclick="showTab('consensus')">🔥 共识股</button>
+        <button class="tab" data-tab="tracked" onclick="showTab('tracked')">⭐ 我跟踪的股票</button>
+    </div>
+
+    <div class="card tabpane" id="pane-managers">
+        <div class="si-alert" id="mgrAlert" style="display:none"></div>
+        <div class="card-title">大佬名单 <span class="hint" id="mgrLine"></span>
+            <input class="inp inp-wide" id="mgrSearch" placeholder="搜索姓名 / 机构" oninput="renderManagers()"></div>
+        <div class="tbl-wrap">
+            <table class="tbl">
+                <thead><tr><th title="重点大佬：新季度披露时推送">★</th><th>大佬</th><th>机构</th><th>持仓季度</th>
+                    <th class="num">组合市值</th><th class="num">持股数</th>
+                    <th class="num">新建仓</th><th class="num">增持</th><th class="num">减持</th><th class="num">清仓</th>
+                    <th>Dataroma 更新</th></tr></thead>
+                <tbody id="mgrBody"><tr><td colspan="11" class="hint">加载中…</td></tr></tbody>
+            </table>
+        </div>
+        <div class="hint">★ = 重点大佬，点星号切换；重点大佬披露新季度时推送摘要，其他人不推。新建仓/增持/减持/清仓 = 该大佬最新季度相对上季的变动只数。</div>
+    </div>
+
+    <div class="card tabpane" id="pane-consensus">
+        <div class="card-title">共识股
+            <select class="inp" id="csQuarter" onchange="loadConsensus(this.value)"></select>
+            <span class="hint" id="csLine"></span>
+            <input class="inp inp-wide" id="csSearch" placeholder="代码 / 名称" oninput="renderConsensus()">
+            <label class="hint"><input type="checkbox" id="csActOnly" onchange="renderConsensus()"> 只看本季有动作</label>
+        </div>
+        <div class="tbl-wrap">
+            <table class="tbl">
+                <thead><tr id="csHead"></tr></thead>
+                <tbody id="csBody"><tr><td class="hint">加载中…</td></tr></tbody>
+            </table>
+        </div>
+        <div class="hint">持有人数 / 合计市值 = 每位大佬最新已披露的持仓（申报期内未交的人沿用上季）；新建仓…清仓、加权情绪分 = 所选季度的变动。点表头排序，点行进入个股分析。最多显示 300 行。</div>
+    </div>
+
+    <div class="card tabpane" id="pane-tracked">
+        <div class="card-title">我跟踪的股票 <span class="hint" id="watchLine"></span></div>
+        <div class="tbl-wrap">
+            <table class="tbl">
+                <thead><tr><th>代码</th><th>名称</th><th>最新季度</th><th class="num">持有人数</th><th class="num">较上季</th>
+                    <th class="num">增持/新建</th><th class="num">减持/清仓</th><th class="num">加权情绪分</th><th class="num">净买入(估)</th>
+                    <th>判断</th><th>抓取时间</th><th></th></tr></thead>
+                <tbody id="ovBody"><tr><td colspan="12" class="hint">加载中…</td></tr></tbody>
+            </table>
+        </div>
+        <div class="hint">点击任一行进入该股的大佬持仓分析页。</div>
+    </div>
+    {% else %}
+
+    <div class="card hint" id="emptyBox" style="display:none">该股尚未抓取数据，点击右上角「立即更新」从 Dataroma 拉取（同时加入跟踪名单）。</div>
+
+    <div id="detail" style="display:none">
+        <div class="stats" id="stats"></div>
+
+        <div class="card">
+            <div class="card-title">本季动作 <span class="hint" id="curQ"></span></div>
+            <div class="tbl-wrap">
+                <table class="tbl">
+                    <thead><tr><th>大佬</th><th>动作</th><th class="num">股数变化</th><th class="num">估算金额</th>
+                        <th class="num">组合权重变化</th><th class="num">现占其组合</th></tr></thead>
+                    <tbody id="actBody"></tbody>
+                </table>
+            </div>
+            <div class="hint">「组合权重变化」= 这笔交易占该大佬组合的百分点，衡量信念强度；「加权情绪分」= 各人此值按增减方向求和。估算金额按季末价计算。</div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">持有人数与情绪分趋势 <span class="hint">空心点 = 由买卖记录倒推的近似人数</span></div>
+            <div id="chart" style="height:320px"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">季度回顾</div>
+            <div class="tbl-wrap">
+                <table class="tbl">
+                    <thead><tr><th>季度</th><th class="num">持有人数</th><th class="num">增持/新建</th><th class="num">减持/清仓</th>
+                        <th class="num">加权情绪分</th><th class="num">净买入(估)</th><th>判断</th><th>新建仓</th><th>清仓</th></tr></thead>
+                    <tbody id="qBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">当前持有者 <span class="hint" id="holdQ"></span></div>
+            <div class="tbl-wrap">
+                <table class="tbl">
+                    <thead><tr><th>大佬</th><th class="num">占其组合</th><th>最近动作</th><th class="num">持股数</th><th class="num">市值</th></tr></thead>
+                    <tbody id="holdBody"></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="hint">⚠️ 13F 有 45 天以上滞后，只含美股多头；Dataroma 只跟踪约 80 位大佬，样本小时结论要打折扣。仅供研究参考。</div>
+    </div>
+    {% endif %}
+</div>
+
+<style>
+.si-container { max-width:1200px; margin:0 auto; padding:1rem; }
+.si-header { display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:.75rem; margin-bottom:.75rem; }
+.si-actions { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+.card { background:var(--card-bg,#fff); border:1px solid #e5e7eb; border-radius:.5rem; padding:.9rem 1rem; margin-bottom:.9rem; }
+.card-title { font-weight:600; margin-bottom:.5rem; display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.hint { font-size:.78rem; color:var(--text-secondary,#6b7280); line-height:1.6; font-weight:400; }
+.inp { padding:.4rem .6rem; border:1px solid #d1d5db; border-radius:.35rem; font-size:.85rem; width:150px; text-transform:uppercase; }
+.btn { padding:.45rem .9rem; border:none; border-radius:.35rem; cursor:pointer; background:var(--primary-color,#2563eb); color:#fff; font-size:.85rem; }
+.btn:disabled { background:#9ca3af; cursor:not-allowed; }
+.btn.ghost { background:#6b7280; }
+.tabs { display:flex; gap:.35rem; margin-bottom:.6rem; flex-wrap:wrap; }
+.tab { padding:.45rem 1rem; border:1px solid #d1d5db; background:#fff; border-radius:.4rem; cursor:pointer; font-size:.88rem; }
+.tab.active { background:var(--primary-color,#2563eb); color:#fff; border-color:transparent; }
+.tabpane { display:none; }
+.tabpane.active { display:block; }
+.inp-wide { width:180px; text-transform:none; font-weight:400; }
+.si-job { margin:-.3rem 0 .5rem; }
+.star { cursor:pointer; font-size:1rem; color:#d1d5db; user-select:none; }
+.star.on { color:#f59e0b; }
+.tbl th.sort { cursor:pointer; }
+.tbl th.sort.cur { color:var(--primary-color,#2563eb); }
+.badge { display:inline-block; padding:0 .35rem; border-radius:.25rem; font-size:.72rem; background:#e5e7eb; color:#374151; }
+.badge.new { background:#dcfce7; color:#166534; }
+.muted { color:#9ca3af; }
+.si-alert { display:flex; align-items:flex-start; gap:.6rem; padding:.6rem .8rem; margin-bottom:.7rem; border-radius:.4rem;
+            background:#fffbeb; border:1px solid #fde68a; color:#78350f; font-size:.83rem; line-height:1.7; }
+.si-alert .grow { flex:1; }
+.si-alert a { color:#92400e; font-weight:600; text-decoration:none; }
+.si-alert a:hover { text-decoration:underline; }
+.si-alert .btn-mini { white-space:nowrap; padding:.2rem .6rem; border:1px solid #f59e0b; background:#fff; color:#92400e;
+                      border-radius:.3rem; cursor:pointer; font-size:.78rem; }
+.dot-n { display:inline-block; min-width:1.15rem; padding:0 .3rem; margin-left:.3rem; border-radius:.6rem; background:#ef4444;
+         color:#fff; font-size:.7rem; line-height:1.15rem; text-align:center; }
+.badge.unread { background:#ef4444; color:#fff; margin-left:.35rem; }
+.tbl tr.unread td { background:#fffbeb; }
+a.btn { text-decoration:none; display:inline-block; }
+.tbl-wrap { overflow-x:auto; }
+.tbl { width:100%; border-collapse:collapse; font-size:.82rem; }
+.tbl th, .tbl td { padding:.4rem .55rem; border-bottom:1px solid #e5e7eb; text-align:left; vertical-align:top; }
+.tbl th { background:var(--background-color,#f9fafb); font-weight:600; white-space:nowrap; }
+.tbl th.num, .tbl td.num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.tbl tr.sel td { background:#eff6ff; }
+.tbl tr.click { cursor:pointer; }
+.tbl tr.click:hover td { background:#f3f4f6; }
+.up { color:#16a34a; } .down { color:#dc2626; }
+.tag { display:inline-block; padding:.05rem .45rem; border-radius:.25rem; font-size:.75rem; color:#fff; white-space:nowrap; }
+.tag.Buy { background:#15803d; } .tag.Add { background:#4ade80; color:#14532d; }
+.tag.Reduce { background:#fca5a5; color:#7f1d1d; } .tag.Sell { background:#b91c1c; }
+.v-good { color:#15803d; font-weight:600; } .v-bad { color:#b91c1c; font-weight:600; } .v-mid { color:#b45309; font-weight:600; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:.75rem; margin-bottom:.9rem; }
+.stat { background:var(--card-bg,#fff); border:1px solid #e5e7eb; border-radius:.5rem; padding:.7rem .9rem; }
+.stat .k { font-size:.75rem; color:#6b7280; }
+.stat .v { font-size:1.35rem; font-weight:700; margin-top:.15rem; font-variant-numeric:tabular-nums; }
+.stat .s { font-size:.75rem; color:#6b7280; margin-top:.1rem; }
+</style>
+
+<script src="{{ url_for('static', filename='js/echarts.js') }}"></script>
+<script>
+let SYM = {{ symbol|tojson }};
+let chart = null;
+
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+const short = m => String(m || '').split(' - ')[0];
+const fmtInt = v => v == null ? '-' : (v > 0 ? '+' : '') + Math.round(v).toLocaleString();
+function fmtMoney(v, signed = true) {
+    if (v == null) return '-';
+    const a = Math.abs(v), sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : '';
+    if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`;
+    if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(1)}M`;
+    return `${sign}$${Math.round(a).toLocaleString()}`;
+}
+function signed(v, unit = '') {
+    if (v == null) return '-';
+    const cls = v > 0 ? 'up' : v < 0 ? 'down' : '';
+    return `<span class="${cls}">${v > 0 ? '+' : ''}${v.toFixed(2)}${unit}</span>`;
+}
+function verdictHtml(v) {
+    if (!v) return '-';
+    const cls = v === '偏看好' ? 'v-good' : v === '偏看淡' ? 'v-bad' : 'v-mid';
+    return `<span class="${cls}">${esc(v)}</span>`;
+}
+async function api(url, opt) { return (await fetch(url, opt)).json(); }
+const mgrLink = (code, name) => code
+    ? `<a href="/us/superinvestors/m/${encodeURIComponent(code)}" style="color:inherit">${esc(name)}</a>` : esc(name);
+
+async function loadStatus() {
+    const st = await api('/api/superinvestors/watch/status');
+    if (!st.success) return;
+    const s = st.data, c = s.calendar;
+    document.getElementById('calLine').textContent =
+        `最新完整季度应为 ${c.expected_quarter}` +
+        (c.in_window ? ` ｜ 现处 ${c.window_quarter} 申报期（截止 ${c.deadline}），每 7 天复查一次` : ` ｜ 下一季 ${c.next_quarter} 申报截止 ${c.next_deadline}，届时自动抓取`);
+    const wl = document.getElementById('watchLine');
+    if (wl) wl.textContent =
+        `后台调度：${s.running ? '运行中' : '未运行'}` + (s.last_check ? ` ｜ 上次检查 ${s.last_check}` : '') +
+        (s.last_error ? ` ｜ 错误：${s.last_error}` : '') + ' ｜ 新季度数据入库会推送通知';
+}
+
+async function loadOverview() {
+    const d = await api('/api/superinvestors/overview');
+    const body = document.getElementById('ovBody');
+    if (!d.success) { body.innerHTML = `<tr><td colspan="12" class="down">${esc(d.message)}</td></tr>`; return; }
+    if (!d.items.length) { body.innerHTML = '<tr><td colspan="12" class="hint">暂无，输入代码添加</td></tr>'; return; }
+    body.innerHTML = d.items.map(it => {
+        if (it.error || it.empty) return `<tr class="click" onclick="openSym('${esc(it.symbol)}')"><td><b>${esc(it.symbol)}</b></td>
+            <td colspan="10" class="hint">${it.error ? esc(it.error) : '尚未抓取，点击进入后更新'}</td><td class="hint">详情 →</td></tr>`;
+        const hd = it.holders_diff;
+        return `<tr class="click" onclick="openSym('${esc(it.symbol)}')">
+            <td><b>${esc(it.symbol)}</b></td><td>${esc(it.name || '')}</td><td>${esc(it.quarter)}</td>
+            <td class="num">${it.holders ?? '-'}</td>
+            <td class="num ${hd > 0 ? 'up' : hd < 0 ? 'down' : ''}">${hd == null ? '-' : (hd > 0 ? '+' : '') + hd}</td>
+            <td class="num up">${it.ups ?? '-'}</td><td class="num down">${it.downs ?? '-'}</td>
+            <td class="num">${signed(it.score, 'pp')}</td>
+            <td class="num"><span class="${(it.net_amount || 0) >= 0 ? 'up' : 'down'}">${fmtMoney(it.net_amount)}</span></td>
+            <td>${verdictHtml(it.verdict)}</td><td class="hint">${esc(it.fetched_at || '')}</td><td class="hint">详情 →</td></tr>`;
+    }).join('');
+}
+
+function openSym(sym) { location.href = `/us/superinvestors/${encodeURIComponent(sym)}`; }
+
+async function addSymbol() {
+    const s = document.getElementById('symInput').value.trim().toUpperCase();
+    if (!s) return;
+    const b = document.getElementById('btnAdd');
+    b.disabled = true; b.textContent = '查询中…';
+    try {
+        const d = await api(`/api/superinvestors/${encodeURIComponent(s)}`);
+        if (!d.success) { alert(d.message); return; }
+        if (d.data.empty) {
+            b.textContent = '抓取中…';
+            const r = await api(`/api/superinvestors/${encodeURIComponent(s)}/sync`, {method: 'POST'});
+            if (!r.success) { alert('抓取失败：' + r.message); return; }
+        }
+        openSym(s);
+    } finally { b.disabled = false; b.textContent = '查看 / 添加跟踪'; }
+}
+
+async function syncNow() {
+    const b = document.getElementById('btnSync');
+    b.disabled = true; b.textContent = '抓取中…';
+    try {
+        const d = await api(`/api/superinvestors/${SYM}/sync`, {method: 'POST'});
+        if (!d.success) { alert('更新失败：' + d.message); return; }
+        await loadDetail();
+    } finally { b.disabled = false; b.textContent = '立即更新'; }
+}
+
+async function loadDetail() {
+    document.getElementById('symTitle').textContent = `· ${SYM}`;
+    const d = await api(`/api/superinvestors/${SYM}`);
+    const box = document.getElementById('detail'), empty = document.getElementById('emptyBox');
+    if (!d.success || d.data.empty) {
+        box.style.display = 'none'; empty.style.display = '';
+        if (!d.success) empty.textContent = d.message;
+        return;
+    }
+    empty.style.display = 'none';
+    const a = d.data, c = a.current;
+    box.style.display = '';
+    document.getElementById('symTitle').textContent = `· ${a.symbol} ${a.name || ''}`;
+
+    const prev = a.quarters[1];
+    const hDiff = prev && c.holders != null && prev.holders != null ? c.holders - prev.holders : null;
+    document.getElementById('stats').innerHTML = [
+        ['最新季度', a.latest_quarter, `季末价 $${a.hold_price ?? '-'} ｜ 抓取 ${a.fetched_at || '-'}`],
+        ['持有大佬数', c.holders ?? '-', hDiff == null ? '' : `较上季 ${hDiff > 0 ? '+' : ''}${hDiff}`],
+        ['增持 / 减持', `<span class="up">${c.ups}</span> / <span class="down">${c.downs}</span>`,
+            `新建仓 ${c.new_positions.length} ｜ 清仓 ${c.sold_out.length}`],
+        ['加权情绪分', signed(c.score, 'pp'), '各人组合权重变化之和'],
+        ['净买入（估）', `<span class="${(c.net_amount || 0) >= 0 ? 'up' : 'down'}">${fmtMoney(c.net_amount)}</span>`,
+            `${fmtInt(c.net_shares)} 股`],
+        ['判断', verdictHtml(c.verdict), '按人数 + 加权情绪分'],
+    ].map(([k, v, s]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+
+    document.getElementById('curQ').textContent = `${c.quarter} 对比上季度`;
+    document.getElementById('actBody').innerHTML = c.actions.length ? c.actions.map(x => `<tr>
+        <td>${mgrLink(x.code, short(x.manager))}</td>
+        <td><span class="tag ${x.action}">${x.label}${x.change_pct ? ' ' + x.change_pct.toFixed(2) + '%' : ''}</span></td>
+        <td class="num">${fmtInt(x.share_change)}</td><td class="num">${fmtMoney(x.amount)}</td>
+        <td class="num">${signed(x.port_change, 'pp')}</td>
+        <td class="num">${x.pct_now != null ? x.pct_now.toFixed(2) + '%' : '<span class="hint">已清仓</span>'}</td></tr>`).join('')
+        : '<tr><td colspan="6" class="hint">本季无变动</td></tr>';
+
+    document.getElementById('qBody').innerHTML = a.quarters.map(q => `<tr>
+        <td>${q.quarter}</td><td class="num">${q.holders ?? '-'}${q.holders_exact ? '' : '<span class="hint">*</span>'}</td>
+        <td class="num up">${q.ups}</td><td class="num down">${q.downs}</td><td class="num">${signed(q.score, 'pp')}</td>
+        <td class="num">${fmtMoney(q.net_amount)}</td><td>${verdictHtml(q.verdict)}</td>
+        <td>${q.new_positions.map(short).map(esc).join('、') || '-'}</td>
+        <td>${q.sold_out.map(short).map(esc).join('、') || '-'}</td></tr>`).join('');
+
+    document.getElementById('holdQ').textContent = a.source === 'managers'
+        ? '每位大佬最新已披露的季度（申报期内未交的人沿用上季）' : `${a.latest_quarter} 季末`;
+    document.getElementById('holdBody').innerHTML = a.holdings.map(h => `<tr>
+        <td>${mgrLink(h.code, h.manager)}</td><td class="num">${h.pct_portfolio.toFixed(2)}%</td><td>${esc(h.recent)}</td>
+        <td class="num">${(h.shares || 0).toLocaleString()}</td><td class="num">${fmtMoney(h.value, false)}</td></tr>`).join('');
+
+    drawChart(a);
+}
+
+function drawChart(a) {
+    if (!chart) chart = echarts.init(document.getElementById('chart'));
+    const qs = a.holder_trend.map(t => t.quarter);
+    const scoreByQ = Object.fromEntries(a.quarters.map(q => [q.quarter, q.score]));
+    chart.setOption({
+        tooltip: {trigger: 'axis'},
+        legend: {data: ['持有人数', '加权情绪分(pp)']},
+        grid: {left: 45, right: 50, top: 35, bottom: 30},
+        xAxis: {type: 'category', data: qs},
+        yAxis: [{type: 'value', name: '人数', minInterval: 1}, {type: 'value', name: 'pp', splitLine: {show: false}}],
+        series: [
+            {name: '持有人数', type: 'line', data: a.holder_trend.map(t => ({
+                value: t.holders, symbol: 'circle', symbolSize: 8,
+                itemStyle: t.exact ? {color: '#2563eb'} : {color: '#fff', borderColor: '#2563eb', borderWidth: 2}})),
+             lineStyle: {color: '#2563eb', width: 2}},
+            {name: '加权情绪分(pp)', type: 'bar', yAxisIndex: 1, barMaxWidth: 26,
+             data: qs.map(q => ({value: scoreByQ[q] ?? null,
+                 itemStyle: {color: (scoreByQ[q] || 0) >= 0 ? '#16a34a' : '#dc2626', opacity: .6}}))},
+        ],
+    }, true);
+}
+window.addEventListener('resize', () => chart && chart.resize());
+
+
+// ============================================================ 总览：标签 / 大佬 / 共识股
+let MGR = null, CS = null, CS_SORT = {k: 'holders', d: -1};
+const TAB_KEY = 'si_tab';
+
+function showTab(t) {
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+    document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + t));
+    localStorage.setItem(TAB_KEY, t);
+    history.replaceState(null, '', `?tab=${t}`);
+    if (t === 'managers' && !MGR) loadManagers();
+    if (t === 'consensus' && !CS) loadConsensus();
+    if (t === 'tracked' && !window._ovLoaded) { window._ovLoaded = true; loadOverview(); }
+}
+
+async function loadManagers() {
+    const d = await api('/api/superinvestors/managers');
+    const body = document.getElementById('mgrBody');
+    if (!d.success) { body.innerHTML = `<tr><td colspan="11" class="down">${esc(d.message)}</td></tr>`; return; }
+    MGR = d.data;
+    document.getElementById('tabMgrN').textContent = MGR.items.length ? `(${MGR.items.length})` : '';
+    const per = Object.entries(MGR.periods).map(([q, n]) => `${q}: ${n} 人`).join('，');
+    document.getElementById('mgrLine').textContent = MGR.items.length
+        ? `持仓季度分布 ${per}` + (MGR.in_window ? ` ｜ ${MGR.window_quarter} 申报期进行中` : '') : '';
+    renderAlert();
+    renderManagers();
+}
+
+function renderAlert() {
+    const un = MGR.items.filter(m => m.unread);
+    const dot = document.getElementById('tabMgrNew'), box = document.getElementById('mgrAlert');
+    dot.style.display = un.length ? '' : 'none';
+    dot.textContent = un.length;
+    if (!un.length) { box.style.display = 'none'; return; }
+    const shown = un.slice(0, 8).map(m => `<a href="/us/superinvestors/m/${encodeURIComponent(m.code)}">${esc(m.short)}</a>`
+        + `<span class="hint">（${esc(m.update_note || '有更新')} · ${esc((m.updated_at || '').slice(5))}）</span>`).join('、');
+    box.innerHTML = `<span>🔔</span><div class="grow">自上次查看以来，<b>${un.length}</b> 位大佬有更新：${shown}`
+        + (un.length > 8 ? ` 等` : '') + `<div class="hint">点进大佬页即标为已读</div></div>`
+        + `<button class="btn-mini" onclick="markAllSeen()">全部标为已读</button>`;
+    box.style.display = '';
+}
+
+async function markAllSeen() {
+    const d = await api('/api/superinvestors/managers/_seen', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    if (!d.success) { alert(d.message); return; }
+    MGR.items.forEach(m => { m.unread = false; });
+    renderAlert(); renderManagers();
+}
+
+function renderManagers() {
+    const body = document.getElementById('mgrBody');
+    if (!MGR) return;
+    if (!MGR.items.length) {
+        body.innerHTML = '<tr><td colspan="11" class="hint">还没有大佬数据。点右上角「检查大佬更新」做首次全量抓取（约 5~10 分钟，后台进行）。</td></tr>';
+        return;
+    }
+    const kw = (document.getElementById('mgrSearch').value || '').trim().toLowerCase();
+    const newest = Object.keys(MGR.periods)[0];
+    const rows = MGR.items.filter(m => !kw || m.name.toLowerCase().includes(kw) || m.code.toLowerCase().includes(kw));
+    body.innerHTML = rows.map(m => `<tr class="click ${m.unread ? 'unread' : ''}" onclick="location.href='/us/superinvestors/m/${encodeURIComponent(m.code)}'">
+        <td><span class="star ${m.is_key ? 'on' : ''}" onclick="event.stopPropagation();toggleKey('${esc(m.code)}', this)">★</span></td>
+        <td><b>${esc(m.short)}</b>${m.unread ? `<span class="badge unread" title="${esc(m.update_note || '')} · ${esc(m.updated_at || '')}">新</span>` : ''}</td><td class="hint">${esc(m.firm)}</td>
+        <td>${m.period ? `<span class="badge ${m.period === newest ? 'new' : ''}">${esc(m.period)}</span>` : '<span class="muted">未抓取</span>'}</td>
+        <td class="num">${fmtMoney(m.portfolio_value, false)}</td><td class="num">${m.n_stocks ?? '-'}</td>
+        <td class="num up">${m.n_buy || ''}</td><td class="num up">${m.n_add || ''}</td>
+        <td class="num down">${m.n_reduce || ''}</td><td class="num down">${m.n_sell || ''}</td>
+        <td class="hint">${esc(m.dr_updated || '')}</td></tr>`).join('');
+}
+
+async function toggleKey(code, el) {
+    const d = await api(`/api/superinvestors/managers/${encodeURIComponent(code)}/key`, {method: 'POST'});
+    if (!d.success) { alert(d.message); return; }
+    el.classList.toggle('on', d.is_key);
+    const m = MGR && MGR.items.find(x => x.code === code);
+    if (m) m.is_key = d.is_key;
+}
+
+const CS_COLS = [
+    ['symbol', '代码'], ['name', '名称'], ['holders', '持有人数', 1], ['value', '合计市值', 1], ['max_pct', '最高占比', 1],
+    ['n_buy', '新建仓', 1], ['n_add', '增持', 1], ['n_reduce', '减持', 1], ['n_sell', '清仓', 1],
+    ['net_new', '净新进人数', 1], ['score', '加权情绪分', 1], ['key_holders', '重点大佬持有'],
+];
+
+async function loadConsensus(q) {
+    document.getElementById('csBody').innerHTML = '<tr><td class="hint">加载中…</td></tr>';
+    const d = await api('/api/superinvestors/consensus' + (q ? `?quarter=${q}` : ''));
+    if (!d.success) { document.getElementById('csBody').innerHTML = `<tr><td class="down">${esc(d.message)}</td></tr>`; return; }
+    CS = d.data;
+    document.getElementById('csQuarter').innerHTML =
+        CS.quarters.map(x => `<option ${x === CS.quarter ? 'selected' : ''}>${x}</option>`).join('');
+    document.getElementById('csLine').textContent = CS.quarter
+        ? `${CS.quarter} 已披露 ${CS.filed}/${CS.total_managers} 人 ｜ 共 ${CS.items.length} 只` : '暂无数据';
+    renderConsensus();
+}
+
+function csSort(k) {
+    const numeric = !!(CS_COLS.find(c => c[0] === k) || [])[2] || k === 'key_holders';
+    CS_SORT = CS_SORT.k === k ? {k, d: -CS_SORT.d} : {k, d: numeric ? -1 : 1};
+    renderConsensus();
+}
+
+function renderConsensus() {
+    if (!CS) return;
+    document.getElementById('csHead').innerHTML = CS_COLS.map(([k, t, n]) =>
+        `<th class="sort ${n ? 'num' : ''} ${CS_SORT.k === k ? 'cur' : ''}" onclick="csSort('${k}')">${t}${CS_SORT.k === k ? (CS_SORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('');
+    const kw = (document.getElementById('csSearch').value || '').trim().toLowerCase();
+    const actOnly = document.getElementById('csActOnly').checked;
+    const {k, d} = CS_SORT;
+    const val = r => k === 'key_holders' ? r.key_holders.length : r[k];
+    let rows = CS.items.filter(r => (!kw || r.symbol.toLowerCase().includes(kw) || (r.name || '').toLowerCase().includes(kw))
+        && (!actOnly || r.ups + r.downs > 0));
+    rows = rows.slice().sort((a, b) => {
+        const x = val(a), y = val(b);
+        if (typeof x === 'string' || typeof y === 'string') return d * String(x || '').localeCompare(String(y || ''));
+        return d * ((x ?? -1e18) - (y ?? -1e18)) || (b.holders - a.holders);
+    }).slice(0, 300);
+    const n = v => v ? v : '';
+    document.getElementById('csBody').innerHTML = rows.length ? rows.map(r => `<tr class="click" onclick="openSym('${esc(r.symbol)}')">
+        <td><b>${esc(r.symbol)}</b></td><td>${esc(r.name || '')}</td>
+        <td class="num">${r.holders || ''}</td><td class="num">${r.value ? fmtMoney(r.value, false) : ''}</td>
+        <td class="num">${r.max_pct ? r.max_pct.toFixed(2) + '%' : ''}</td>
+        <td class="num up">${n(r.n_buy)}</td><td class="num up">${n(r.n_add)}</td>
+        <td class="num down">${n(r.n_reduce)}</td><td class="num down">${n(r.n_sell)}</td>
+        <td class="num ${r.net_new > 0 ? 'up' : r.net_new < 0 ? 'down' : ''}">${r.net_new ? (r.net_new > 0 ? '+' : '') + r.net_new : ''}</td>
+        <td class="num">${r.ups + r.downs ? signed(r.score, 'pp') : ''}</td>
+        <td class="hint">${r.key_holders.map(esc).join('、')}</td></tr>`).join('')
+        : `<tr><td colspan="${CS_COLS.length}" class="hint">无匹配</td></tr>`;
+}
+
+let jobTimer = null;
+function renderJob(j) {
+    const el = document.getElementById('jobLine');
+    if (!el || !j) return;
+    const btn = document.getElementById('btnMgrSync');
+    if (j.running) {
+        el.innerHTML = `⏳ 大佬数据${esc(j.mode)}同步中：${j.done}/${j.total || '?'}${j.current ? '（' + esc(j.current) + '）' : ''}`;
+        btn.disabled = true;
+        if (!jobTimer) jobTimer = setInterval(pollJob, 3000);
+    } else {
+        btn.disabled = false;
+        el.innerHTML = (j.finished ? `上次同步 ${esc(j.finished)}：${esc(j.last_error ? '失败 ' + j.last_error : (j.last_summary || ''))} ｜ ` : '')
+            + `<a href="javascript:void(0)" onclick="mgrSync(true)">全量重抓</a>`;
+        if (jobTimer) {
+            clearInterval(jobTimer); jobTimer = null; MGR = CS = null; window._ovLoaded = false;
+            showTab(localStorage.getItem(TAB_KEY) || 'managers');
+        }
+    }
+}
+async function pollJob() {
+    const st = await api('/api/superinvestors/watch/status');
+    if (st.success) renderJob(st.data.mgr_job);
+}
+async function mgrSync(full) {
+    if (full && !confirm('全量重抓所有大佬的持仓和 3 年增减持？约 5~10 分钟，后台进行。')) return;
+    const d = await api('/api/superinvestors/managers/_sync', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({full})});
+    if (!d.success) alert(d.message);
+    pollJob();
+}
+
+loadStatus();
+if (SYM) loadDetail();
+else {
+    const t = new URLSearchParams(location.search).get('tab') || localStorage.getItem(TAB_KEY) || 'managers';
+    showTab(['managers', 'consensus', 'tracked'].includes(t) ? t : 'managers');
+    if (t !== 'managers') loadManagers();
+    pollJob();
+}
+</script>
+{% endblock %}
