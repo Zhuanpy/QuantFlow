@@ -89,6 +89,30 @@ def _to_decimal(v, default=Decimal('0')) -> Decimal:
         return default
 
 
+def _txt(v) -> str:
+    """单元格 → 去空白字符串。空单元格经 pandas(dtype=str) 读出来是 NaN（float、且为真值），
+    `v or ''` 挡不住它，直接 .strip() 会 AttributeError——导入整个 500。"""
+    if v is None:
+        return ''
+    s = str(v).strip()
+    return '' if s.lower() == 'nan' else s
+
+
+def _fill_key(stock_code, execute_time, trade_id):
+    """同一笔成交的身份键：(代码, 成交时间, 成交编号的 int32 形式)。
+
+    同花顺部分导出会把 16 位成交编号截断成 int32（0102000070640998 → -1107671706，
+    2026-12 实测三对全部吻合），同一笔成交在不同导出里编号不同，按 trade_id 去重挡不住，
+    重复导入后净持仓被算多（清仓了还显示持仓中）。两种编号都折成 int32 形式再比；
+    券商拆单的各笔 16 位编号互不相同，折完仍不同，不会被误合。
+    """
+    t = (trade_id or '').strip()
+    if t.lstrip('-').isdigit():
+        n = int(t)
+        t = str((n + 2 ** 31) % 2 ** 32 - 2 ** 31)
+    return (stock_code, execute_time, t)
+
+
 def _to_int(v, default=0) -> int:
     if v is None:
         return default
@@ -190,19 +214,20 @@ def _row_to_trade_record(row: dict, default_date: str = None) -> Optional[TradeR
 
     default_date: 'YYYY-MM-DD'，当行内没有「成交日期」列时用它补日期（当日成交场景）。
     """
-    op = (row.get('op') or '').strip()
+    op = _txt(row.get('op'))
     trade_type = _OP_TO_TYPE.get(op)
     if trade_type is None:
         return None  # 跳过理财类、未知操作
 
-    trade_no = (row.get('trade_no') or '').strip()
+    trade_no = _txt(row.get('trade_no'))
     if not trade_no:
         return None  # 没有成交编号的（理财类）跳过
 
-    stock_code = (row.get('stock_code') or '').strip().zfill(6)
-    stock_name = (row.get('stock_name') or '').strip()
+    stock_code = _txt(row.get('stock_code'))
+    stock_name = _txt(row.get('stock_name'))
     if not stock_code:
         return None
+    stock_code = stock_code.zfill(6)        # 先判空再补零：''.zfill(6) 是 '000000'，会混过判空
 
     # 日期：优先行内「成交日期」，缺失则用 default_date（当日成交无日期列）
     date_s = (str(row.get('date_s')).strip() if row.get('date_s') is not None else '')
@@ -225,9 +250,9 @@ def _row_to_trade_record(row: dict, default_date: str = None) -> Optional[TradeR
     if net_amount == 0 and total_amount != 0:
         net_amount = -total_amount if trade_type == TradeRecord.TRADE_TYPE_BUY else total_amount
     account_balance = _to_decimal(row.get('account_balance'), default=None)
-    contract_no = (row.get('contract_no') or '').strip() or None
-    market = (row.get('market') or '').strip() or None
-    remarks = (row.get('remarks') or '').strip() or None
+    contract_no = _txt(row.get('contract_no')) or None
+    market = _txt(row.get('market')) or None
+    remarks = _txt(row.get('remarks')) or None
 
     return TradeRecord(
         trade_id=trade_no,                    # 用同花顺成交编号作为业务唯一键
@@ -333,9 +358,10 @@ def _import_rows(rows: list[dict], dry_run: bool = False, default_date: str = No
 
     new_records = []
     seen_trade_ids = set()
+    seen_keys = set()
 
     for r in rows:
-        op = (r.get('op') or '').strip()
+        op = _txt(r.get('op'))
         if '理财' in op:
             stats['skipped_fund'] += 1
             continue
@@ -343,20 +369,35 @@ def _import_rows(rows: list[dict], dry_run: bool = False, default_date: str = No
         if rec is None:
             stats['skipped_invalid'] += 1
             continue
-        if rec.trade_id in seen_trade_ids:
+        key = _fill_key(rec.stock_code, rec.execute_time, rec.trade_id)
+        if rec.trade_id in seen_trade_ids or key in seen_keys:
             stats['skipped_duplicate'] += 1
             continue
         seen_trade_ids.add(rec.trade_id)
+        seen_keys.add(key)
         new_records.append(rec)
 
-    # 去除 DB 里已存在的 trade_id
+    # 去除 DB 里已存在的：trade_id 相同，或同一笔成交换了编号格式（见 _fill_key）
     if new_records:
         existing = {
             r[0] for r in db.session.query(TradeRecord.trade_id)
             .filter(TradeRecord.trade_id.in_(seen_trade_ids)).all()
         }
+        codes = {r.stock_code for r in new_records}
+        times = [r.execute_time for r in new_records if r.execute_time]
+        existing_keys = set()
+        if times:
+            existing_keys = {
+                _fill_key(c, t, tid) for c, t, tid in db.session.query(
+                    TradeRecord.stock_code, TradeRecord.execute_time, TradeRecord.trade_id)
+                .filter(TradeRecord.stock_code.in_(codes),
+                        TradeRecord.execute_time >= min(times),
+                        TradeRecord.execute_time <= max(times)).all()
+            }
         before = len(new_records)
-        new_records = [r for r in new_records if r.trade_id not in existing]
+        new_records = [r for r in new_records
+                       if r.trade_id not in existing
+                       and _fill_key(r.stock_code, r.execute_time, r.trade_id) not in existing_keys]
         stats['skipped_duplicate'] += before - len(new_records)
 
     # 预览前 3 条
