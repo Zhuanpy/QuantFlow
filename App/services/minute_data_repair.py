@@ -554,10 +554,21 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                    key=lambda d: (d.parent.name, d.name), reverse=True) if dq.exists() else []
     ZIP_COVERED_BEFORE = pd.Timestamp('2025-06-01')  # 已有数据早于此 → 视 zip 已导入，跳过
 
-    # 连一个 TDX 服务器（整批共用）。取数为空/有缺口/报错时，_tdx_recent_df 会调 _reconnect
-    # 换一台**没用过的**再取——各公共服务器的数据覆盖不一致，同一只股票这台空、那台全。
-    api, _addr = _connect_tdx()
-    _tdx_tried = {_addr} if _addr else set()
+    # TDX K 线连接（整批共用）改为**按需懒连**：缺口都在分笔窗口内的股票直接走分笔，
+    # 不碰 K 线接口（2026-11 起全挂，一探 ~5s）；只有板块码 / 缺口早于分笔窗口的才连。
+    # 取数为空/有缺口/报错时，_tdx_recent_df 会调 _reconnect 换一台**没用过的**再取。
+    api = None
+    _tdx_tried = set()
+    _api_tried = [False]
+
+    def _get_api():
+        nonlocal api
+        if api is None and not _api_tried[0]:
+            _api_tried[0] = True
+            api, _addr = _connect_tdx()
+            if _addr:
+                _tdx_tried.add(_addr)
+        return api
 
     def _reconnect():
         new_api, new_addr = _connect_tdx(exclude=_tdx_tried)
@@ -568,28 +579,28 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
             _tdx_tried.add(new_addr)
         return new_api
 
-    # 探一次市场最新交易日：本地已到该日的股票整批筛掉，不进循环
-    mkt_latest = _tdx_market_latest_date(api, codes) if api is not None else None
-    if mkt_latest is not None:
-        logger.info(f'[repair] 市场最新交易日 {mkt_latest:%Y-%m-%d}')
-    else:
-        # TDX 全挂（2026-11 起常态）：最新交易日改从交易日历取，后面走新浪兜底。
-        # 以前这里拿不到就 None，预筛把整批都当「没活干」剔掉 → 实修 0 只、一根也没下。
-        try:
-            from App.routes.data.download_data_route import get_latest_trading_date
-            _ltd, _ = get_latest_trading_date()
-            mkt_latest = pd.Timestamp(_ltd)
-            logger.info(f'[repair] TDX 不可用，按交易日历取市场最新交易日 {mkt_latest:%Y-%m-%d}，改走新浪兜底')
-        except Exception:
-            logger.exception('[repair] 交易日历取最新交易日失败')
+    # 市场最新交易日：先按交易日历（15:00 前取上一交易日，盘中不会把半天当整天补），
+    # 日历取不到才连 TDX K 线探。以前反过来先探 TDX，K 线全挂后每批白等 ~5s。
+    mkt_latest = None
+    try:
+        from App.routes.data.download_data_route import get_latest_trading_date
+        _ltd, _ = get_latest_trading_date()
+        mkt_latest = pd.Timestamp(_ltd)
+        logger.info(f'[repair] 市场最新交易日（交易日历）{mkt_latest:%Y-%m-%d}')
+    except Exception:
+        logger.exception('[repair] 交易日历取最新交易日失败，改探 TDX')
+        if _get_api() is not None:
+            mkt_latest = _tdx_market_latest_date(api, codes)
+            if mkt_latest is not None:
+                logger.info(f'[repair] 市场最新交易日（TDX）{mkt_latest:%Y-%m-%d}')
 
     # 预筛：逐只判断「到底有没有活要干」，没活的直接剔除（不计入 total、不进循环）。
     # 有活 = 缺早期历史待导 zip / 1m 落后市场最新日 / 15m 文件缺失。
-    # TDX K 线接口失效时，用分笔聚合 1m（沪深北都有，可回溯很久，口径与原 TDX 1m 一致）。
+    # 分笔聚合 1m（沪深北都有，口径与原 TDX 1m 一致）优先于 K 线：缺口在分笔窗口内的不连 K 线。
     # 分笔要做的日子 = 窗口内缺 1m / 新浪口径 / 只有 15m 补丁的日子——已到最新的股票也可能有活。
     tick_pool, tick_window, tick_todo = None, [], {}
     notrade = _load_notrade(root)
-    if api is None and mkt_latest is not None:
+    if mkt_latest is not None and any(not c.startswith('BK') for c in codes):
         try:
             from App.codes.downloads.DlTdxTick import TickPool
             tick_window = _tick_window(mkt_latest)
@@ -628,8 +639,13 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
         _state['total'] = len(todo)
         _state['skipped'] = len(skipped)
     logger.info(f'[repair] 预筛：{len(skipped)} 只已最新剔除，实修 {len(todo)} 只'
-                + (f'（市场最新 {mkt_latest:%Y-%m-%d}' + ('' if api is not None else '，TDX 不可用走新浪') + '）'
+                + (f'（市场最新 {mkt_latest:%Y-%m-%d}' + ('，分笔可用' if tick_pool is not None else '') + '）'
                    if mkt_latest is not None else '（TDX 不可用且取不到交易日历，仅本地补全）'))
+
+    def _tick_covers(code, latest):
+        """这只的 1m 缺口（latest 之后 → 市场最新）是否全在分笔窗口内，能交给 2a 分笔补。"""
+        return (tick_pool is not None and bool(tick_window) and not code.startswith('BK')
+                and latest is not None and pd.Timestamp(latest).date() >= tick_window[0])
 
     try:
         with app.app_context():
@@ -699,44 +715,46 @@ def _run(app, board_code, codes, zip_dir, tdx_days, then_trend=False, board_map=
                                     f'[repair] {code} 本地zip {zmin:%Y-%m-%d}~{zmax:%Y-%m-%d}，去重后新增 {n} 根 1m')
                                 with _lock:
                                     _state['zip_added'] += n
-                    # 2) TDX —— 本地已到市场最新交易日则跳过；否则只下 latest 之后的增量
-                    if api is not None:
-                        up_to_date = (mkt_latest is not None and latest is not None
-                                      and pd.Timestamp(latest).normalize() >= mkt_latest)
-                        if up_to_date:
-                            logger.info(
-                                f'[repair] {code} 跳过TDX：本地已最新到 {pd.Timestamp(latest):%Y-%m-%d}'
-                                f'（=市场最新 {mkt_latest:%Y-%m-%d}）')
+                    # 2) TDX K 线 —— 本地已到市场最新交易日、或缺口全在分笔窗口内则跳过；否则只下 latest 之后的增量
+                    up_to_date = (mkt_latest is not None and latest is not None
+                                  and pd.Timestamp(latest).normalize() >= mkt_latest)
+                    if up_to_date:
+                        logger.info(
+                            f'[repair] {code} 跳过TDX：本地已最新到 {pd.Timestamp(latest):%Y-%m-%d}'
+                            f'（=市场最新 {mkt_latest:%Y-%m-%d}）')
+                    elif _tick_covers(code, latest):
+                        logger.info(f'[repair] {code} 跳过TDX K线：缺口（{pd.Timestamp(latest):%Y-%m-%d} 之后）'
+                                    f'都在分笔窗口内，走分笔')
+                    elif _get_api() is not None:
+                        # 增量补齐：按该股「本地最后日期 → 市场最新交易日」的实际缺口算批次，
+                        # 只下这段增量（_tdx_recent_df 翻页翻到 latest 当天即停）。
+                        # 本地完全无数据(latest is None)或探不到市场最新日时，才全量回溯。
+                        if latest is None or mkt_latest is None:
+                            batches = fallback_batches
                         else:
-                            # 增量补齐：按该股「本地最后日期 → 市场最新交易日」的实际缺口算批次，
-                            # 只下这段增量（_tdx_recent_df 翻页翻到 latest 当天即停）。
-                            # 本地完全无数据(latest is None)或探不到市场最新日时，才全量回溯。
-                            if latest is None or mkt_latest is None:
-                                batches = fallback_batches
-                            else:
-                                gap_days = max(1, (mkt_latest.normalize()
-                                                   - pd.Timestamp(latest).normalize()).days)
-                                batches = min(60, (gap_days * 240 // 800) + 2)
-                            tdf, tdx_err, api = _tdx_recent_df(
-                                api, code, _M1_COLS, batches, since=latest,
-                                reconnect=_reconnect)
-                            if tdx_err:
-                                logger.warning(f'[repair] {code} {tdx_err}')
-                            if tdf is not None and not tdf.empty:
-                                n = _write_quarters(tdf, code, dq, _write_quarter_parquet)
-                                tdates = pd.to_datetime(tdf['date'])
-                                tmin, tmax = tdates.min(), tdates.max()
-                                latest = tmax if latest is None else max(latest, tmax)
-                                added_any = added_any or n > 0
-                                logger.info(
-                                    f'[repair] {code} TDX下载 {tmin:%Y-%m-%d}~{tmax:%Y-%m-%d}，去重后新增 {n} 根 1m'
-                                    + (f'（此前最新到 {pd.Timestamp(latest):%Y-%m-%d}）' if latest is not None else '（全量回溯）'))
-                                with _lock:
-                                    _state['tdx_added'] += n
-                            else:
-                                logger.info(
-                                    f'[repair] {code} TDX无新增，已最新到 '
-                                    + (f'{pd.Timestamp(latest):%Y-%m-%d}' if latest is not None else '（无历史）'))
+                            gap_days = max(1, (mkt_latest.normalize()
+                                               - pd.Timestamp(latest).normalize()).days)
+                            batches = min(60, (gap_days * 240 // 800) + 2)
+                        tdf, tdx_err, api = _tdx_recent_df(
+                            api, code, _M1_COLS, batches, since=latest,
+                            reconnect=_reconnect)
+                        if tdx_err:
+                            logger.warning(f'[repair] {code} {tdx_err}')
+                        if tdf is not None and not tdf.empty:
+                            n = _write_quarters(tdf, code, dq, _write_quarter_parquet)
+                            tdates = pd.to_datetime(tdf['date'])
+                            tmin, tmax = tdates.min(), tdates.max()
+                            latest = tmax if latest is None else max(latest, tmax)
+                            added_any = added_any or n > 0
+                            logger.info(
+                                f'[repair] {code} TDX下载 {tmin:%Y-%m-%d}~{tmax:%Y-%m-%d}，去重后新增 {n} 根 1m'
+                                + (f'（此前最新到 {pd.Timestamp(latest):%Y-%m-%d}）' if latest is not None else '（全量回溯）'))
+                            with _lock:
+                                _state['tdx_added'] += n
+                        else:
+                            logger.info(
+                                f'[repair] {code} TDX无新增，已最新到 '
+                                + (f'{pd.Timestamp(latest):%Y-%m-%d}' if latest is not None else '（无历史）'))
                     # 2a) TDX 分笔 → 1m：补缺失日 + 把新浪口径/15m 补丁日换成与历史一致的分笔口径
                     tick_left = []
                     tdays = tick_todo.get(code) or []

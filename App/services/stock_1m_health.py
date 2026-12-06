@@ -292,7 +292,7 @@ def _tick_fill(code: str, dq: Path, todo, last_trading: date, step) -> dict:
         step(f'缺的日子都早于分笔窗口（近 {mdr.TICK_WINDOW_DAYS} 个交易日），跳过分笔')
         return {}
     step(f'TDX 历史分笔聚合 1m：{len(days)} 个交易日…')
-    pool = TickPool(last_trading, size=mdr.TICK_POOL_SIZE)
+    pool = TickPool(last_trading, size=min(mdr.TICK_POOL_SIZE, len(days)))   # 只缺 1 天就别连 3 条
     try:
         if not pool.ok:
             step('分笔服务器不可用，跳过')
@@ -363,7 +363,11 @@ def _run(app, code: str):
             # 3) TDX：从最早缺口翻到最新，只写缺的那几天
             tdx_err = None
             tdx_earliest = None
-            if todo:
+            # 缺的日子都在分笔窗口内 → 跳过 K 线 TDX，直接走 3a 分笔（口径一致；K 线接口 2026-11 起全挂，探一次白等 ~5s）
+            tick_win = set(mdr._tick_window(pd.Timestamp(date.fromisoformat(h['last_trading_day'])))) if todo else set()
+            if todo and set(todo) <= tick_win:
+                step(f'缺的 {len(todo)} 个交易日都在分笔窗口内，跳过 TDX K 线')
+            elif todo:
                 step('连接 TDX 行情服务器…')
                 api, addr = mdr._connect_tdx()
                 tried = {addr} if addr else set()
