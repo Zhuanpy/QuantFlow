@@ -4,20 +4,18 @@
 <div class="stock-live" style="padding:1.25rem;max-width:min(1760px,96vw);margin:0 auto;">
 
   <!-- 视角导航 tabs + period 切换器 -->
-  <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:.5rem;">
-    <div style="flex:1 1 auto;min-width:0;">
-      {% include 'data/_stock_view_tabs.html' %}
-    </div>
-    <div style="margin-bottom:.6rem;display:flex;align-items:center;gap:.4rem;">
+  {% set tabs_right %}
+    <span style="display:inline-flex;align-items:center;gap:.4rem;">
       <span style="color:#6b7280;font-size:.82rem;">周期</span>
-      <select id="periodSelect" style="padding:.3rem .55rem;border:1px solid #d1d5db;border-radius:6px;font-size:.85rem;background:#fff;cursor:pointer;">
+      <select id="periodSelect" style="box-sizing:border-box;height:30px;padding:0 .55rem;border:1px solid #d1d5db;border-radius:6px;font-size:.85rem;background:#fff;cursor:pointer;">
         <option value="15m">15 分钟</option>
         <option value="30m">30 分钟</option>
         <option value="60m">60 分钟</option>
         <option value="daily">日线</option>
       </select>
-    </div>
-  </div>
+    </span>
+  {% endset %}
+  {% include 'data/_stock_view_tabs.html' %}
 
   <!-- 搜索 + 盘中状态条 -->
   <div style="display:flex;gap:.75rem;align-items:stretch;flex-wrap:wrap;margin-bottom:1rem;">
@@ -48,35 +46,7 @@
   <script> document.getElementById('stockSearch').focus(); </script>
   {% else %}
 
-  <!-- 顶部基本信息（紧凑版） -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1rem 1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:.75rem;">
-      <div style="flex:1 1 auto;min-width:260px;">
-        <h1 style="margin:0;font-size:1.35rem;">
-          <span id="stockName">—</span>
-          <span style="color:#6b7280;font-weight:400;">({{ stock_code }})</span>
-          {% if stock_code %}
-          <a id="emStockLink" href="#" target="_blank" rel="noopener"
-             title="在东方财富查看 {{ stock_code }} 个股信息"
-             style="margin-left:.5rem;font-size:.78rem;font-weight:500;color:#fff;background:#e11d48;padding:.15rem .5rem;border-radius:.35rem;text-decoration:none;vertical-align:middle;">东方财富 ↗</a>
-          {% endif %}
-        </h1>
-        <div id="overviewMeta" style="color:#6b7280;font-size:.85rem;margin-top:.2rem;">加载中…</div>
-        <div id="overviewBoards" style="display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;margin-top:.4rem;">
-          <span style="color:#6b7280;font-size:.78rem;">所属板块:</span>
-          <span style="color:#9ca3af;font-size:.82rem;">—</span>
-        </div>
-      </div>
-      <div style="display:flex;gap:1.25rem;align-items:flex-start;flex-wrap:wrap;">
-        <div><div id="overviewPriceLabel" style="color:#6b7280;font-size:.75rem;">最新收盘</div><div id="overviewPrice" style="font-size:1.35rem;font-weight:600;color:#2563eb;">—</div></div>
-        <div><div style="color:#6b7280;font-size:.75rem;">流通市值</div><div id="overviewCircCap" style="font-size:1.35rem;font-weight:600;color:#0891b2;">—</div></div>
-        <div>
-          <div style="color:#6b7280;font-size:.75rem;">交易状态</div>
-          <div id="overviewTradeBadge" style="font-size:1rem;font-weight:600;line-height:1.5;">—</div>
-        </div>
-      </div>
-    </div>
-  </div>
+  <!-- 基本信息已并入 K 线右侧报价栏（与日K查看器同款），这里不再单独一张卡 -->
 
   <!-- 焦点面板：当前趋势 + 持仓 + 计划比对 -->
   <div style="display:grid;grid-template-columns:repeat(3,minmax(280px,1fr));gap:.85rem;margin-bottom:1rem;">
@@ -116,19 +86,92 @@
   </div>
 
   <!-- 15m K线 -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">⚡ 15 分钟 K 线（含今天 live）</h2>
-      <select id="kRange" class="form-select">
-        <option value="200">最近 200 根</option>
-        <option value="500" selected>最近 500 根</option>
-        <option value="1000">最近 1000 根</option>
-        <option value="2000">最近 2000 根</option>
-      </select>
+  <!-- 工具栏 / 图例 / 右侧报价栏 与日K查看器(daily_viewer)同款；图仍用 Plotly，叠加层不变 -->
+  <div class="card lv-kcard" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:1rem;overflow:hidden;">
+    <div class="kx-toolbar">
+      <span class="lv-ktitle">⚡ K 线 <small>含今天 live</small></span>
+      <div class="kx-seg kx-seg-light" id="kRangeSeg">
+        <button data-n="200">200根</button>
+        <button data-n="500">500根</button>
+        <button data-n="1000">1000根</button>
+        <button data-n="2000">2000根</button>
+      </div>
+      <div class="kx-ind">
+        <span class="kx-ind-label">主图</span>
+        <button class="kx-chip" data-ov="MA">MA</button>
+        <button class="kx-chip" data-ov="SEG" title="波段背景色块">波段</button>
+        <button class="kx-chip" data-ov="VAL" title="分析报告的合理价 / 安全边际价">估值</button>
+        <button class="kx-chip" data-ov="FC" title="预估路径 / 已保存的预估">预估</button>
+      </div>
+      <span class="kx-note" id="kSummary15m"></span>
     </div>
-    <div id="kChart15m" style="width:100%;height:780px;">加载中…</div>
-    <div id="kSummary15m" style="font-size:.85rem;color:#6b7280;margin-top:.25rem;"></div>
+    <div class="kx-body">
+      <div class="kx-chart-wrap">
+        <div id="kChart15m" style="width:100%;height:860px;">加载中…</div>
+        <div class="kx-legend" id="lvLegMain" style="top:4px;"></div>
+      </div>
+      <aside class="kx-quote" id="lvQuote">
+        <div class="q-name"><span id="stockName">—</span><small>{{ stock_code }}</small>
+          <a id="emStockLink" href="#" target="_blank" rel="noopener" class="q-em"
+             title="在东方财富查看 {{ stock_code }} 个股信息">东方财富 ↗</a></div>
+        <div id="lvQuoteBody"><div class="q-loading">加载中…</div></div>
+        <div class="q-sec">交易状态</div>
+        <div id="overviewTradeBadge">—</div>
+        <div class="q-sec">所属板块</div>
+        <div id="overviewBoards" class="q-boards"><span class="q-muted">—</span></div>
+        <div id="overviewMeta" class="q-muted" style="margin-top:.6rem;"></div>
+      </aside>
+    </div>
   </div>
+  <style>
+    /* ===== 与 daily_viewer.html 的 K 线视图同一套样式（kx-* / q-*），按需拷来 ===== */
+    .lv-kcard { --lv-primary:#2563eb; }
+    .lv-ktitle { font-weight:700; font-size:.9rem; color:#0f172a; }
+    .lv-ktitle small { font-weight:400; color:#94a3b8; font-size:.72rem; margin-left:.25rem; }
+    .kx-toolbar { display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; padding:.45rem .8rem; border-bottom:1px solid #eef2f7; background:#fafbfc; }
+    .kx-seg { display:flex; gap:2px; background:#e8edf3; border-radius:.35rem; padding:2px; }
+    .kx-seg button { border:none; background:transparent; padding:.22rem .65rem; border-radius:.25rem; font-size:.78rem; color:#475569; cursor:pointer; }
+    .kx-seg button:hover { background:rgba(255,255,255,.7); }
+    .kx-seg-light { background:transparent; }
+    .kx-seg-light button.active { background:#e0eaff; color:var(--lv-primary); font-weight:700; }
+    .kx-ind { display:flex; align-items:center; gap:.3rem; }
+    .kx-ind-label { font-size:.72rem; color:#94a3b8; margin-left:.35rem; }
+    .kx-chip { border:1px solid #dbe3ec; background:#fff; color:#64748b; border-radius:.3rem; padding:.15rem .5rem; font-size:.72rem; cursor:pointer; font-weight:600; }
+    .kx-chip.on { border-color:var(--lv-primary); color:var(--lv-primary); background:#eff5ff; }
+    .kx-note { margin-left:auto; font-size:.72rem; color:#94a3b8; }
+    .kx-body { display:grid; grid-template-columns:minmax(0,1fr) 300px; position:relative; }
+    .kx-chart-wrap { position:relative; min-width:0; border-right:1px solid #eef2f7; }
+    .kx-legend { position:absolute; left:64px; right:40px; z-index:5; pointer-events:none; font-size:.72rem; line-height:1.5;
+                 white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; color:#64748b; }
+    .kx-legend b { font-weight:700; color:#334155; margin-right:.35rem; }
+    .kx-legend span { margin-right:.7rem; }
+    .kx-quote { padding:.8rem .9rem 1rem; font-size:.8rem; font-variant-numeric:tabular-nums; }
+    .q-loading { color:#94a3b8; padding:2rem 0; text-align:center; }
+    .q-name { font-size:1rem; font-weight:700; color:#0f172a; display:flex; align-items:baseline; gap:.35rem; }
+    .q-name small { font-weight:500; color:#64748b; font-size:.8rem; }
+    .q-em { margin-left:auto; font-size:.7rem; font-weight:500; color:#fff; background:#e11d48; padding:.1rem .45rem; border-radius:.3rem; text-decoration:none; }
+    .q-price { font-size:1.9rem; font-weight:700; line-height:1.2; margin-top:.15rem; }
+    .q-price small { font-size:.9rem; font-weight:600; margin-left:.4rem; }
+    .q-date { font-size:.72rem; color:#94a3b8; margin-bottom:.6rem; }
+    .q-grid { display:grid; grid-template-columns:1fr 1fr; column-gap:.9rem; row-gap:.28rem; }
+    .q-grid div { display:flex; justify-content:space-between; gap:.4rem; }
+    .q-grid span:first-child { color:#64748b; }
+    .q-grid span:last-child { font-weight:600; color:#1e293b; }
+    .q-grid-1 { grid-template-columns:1fr; }
+    .q-grid .q-muted { font-weight:400; margin-left:.3rem; }
+    .q-sec { margin:.85rem 0 .4rem; padding-top:.6rem; border-top:1px solid #eef2f7; font-size:.78rem; font-weight:700; color:#334155; display:flex; justify-content:space-between; }
+    .q-sec small { font-weight:400; color:#94a3b8; }
+    .q-muted { color:#94a3b8; font-size:.75rem; }
+    .q-val-badge { display:inline-block; padding:.1rem .5rem; border-radius:9999px; font-size:.74rem; font-weight:700; }
+    .q-boards { display:flex; flex-wrap:wrap; gap:.3rem; }
+    .q-boards a { background:#eef2ff; color:#3730a3; padding:.12rem .5rem; border-radius:9999px; font-size:.74rem; text-decoration:none; border:1px solid #c7d2fe; }
+    .q-boards a:hover { background:#c7d2fe; }
+    .q-links { margin-top:.5rem; display:flex; flex-direction:column; gap:.35rem; }
+    .q-links a { color:var(--lv-primary); text-decoration:none; font-size:.78rem; }
+    .c-up { color:#e5383b !important; }
+    .c-dn { color:#16a34a !important; }
+    @media (max-width:1100px) { .kx-body { grid-template-columns:1fr; } .kx-chart-wrap { border-right:none; border-bottom:1px solid #eef2f7; } }
+  </style>
 
   <!-- 底部：正态分布 —— 当前周期所处位置（振幅最重要，放第一位） -->
   <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
@@ -327,29 +370,15 @@ async function loadOverview() {
   if (!j.success) { document.getElementById('overviewMeta').innerText = j.message || '加载失败'; return; }
   const d = j.data;
   document.getElementById('stockName').innerText = d.name || '—';
-  document.getElementById('overviewCircCap').innerText = d.circ_cap != null ? (d.circ_cap / 1e8).toFixed(1) + ' 亿' : '—';
 
-  // ---- 所属板块 chips（点击跳板块趋势页，与 stock_view 同款）----
+  // ---- 所属板块 chips（点击跳板块趋势页）----
   const boardsEl = document.getElementById('overviewBoards');
   if (boardsEl) {
     const boards = d.boards || [];
-    const label = '<span style="color:#6b7280;font-size:.78rem;">所属板块:</span>';
-    if (boards.length) {
-      boardsEl.innerHTML = label + boards.map(b => {
-        const t = b.as_of ? `归属日期 ${b.as_of} · 点击查看板块趋势` : '点击查看板块趋势';
-        return `<a href="/board_data/board?code=${b.board_code}" target="_blank"
-                  title="${t}"
-                  style="background:#eef2ff;color:#3730a3;padding:.18rem .55rem;border-radius:9999px;
-                         font-size:.8rem;text-decoration:none;border:1px solid #c7d2fe;transition:background .15s;"
-                  onmouseover="this.style.background='#c7d2fe'"
-                  onmouseout="this.style.background='#eef2ff'">
-                  ${b.board_name}
-                  <span style="color:#6366f1;font-family:monospace;font-size:.72rem;">${b.board_code}</span>
-                </a>`;
-      }).join('');
-    } else {
-      boardsEl.innerHTML = label + '<span style="color:#9ca3af;font-size:.82rem;">暂无板块归属数据</span>';
-    }
+    boardsEl.innerHTML = boards.length
+      ? boards.map(b => `<a href="/board_data/board?code=${b.board_code}" target="_blank"
+                            title="${b.board_code}${b.as_of ? ' · 归属日期 ' + b.as_of : ''} · 点击查看板块趋势">${b.board_name}</a>`).join('')
+      : '<span class="q-muted">暂无板块归属数据</span>';
   }
 
   // 交易状态 badge
@@ -366,16 +395,125 @@ async function loadOverview() {
 // 顶部「最新收盘/最新价 + 日期」统一渲染：盘中有 live K 线时优先显示实时价与其时间戳，
 // 否则回退到日线收盘价与日期，避免停留在昨天收盘。
 function refreshOverviewHeader() {
-  const live = LATEST_LIVE_CLOSE;
-  const price = live != null ? live : LATEST_DAILY_CLOSE;
-  const date = (live != null && LATEST_LIVE_DATE) ? LATEST_LIVE_DATE.slice(0, 16)
-                                                   : LATEST_DAILY_DATE;
-  const priceEl = document.getElementById('overviewPrice');
-  if (priceEl) priceEl.innerText = price != null ? price.toFixed(2) : '—';
-  const labelEl = document.getElementById('overviewPriceLabel');
-  if (labelEl) labelEl.innerText = (live != null && HAS_LIVE_BARS) ? '最新价（盘中）' : '最新收盘';
   const metaEl = document.getElementById('overviewMeta');
-  if (metaEl) metaEl.innerText = `${CLASSIFICATION || '—'}${date ? ' · ' + date : ''}`;
+  if (metaEl) metaEl.innerText = CLASSIFICATION ? `分类：${CLASSIFICATION}` : '';
+  renderLiveQuote();
+}
+
+// ---------- 右侧报价栏（与日K查看器同款，数据也取它的 quote 接口） ----------
+// 日K只到最近一个收盘日；盘中（15m 里有比日K更新的那天）用当天的 15m 合成今日行情。
+let QUOTE = null;
+const qF = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '—' : Number(v).toFixed(d);
+const qSign = v => (v > 0 ? '+' : '') + qF(v);
+const qCls = (v, base) => (v == null || base == null || v === base) ? '' : (v > base ? 'c-up' : 'c-dn');
+function qVol(shares) {            // 个股成交量存「股」→ 手 / 万手 / 亿手
+  if (shares === null || shares === undefined) return '—';
+  const h = shares / 100;
+  if (Math.abs(h) >= 1e8) return (h / 1e8).toFixed(2) + '亿手';
+  if (Math.abs(h) >= 1e4) return (h / 1e4).toFixed(2) + '万手';
+  return Math.round(h) + '手';
+}
+function qMoney(v) {
+  if (v === null || v === undefined) return '—';
+  if (Math.abs(v) >= 1e8) return (v / 1e8).toFixed(2) + '亿';
+  if (Math.abs(v) >= 1e4) return (v / 1e4).toFixed(2) + '万';
+  return Math.round(v) + '';
+}
+
+async function loadQuote() {
+  try {
+    const q = await fetch(`/api/daily_viewer/stock/${CODE}/quote`).then(r => r.json());
+    QUOTE = q && !q.error ? q : { error: (q && q.error) || '报价加载失败' };
+  } catch (e) { QUOTE = { error: '报价加载失败' }; }
+  renderLiveQuote();
+}
+
+// 15m 里比日K更新的那一天（盘中/收盘后日K还没入库）的 bar；没有就空
+function liveDayBars() {
+  if (!KLINE || !QUOTE || QUOTE.error || PERIOD === 'daily') return [];
+  const data = KLINE.data || [];
+  if (!data.length) return [];
+  const day = String(data[data.length - 1].date).slice(0, 10);
+  if (day <= QUOTE.date) return [];
+  return data.filter(r => String(r.date).slice(0, 10) === day);
+}
+
+function renderLiveQuote() {
+  const el = document.getElementById('lvQuoteBody');
+  if (!el) return;
+  const q = QUOTE;
+  if (!q) return;
+  if (q.error) { el.innerHTML = `<div class="q-loading">${q.error}</div>`; return; }
+  let v = { ...q }, src = `${q.date} 收盘 · 日K · 不复权`, est = false;
+  const bars = liveDayBars();
+  if (bars.length) {
+    // 今日：昨收 = 日K最新收盘；开高低收量由当天 15m 合成。成交额 15m 没有，按每根典型价估算。
+    const pc = q.close, last = bars[bars.length - 1];
+    const hi = Math.max(...bars.map(b => b.high)), lo = Math.min(...bars.map(b => b.low));
+    const vol = bars.reduce((s, b) => s + (b.volume || 0), 0);
+    const money = bars.reduce((s, b) => s + (b.volume || 0) * (b.high + b.low + b.close) / 3, 0);
+    const lp = (q.limit_up && q.prev_close) ? Math.round((q.limit_up / q.prev_close - 1) * 100) / 100 : null;
+    const fs = q.fund && q.fund.float_shares;
+    v = { ...q, prev_close: pc, open: bars[0].open, high: hi, low: lo, close: last.close,
+          change: last.close - pc, change_pct: (last.close - pc) / pc * 100,
+          amplitude: (hi - lo) / pc * 100, volume: vol, money,
+          avg_price: vol > 0 ? money / vol : null,
+          vol_ratio: null, turnover: fs ? vol / fs * 100 : q.turnover,
+          limit_up: lp ? Math.round(pc * (1 + lp) * 100) / 100 : null,
+          limit_down: lp ? Math.round(pc * (1 - lp) * 100) / 100 : null,
+          high_52w: Math.max(q.high_52w, hi), low_52w: Math.min(q.low_52w, lo) };
+    src = `${String(last.date).slice(0, 16)} ${HAS_LIVE_BARS ? '盘中' : ''} · 由当天 ${PERIOD} 合成`;
+    est = true;
+  }
+  const pc = v.prev_close;
+  const cell = (k, val, c = '') => `<div><span>${k}</span><span class="${c}">${val}</span></div>`;
+  let h = `<div class="q-price ${qCls(v.close, pc)}">${qF(v.close)}<small>${v.change == null ? '' : qSign(v.change)} ${v.change_pct == null ? '' : qSign(v.change_pct) + '%'}</small></div>
+    <div class="q-date">${src}</div>
+    <div class="q-grid">`
+    + cell('最高', qF(v.high), qCls(v.high, pc)) + cell('今开', qF(v.open), qCls(v.open, pc))
+    + cell('最低', qF(v.low), qCls(v.low, pc)) + cell('昨收', qF(pc))
+    + cell('成交量', qVol(v.volume)) + cell('成交额', (est ? '≈' : '') + qMoney(v.money))
+    + cell('振幅', v.amplitude == null ? '—' : qF(v.amplitude) + '%') + cell('量比', qF(v.vol_ratio))
+    + cell('换手率', v.turnover == null ? '—' : qF(v.turnover) + '%') + cell('均价', (est ? '≈' : '') + qF(v.avg_price))
+    + (v.limit_up ? cell('涨停价', qF(v.limit_up), 'c-up') + cell('跌停价', qF(v.limit_down), 'c-dn') : '')
+    + cell('52周高', qF(v.high_52w)) + cell('52周低', qF(v.low_52w))
+    + '</div>';
+  if (q.fund) {
+    const f = q.fund, px = v.close;
+    h += `<div class="q-sec">股本估值 <small>股本快照 ${f.quote_date || '—'}</small></div><div class="q-grid">`
+      + cell('总市值', qMoney(f.total_shares ? px * f.total_shares : f.total_mv))
+      + cell('流通值', qMoney(f.float_shares ? px * f.float_shares : f.float_mv))
+      + cell('PE(TTM)', qF(f.pe_ttm)) + cell('PE(静)', qF(f.pe_static))
+      + cell('市净率', qF(f.pb)) + '<div></div></div>';
+  }
+  h += renderQuoteValuation(v.close);
+  el.innerHTML = h;
+}
+
+// 报价栏里的估值小结：最新一份分析报告（与 K 线上的估值线同源 VALUATION）
+function renderQuoteValuation(price) {
+  const v = VALUATION;
+  let h = `<div class="q-sec">估值 <small>${v ? '报告 ' + (v.as_of_date || '—') : 'Claude 分析'}</small></div>`;
+  if (!v) return h + `<div class="q-muted">还没有分析报告</div>`;
+  let st = null;
+  if (price != null) {
+    if (v.buy_below && price <= v.buy_below) st = { t: '低于安全边际价', c: '#15803d', bg: '#dcfce7' };
+    else if (v.fair_low && price < v.fair_low) st = { t: '低估', c: '#15803d', bg: '#ecfdf5' };
+    else if (!v.fair_high || price <= v.fair_high) st = { t: '合理区间', c: '#475569', bg: '#f1f5f9' };
+    else st = { t: '高估', c: '#b91c1c', bg: '#fef2f2' };
+  }
+  const dist = (p) => (p && price) ? ` <span class="q-muted">${qSign((p - price) / price * 100)}%</span>` : '';
+  const cell = (k, val) => `<div><span>${k}</span><span>${val}</span></div>`;
+  h += (st ? `<div style="margin-bottom:.4rem;"><span class="q-val-badge" style="color:${st.c};background:${st.bg}">${st.t}</span>`
+             + (v.verdict_label ? ` <span class="q-muted">报告结论：${v.verdict_label}</span>` : '') + '</div>' : '')
+    + '<div class="q-grid q-grid-1">'
+    + cell('合理价', qF(v.fair_mid) + dist(v.fair_mid))
+    + cell('合理区间', `${qF(v.fair_low)} ~ ${qF(v.fair_high)}`)
+    + cell('安全边际价', qF(v.buy_below) + dist(v.buy_below))
+    + cell('要求安全边际', v.mos_required != null ? Math.round(v.mos_required * 100) + '%' : '—')
+    + '</div>'
+    + `<div class="q-links"><a href="/stock/reports?code=${encodeURIComponent(CODE)}">看完整分析报告 →</a></div>`;
+  return h;
 }
 
 // 持仓/计划面板的"现价"：盘中优先用 live K 线最新一根的 close，没有时回退日线收盘
@@ -619,8 +757,7 @@ async function saveSlTp() {
 
 // ---------- 15m K线（与 stock_view 同款，URL 自带 mode=live） ----------
 async function load15m() {
-  const limit = document.getElementById('kRange').value;
-  const j = await fetchJson(withMode(`${API}/15m?limit=${limit}`));
+  const j = await fetchJson(withMode(`${API}/15m?limit=${K_LIMIT}`));
   if (!j.success) { document.getElementById('kChart15m').innerText = j.message || '加载失败'; return; }
   if (typeof Plotly === 'undefined') {
     document.getElementById('kChart15m').innerText = 'Plotly 未加载';
@@ -631,8 +768,8 @@ async function load15m() {
   const up = segs.filter(s => s.direction > 0).length;
   const dn = segs.filter(s => s.direction < 0).length;
   document.getElementById('kSummary15m').innerHTML =
-    `共 ${j.count} 根（含今天 live <b>${j.live_bars || 0}</b> 根），${j.first_date} → ${j.last_date}` +
-    (segs.length ? `&nbsp;|&nbsp;波段 <span style="color:#dc2626;font-weight:600;">■ 涨 ${up}</span> / <span style="color:#16a34a;font-weight:600;">■ 跌 ${dn}</span>` : '');
+    `${j.count} 根（今天 live ${j.live_bars || 0}）· ${String(j.first_date).slice(0, 10)} → ${String(j.last_date).slice(0, 16)}` +
+    (segs.length ? ` · 波段 <span class="c-up">涨 ${up}</span> / <span class="c-dn">跌 ${dn}</span>` : '');
 
   renderTrendPanel(j.current_trend);
   CURRENT_TREND = j.current_trend;          // 供右侧预估面板用
@@ -709,6 +846,7 @@ async function load15m() {
   // 数据与叠加层（成交标注/竖线）存起来，预估变化时可不重新拉数据直接重绘
   KLINE = { data, segs, j, x, tradeTraces, tradeShapes, yRange };
   drawKline();
+  renderLiveQuote();   // 报价栏的盘中行情由当天 15m 合成，K 线到手后再刷
 }
 
 // 用 KLINE 缓存重绘 15m 图（含淡灰预估路径）。预估分位变化时只调它，不重新 fetch。
@@ -716,26 +854,15 @@ function drawKline() {
   if (!KLINE || typeof Plotly === 'undefined') return;
   const { data, segs, j, x, tradeTraces, tradeShapes } = KLINE;
   let yRange = KLINE.yRange ? KLINE.yRange.slice() : null;
-  const sname = data.map(r => r.signal_name || '—');
-  // 悬浮框要显示的每根涨跌幅（相对前一根收盘）
-  const chgPct = data.map((r, i) => {
-    const pc = i > 0 ? data[i - 1].close : null;
-    return (pc && r.close != null) ? (r.close - pc) / pc * 100 : null;
-  });
-  // 悬浮框里 K 线那一行的附加文案。
-  // 注意：Plotly 的 candlestick **不支持 hovertemplate**（少数几个不支持的 trace 之一），
-  // 只能走 text/hovertext 通道，所以把涨跌幅和波段名拼成字符串塞进去。
-  const kText = data.map((r, i) => {
-    const c = chgPct[i];
-    const cs = (c == null) ? '—' : (c > 0 ? '+' : '') + c.toFixed(2) + '%';
-    return `${sname[i]}　涨跌 ${cs}`;
-  });
+  // 配色与日K查看器一致（KX_UP / KX_DN / KX_C）
+  const UP = '#e5383b', DN = '#16a34a', MA_C = ['#f59e0b', '#ec4899', '#8b5cf6'];
+  const AX = { gridcolor:'#f1f5f9', linecolor:'#e2e8f0', zeroline:false, tickfont:{size:10, color:'#94a3b8'} };
 
-  // 波段背景色块
-  const shapes = segs.map(s => ({
+  // 波段背景色块（主图「波段」开关）
+  const shapes = !LV_OV.SEG ? [] : segs.map(s => ({
     type:'rect', xref:'x', yref:'paper',
     x0: s.start_idx - 0.5, x1: s.end_idx + 0.5, y0: 0.48, y1: 1.0,
-    fillcolor: s.direction > 0 ? 'rgba(220,38,38,0.10)' : 'rgba(22,163,74,0.10)',
+    fillcolor: s.direction > 0 ? 'rgba(229,56,59,0.07)' : 'rgba(22,163,74,0.07)',
     line:{width:0}, layer:'below',
   }));
   // 今天 live 段竖线
@@ -743,11 +870,12 @@ function drawKline() {
     const liveStartIdx = data.length - j.live_bars;
     shapes.push({ type:'line', xref:'x', yref:'paper',
       x0: liveStartIdx - 0.5, x1: liveStartIdx - 0.5, y0:0, y1:1,
-      line:{color:'#ea580c', width:1.5, dash:'dash'}, layer:'above' });
+      line:{color:'#ea580c', width:1.2, dash:'dash'}, layer:'above' });
   }
 
   const dif = data.map(r => r.dif), dea = data.map(r => r.dea), macd = data.map(r => r.macd);
-  const macdColors = macd.map(v => v == null ? '#cbd5e1' : (v >= 0 ? '#dc2626' : '#16a34a'));
+  const macdColors = macd.map(v => v == null ? '#cbd5e1' : (v >= 0 ? UP : DN));
+  const volColors = data.map(r => r.close >= r.open ? UP : DN);
   const emaShort = data.map(r => r.ema_short), emaMid = data.map(r => r.ema_mid), emaLong = data.map(r => r.ema_long);
 
   // 压缩底部时间刻度：完整日期时间仍用于分类/悬浮，刻度只显示精简的「MM-DD HH:MM」
@@ -755,65 +883,186 @@ function drawKline() {
   const _tickvals = [], _ticktext = [];
   x.forEach((v, i) => { if (i % _tickEvery === 0) { _tickvals.push(v); _ticktext.push((v || '').slice(5, 16)); } });
 
-  // 预估虚拟路径（淡灰，区别于真实 K 线）
-  const proj = buildProjection(data);
-  let projTraces = [];
-  if (proj) {
-    projTraces = proj.traces;
-    if (yRange) yRange = [Math.min(yRange[0], proj.yLo), Math.max(yRange[1], proj.yHi)];
+  // 预估三件套（主图「预估」开关）：淡灰预估路径 / 已保存预估的连线 / 预估点
+  let projTraces = [], fcp = null, fcm = null;
+  if (LV_OV.FC) {
+    const proj = buildProjection(data);
+    if (proj) {
+      projTraces = proj.traces;
+      if (yRange) yRange = [Math.min(yRange[0], proj.yLo), Math.max(yRange[1], proj.yHi)];
+    }
+    fcp = buildForecastTraces(data, x);
+    if (fcp) {
+      if (yRange) yRange = [Math.min(yRange[0], fcp.yLo), Math.max(yRange[1], fcp.yHi)];
+      shapes.push(...(fcp.shapes || []));
+    }
+    fcm = buildForecastMarks(data, x, yRange);
+    if (fcm) {
+      if (yRange) yRange = [Math.min(yRange[0], fcm.yLo), Math.max(yRange[1], fcm.yHi)];
+      shapes.push(...(fcm.shapes || []));
+    }
   }
 
-  // 已保存的预估点：起点→目标的连线，横向跨度=预估周期长度，纵向跨度=预估价格振幅
-  const fcp = buildForecastTraces(data, x);
-  if (fcp) {
-    if (yRange) yRange = [Math.min(yRange[0], fcp.yLo), Math.max(yRange[1], fcp.yHi)];
-    shapes.push(...(fcp.shapes || []));
-  }
+  // 分析报告估值线（主图「估值」开关；不参与 yRange，区间外的贴边标注）
+  const vm = LV_OV.VAL ? buildValuationMarks(data, yRange) : null;
+  if (vm) shapes.push(...vm.shapes);
 
-  // 预估点（下判断的那一刻）—— 与买卖点同款标注；结案的也画，只是淡一档
-  const fcm = buildForecastMarks(data, x, yRange);
-  if (fcm) {
-    if (yRange) yRange = [Math.min(yRange[0], fcm.yLo), Math.max(yRange[1], fcm.yHi)];
-    shapes.push(...(fcm.shapes || []));
-  }
+  // K 线 / 均线 / 量 / MACD 的数值都显示在左上图例里（lvUpdateLegend），这些 trace 不弹悬浮框；
+  // 买卖点、预估这些标注仍保留各自的悬浮说明。
+  const quiet = { hoverinfo:'none', showlegend:false };
+  const maTraces = !LV_OV.MA ? [] : [emaShort, emaMid, emaLong].map((y, k) => ({
+    type:'scatter', mode:'lines', x, y, name:['MA12', 'MA20', 'MA30'][k], xaxis:'x', yaxis:'y',
+    line:{color:MA_C[k], width:1}, connectgaps:false, ...quiet }));
 
-  Plotly.newPlot('kChart15m', [
+  const gd = document.getElementById('kChart15m');
+  if (!gd._fullLayout) gd.textContent = '';   // 去掉「加载中…」占位，否则会挤在图例前面
+  Plotly.newPlot(gd, [
     {type:'candlestick', x, open:data.map(r=>r.open), close:data.map(r=>r.close),
-     high:data.map(r=>r.high), low:data.map(r=>r.low), name:'K线', xaxis:'x', yaxis:'y',
-     text:kText, hovertext:kText, showlegend:false,
-     increasing:{line:{color:'#dc2626'}}, decreasing:{line:{color:'#16a34a'}}},
-    {type:'scatter', mode:'lines', x, y:emaShort, name:'MA12', xaxis:'x', yaxis:'y',
-     line:{color:'#9333ea', width:1.1}, connectgaps:false, hovertemplate:'MA12 %{y:.2f}<extra></extra>'},
-    {type:'scatter', mode:'lines', x, y:emaMid, name:'MA20', xaxis:'x', yaxis:'y',
-     line:{color:'#0891b2', width:1.1}, connectgaps:false, hovertemplate:'MA20 %{y:.2f}<extra></extra>'},
-    {type:'scatter', mode:'lines', x, y:emaLong, name:'MA30', xaxis:'x', yaxis:'y',
-     line:{color:'#475569', width:1.1}, connectgaps:false, hovertemplate:'MA30 %{y:.2f}<extra></extra>'},
-    {type:'bar', x, y:data.map(r=>r.volume), name:'量', xaxis:'x', yaxis:'y2', marker:{color:'#94a3b8'},
-     showlegend:false, hovertemplate:'%{y:,.0f}<extra>成交量</extra>'},
-    {type:'bar', x, y:macd, name:'MACD', xaxis:'x', yaxis:'y3', marker:{color:macdColors}, showlegend:false, hovertemplate:'MACD %{y:.3f}<extra></extra>'},
-    {type:'scatter', mode:'lines', x, y:dif, name:'DIF', xaxis:'x', yaxis:'y3', line:{color:'#2563eb', width:1.2}, connectgaps:false, hovertemplate:'DIF %{y:.3f}<extra></extra>'},
-    {type:'scatter', mode:'lines', x, y:dea, name:'DEA', xaxis:'x', yaxis:'y3', line:{color:'#f59e0b', width:1.2}, connectgaps:false, hovertemplate:'DEA %{y:.3f}<extra></extra>'},
+     high:data.map(r=>r.high), low:data.map(r=>r.low), name:'K线', xaxis:'x', yaxis:'y', ...quiet,
+     increasing:{line:{color:UP, width:1}, fillcolor:UP}, decreasing:{line:{color:DN, width:1}, fillcolor:DN}},
+    ...maTraces,
+    {type:'bar', x, y:data.map(r=>r.volume == null ? null : r.volume / 1e6), name:'量', xaxis:'x', yaxis:'y2',   // 股 → 万手
+     marker:{color:volColors, opacity:.75}, ...quiet},
+    {type:'bar', x, y:macd, name:'MACD', xaxis:'x', yaxis:'y3', marker:{color:macdColors}, ...quiet},
+    {type:'scatter', mode:'lines', x, y:dif, name:'DIF', xaxis:'x', yaxis:'y3', line:{color:'#2563eb', width:1}, connectgaps:false, ...quiet},
+    {type:'scatter', mode:'lines', x, y:dea, name:'DEA', xaxis:'x', yaxis:'y3', line:{color:'#f59e0b', width:1}, connectgaps:false, ...quiet},
     ...tradeTraces,
     ...projTraces,
     ...(fcp ? fcp.traces : []),
     ...(fcm ? fcm.traces : [])
   ], {
-    margin:{t:10,r:30,l:60,b:18},
-    // 鼠标在该列任意高度都弹同一个框，框头就是这根K线的完整时间
-    hovermode:'x unified',
-    hoverlabel:{bgcolor:'rgba(255,255,255,0.96)', bordercolor:'#d1d5db',
-                font:{size:11, color:'#111827'}, align:'left'},
-    xaxis:{rangeslider:{visible:true, thickness:0.03, bgcolor:'#fff7ed', bordercolor:'#fed7aa', borderwidth:1},
-           type:'category', tickangle:-45, tickvals:_tickvals, ticktext:_ticktext, tickfont:{size:10},
+    margin:{t:40,r:12,l:56,b:18},
+    paper_bgcolor:'#fff', plot_bgcolor:'#fff',
+    font:{family:'inherit', size:11, color:'#475569'},
+    hovermode:'x',
+    hoverlabel:{bgcolor:'rgba(255,255,255,0.96)', bordercolor:'#e2e8f0',
+                font:{size:11, color:'#0f172a'}, align:'left'},
+    xaxis:{...AX, rangeslider:{visible:true, thickness:0.14, bgcolor:'#f8fafc', bordercolor:'#e2e8f0', borderwidth:1},
+           type:'category', tickangle:0, tickvals:_tickvals, ticktext:_ticktext, showgrid:false,
            showspikes:true, spikemode:'across', spikesnap:'cursor',
            spikethickness:1, spikedash:'dot', spikecolor:'#94a3b8'},
-    yaxis:{domain:[0.48,1.0], title:'价格', ...(yRange?{range:yRange,autorange:false}:{autorange:true})},
-    yaxis2:{domain:[0.30,0.46], title:'量'},
-    yaxis3:{domain:[0.0,0.28], title:'MACD', zeroline:true, zerolinecolor:'#9ca3af', zerolinewidth:1},
-    showlegend:true,
-    legend:{orientation:'h', y:1.02, x:0},
+    yaxis:{...AX, domain:[0.48,1.0], side:'left', ...(yRange?{range:yRange,autorange:false}:{autorange:true}),
+           showspikes:true, spikemode:'across', spikesnap:'cursor', spikethickness:1, spikedash:'dot', spikecolor:'#94a3b8'},
+    yaxis2:{...AX, domain:[0.30,0.46], ticksuffix:'万手', nticks:4},
+    yaxis3:{...AX, domain:[0.0,0.28], zeroline:true, zerolinecolor:'#e2e8f0', zerolinewidth:1},
+    showlegend:false,
     shapes: shapes.concat(tradeShapes),
-  }, {responsive:true});
+    annotations: vm ? vm.annotations : [],
+  }, {responsive:true, displaylogo:false});
+
+  // 悬停哪根，左上图例就显示哪根；移出图恢复最后一根
+  const idx = new Map(x.map((v, i) => [v, i]));
+  if (gd.removeAllListeners) { gd.removeAllListeners('plotly_hover'); gd.removeAllListeners('plotly_unhover'); }
+  gd.on('plotly_hover', ev => {
+    const p = ev && ev.points && ev.points[0];
+    const i = p ? idx.get(p.x) : undefined;
+    if (i !== undefined) lvUpdateLegend(i);
+  });
+  gd.on('plotly_unhover', () => lvUpdateLegend(null));
+  lvUpdateLegend(null);
+}
+
+// ===== 分析报告估值线：最新一份报告的合理价(fair_mid) + 安全边际价(buy_below) =====
+// 不撑开 y 轴（离现价常 15%~40%，撑开后 15m K 线会被压成一条）：
+// 落在可视价格区间内 → 画水平虚线；在区间外 → 贴上/下边缘标「↑/↓ 名称 价格（距现价%）」。
+let VALUATION = null;   // {fair_mid, buy_below, mos_required, as_of_date}
+
+async function loadValuation() {
+  try {
+    const r = await fetch(`${API}/reports`).then(x => x.json());
+    const reps = (r.success && r.data && r.data.reports) || [];
+    VALUATION = reps.find(v => v.fair_mid != null || v.buy_below != null) || null;   // 已按 as_of_date 倒序
+  } catch (e) { VALUATION = null; }
+  drawKline();
+  renderLiveQuote();
+}
+
+// ---------- 工具栏：根数 + 主图叠加开关（记在 localStorage，和日K查看器一样记住上次的选择） ----------
+let K_LIMIT = +(localStorage.getItem('lv_klimit') || 500);
+const LV_OV = { MA: true, SEG: true, VAL: true, FC: true };
+try { Object.assign(LV_OV, JSON.parse(localStorage.getItem('lv_ov') || '{}')); } catch (e) { /* 坏值忽略 */ }
+function lvBuildToolbar() {
+  document.querySelectorAll('#kRangeSeg button').forEach(b => b.classList.toggle('active', +b.dataset.n === K_LIMIT));
+  document.querySelectorAll('.lv-kcard .kx-chip[data-ov]').forEach(b => b.classList.toggle('on', !!LV_OV[b.dataset.ov]));
+}
+(function initKToolbar() {
+  const seg = document.getElementById('kRangeSeg');
+  if (!seg) return;
+  seg.addEventListener('click', e => {
+    const n = +(e.target.dataset && e.target.dataset.n);
+    if (!n || n === K_LIMIT) return;
+    K_LIMIT = n; localStorage.setItem('lv_klimit', n);
+    lvBuildToolbar(); load15m();
+  });
+  document.querySelectorAll('.lv-kcard .kx-chip[data-ov]').forEach(b => b.addEventListener('click', () => {
+    LV_OV[b.dataset.ov] = !LV_OV[b.dataset.ov];
+    localStorage.setItem('lv_ov', JSON.stringify(LV_OV));
+    lvBuildToolbar(); drawKline();
+  }));
+  lvBuildToolbar();
+})();
+
+// 左上图例：悬停那根（默认最后一根）的 OHLC / 涨跌 / 量 / 均线 / MACD，与日K查看器同款
+function lvUpdateLegend(i) {
+  const el = document.getElementById('lvLegMain');
+  if (!el || !KLINE || !KLINE.data.length) { if (el) el.innerHTML = ''; return; }
+  const d = KLINE.data;
+  if (i == null || i < 0 || i >= d.length) i = d.length - 1;
+  const r = d[i], pc = i > 0 ? d[i - 1].close : null;
+  const chg = pc ? (r.close - pc) / pc * 100 : null;
+  const c = qCls(r.close, pc);
+  const ma = LV_OV.MA ? `<span style="color:#f59e0b">MA12 ${qF(r.ema_short)}</span><span style="color:#ec4899">MA20 ${qF(r.ema_mid)}</span><span style="color:#8b5cf6">MA30 ${qF(r.ema_long)}</span>` : '';
+  el.innerHTML = `<div><b>${String(r.date).slice(0, 16)}</b>`
+    + `<span>开 <i class="${qCls(r.open, pc)}" style="font-style:normal">${qF(r.open)}</i></span>`
+    + `<span>高 <i class="${qCls(r.high, pc)}" style="font-style:normal">${qF(r.high)}</i></span>`
+    + `<span>低 <i class="${qCls(r.low, pc)}" style="font-style:normal">${qF(r.low)}</i></span>`
+    + `<span>收 <i class="${c}" style="font-style:normal">${qF(r.close)}</i></span>`
+    + `<span class="${c}">${chg == null ? '—' : qSign(chg) + '%'}</span>`
+    + `<span>量 ${qVol(r.volume)}</span>`
+    + (r.signal_name ? `<span>· ${r.signal_name}</span>` : '') + '</div>'
+    + `<div>${ma}<span style="color:#2563eb">DIF ${qF(r.dif, 3)}</span><span style="color:#f59e0b">DEA ${qF(r.dea, 3)}</span><span>MACD ${qF(r.macd, 3)}</span></div>`;
+}
+
+function buildValuationMarks(data, yRange) {
+  if (!VALUATION || !data.length) return null;
+  let lo, hi;
+  if (yRange) [lo, hi] = yRange;
+  else {
+    lo = Math.min(...data.map(r => r.low).filter(v => v != null));
+    hi = Math.max(...data.map(r => r.high).filter(v => v != null));
+  }
+  if (!isFinite(lo) || !isFinite(hi)) return null;
+  const last = data[data.length - 1].close;
+  const v = VALUATION;
+  const mos = v.mos_required != null ? `，边际 ${Math.round(v.mos_required * 100)}%` : '';
+  const lines = [
+    { y: v.fair_mid, name: '合理价', color: '#475569' },
+    { y: v.buy_below, name: '安全边际价', color: '#15803d', extra: mos },
+  ].filter(l => l.y != null);
+  const shapes = [], annotations = [], pinned = { top: [], bottom: [] };
+  lines.forEach(l => {
+    const pct = last ? (l.y - last) / last * 100 : null;
+    const pctTxt = pct == null ? '' : `（${pct > 0 ? '+' : ''}${pct.toFixed(1)}%${l.extra || ''}）`;
+    const tag = `${l.name} ${l.y.toFixed(2)}${pctTxt}`;
+    const hover = `${l.name}：${l.y.toFixed(2)}<br>报告 ${v.as_of_date || '—'}`;
+    const base = { xref: 'paper', x: 1, xanchor: 'right', showarrow: false, hovertext: hover,
+                   font: { size: 10, color: '#fff' }, bgcolor: l.color, borderpad: 2, opacity: 0.9 };
+    if (l.y >= lo && l.y <= hi) {
+      shapes.push({ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: l.y, y1: l.y,
+                    line: { color: l.color, width: 1.2, dash: 'dash' }, layer: 'above' });
+      annotations.push({ ...base, yref: 'y', y: l.y, yanchor: 'bottom', text: tag });
+    } else {
+      const up = l.y > hi;
+      const a = { ...base, yref: 'y', y: up ? hi : lo, yanchor: up ? 'top' : 'bottom',
+                  text: `${up ? '↑' : '↓'} ${tag}` };
+      annotations.push(a);
+      pinned[up ? 'top' : 'bottom'].push({ a, p: l.y });
+    }
+  });
+  // 两条贴同一边时错开：离现价越远的越贴边
+  pinned.top.sort((m, n) => n.p - m.p).forEach((m, i) => { m.a.yshift = -i * 16; });
+  pinned.bottom.sort((m, n) => m.p - n.p).forEach((m, i) => { m.a.yshift = i * 16; });
+  return { shapes, annotations };
 }
 
 // 字符串哈希 → 32 位整数（给随机种子用，保证同一标的/同一末根时的预估形态稳定）
@@ -1860,7 +2109,6 @@ function renderDist(subset, el, infoEl, current, curColor, opts) {
   }
 }
 
-document.getElementById('kRange').onchange = load15m;
 document.getElementById('liveRefreshNow').onclick = liveRefreshOnce;
 
 // 周期切换器：切完同时重刷 K 线和正态分布（两者都按 period 走）
@@ -1884,6 +2132,8 @@ document.getElementById('liveRefreshNow').onclick = liveRefreshOnce;
 // 起步：先并行加载（不等 refresh），再启动轮询
 loadOverview().catch(e => console.error(e));
 load15m();
+loadValuation();
+loadQuote();
 loadCycles();
 // 量能参考独立加载：它只依赖 15m 与分布快照，与周期拟合无关。
 // 之前挂在 loadCycles 的拟合完成之后，任何一只票拟合失败就会让它永远停在"读取中…"。
