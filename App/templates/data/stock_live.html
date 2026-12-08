@@ -60,7 +60,7 @@
     </div>
     <div class="card" id="planPanel" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.9rem 1rem;position:relative;">
       <div style="color:#6b7280;font-size:.78rem;margin-bottom:.4rem;display:flex;align-items:center;gap:.35rem;">
-        买卖标准 vs 现价
+        <span id="planTitle">买卖标准 vs 现价</span>
         <span onclick="toggleSlTpHelp()" title="点击查看止盈止损规则"
               style="display:inline-flex;align-items:center;justify-content:center;width:1.05rem;height:1.05rem;border-radius:9999px;background:#4f46e5;color:#fff;font-size:.72rem;font-weight:700;cursor:pointer;user-select:none;">!</span>
       </div>
@@ -173,55 +173,44 @@
     @media (max-width:1100px) { .kx-body { grid-template-columns:1fr; } .kx-chart-wrap { border-right:none; border-bottom:1px solid #eef2f7; } }
   </style>
 
-  <!-- 底部：正态分布 —— 当前周期所处位置（振幅最重要，放第一位） -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <h2 style="margin:0 0 .35rem;font-size:1.125rem;">周期振幅分布（上涨 / 下跌 分开正态拟合 + 当前位置）</h2>
-    <div style="color:#6b7280;font-size:.8rem;margin-bottom:.75rem;">
-      口径: 周期内极值 vs 起点 = |(上涨 high.max / 下跌 low.min − 起点价) / 起点价|（真·周期最大摆动）；当前振幅越接近右侧，趋势剩余空间越小
+  <!-- 周期分布：振幅 | 长度 | 预估 三栏合一张卡（原来两张卡各 ~480px）。
+       盘中只显示当前趋势方向那一边；方向未知时上涨/下跌在同一栏上下叠放。 -->
+  <div class="card lv-dist" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;">
+    <div class="lv-dist-head">
+      <b>周期分布</b>
+      <span class="q-muted">正态拟合 + 当前位置 · 越靠右剩余空间越小</span>
+      <span class="lv-tip" title="振幅口径：周期内极值 vs 起点 = |(上涨 high.max / 下跌 low.min − 起点价) / 起点价|（真·周期最大摆动），只统计已完成周期，取最近 60 个。&#10;长度：含今天 in-progress 周期，单位为根。">ⓘ 口径</span>
     </div>
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;">
-      <div id="ampColUp" style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#b91c1c;">↑ 上涨周期</h3>
-          <span id="ampDistInfoUp" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="ampDistChartUp" style="width:100%;height:300px;">加载中…</div>
+    <div class="lv-dist-grid">
+      <div>
+        <div class="lv-dist-sub">📈 周期振幅</div>
+        <div id="ampColUp"><div class="lv-dist-dir c-up">↑ 上涨</div><div id="ampDistInfoUp" class="lv-dist-info"></div><div id="ampDistChartUp" class="lv-dist-chart"></div></div>
+        <div id="ampColDn"><div class="lv-dist-dir c-dn">↓ 下跌</div><div id="ampDistInfoDn" class="lv-dist-info"></div><div id="ampDistChartDn" class="lv-dist-chart"></div></div>
       </div>
-      <div id="ampColDn" style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#15803d;">↓ 下跌周期</h3>
-          <span id="ampDistInfoDn" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="ampDistChartDn" style="width:100%;height:300px;">加载中…</div>
+      <div>
+        <div class="lv-dist-sub">⏱ 周期长度</div>
+        <div id="cycleColUp"><div class="lv-dist-dir c-up">↑ 上涨</div><div id="cycleDistInfoUp" class="lv-dist-info"></div><div id="cycleDistChartUp" class="lv-dist-chart"></div></div>
+        <div id="cycleColDn"><div class="lv-dist-dir c-dn">↓ 下跌</div><div id="cycleDistInfoDn" class="lv-dist-info"></div><div id="cycleDistChartDn" class="lv-dist-chart"></div></div>
       </div>
-      <div id="ampEstimatePanel" style="flex:1;min-width:300px;border-left:1px dashed #e5e7eb;padding-left:1rem;"></div>
-    </div>
-
-  </div>
-
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <h2 style="margin:0 0 .35rem;font-size:1.125rem;">周期长度分布（上涨 / 下跌 分开正态拟合 + 当前位置）</h2>
-    <div style="color:#6b7280;font-size:.8rem;margin-bottom:.75rem;">
-      含今天 in-progress 周期；当前根数越靠右，趋势已走的时间越长
-    </div>
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;">
-      <div id="cycleColUp" style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#b91c1c;">↑ 上涨周期</h3>
-          <span id="cycleDistInfoUp" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="cycleDistChartUp" style="width:100%;height:300px;">加载中…</div>
-      </div>
-      <div id="cycleColDn" style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#15803d;">↓ 下跌周期</h3>
-          <span id="cycleDistInfoDn" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="cycleDistChartDn" style="width:100%;height:300px;">加载中…</div>
-      </div>
-      <div id="cycleEstimatePanel" style="flex:1;min-width:300px;border-left:1px dashed #e5e7eb;padding-left:1rem;"></div>
+      <div id="cycleEstimatePanel" class="lv-dist-est"></div>
     </div>
   </div>
+  <style>
+    .lv-dist-head { display:flex; align-items:baseline; gap:.6rem; margin-bottom:.5rem; font-size:.95rem; color:#0f172a; }
+    .lv-tip { margin-left:auto; font-size:.74rem; color:#64748b; cursor:help; }
+    .lv-dist-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) 340px; gap:1rem; }
+    .lv-dist-sub { font-weight:700; font-size:.84rem; color:#334155; }
+    .lv-dist-dir { font-weight:700; font-size:.76rem; margin-top:.25rem; display:none; }   /* 只有上涨/下跌同时显示时才需要区分 */
+    .lv-dist.both .lv-dist-dir { display:block; }
+    .lv-dist-info { font-size:.74rem; color:#64748b; line-height:1.5; min-height:1.1rem; font-variant-numeric:tabular-nums; }
+    .lv-dist-chart { width:100%; height:300px; }   /* 与右侧预估栏等高，卡片高度由预估栏决定 */
+    .lv-dist-est { border-left:1px dashed #e5e7eb; padding-left:1rem; font-size:.8rem; }
+    .lv-dist-est .est-h { font-weight:700; color:#334155; margin:.55rem 0 .25rem; font-size:.82rem; }
+    .lv-dist-est .est-cur { color:#6b7280; line-height:1.6; }
+    .lv-dist-est .est-res { line-height:1.65; }
+    .lv-dist-est .est-p { display:flex; align-items:center; gap:.45rem; margin:.25rem 0 .3rem; }
+    @media (max-width:1200px) { .lv-dist-grid { grid-template-columns:1fr 1fr; } .lv-dist-est { grid-column:1 / -1; border-left:none; padding-left:0; border-top:1px dashed #e5e7eb; padding-top:.5rem; } }
+  </style>
 
   <!-- 我的预估：独立成卡片放最后。保存要同时用到「幅度P→目标价」和「长度P→结束时间」，
        所以必须排在这两个预估面板之后 —— 夹在中间就成了"参数没看全就让你存"。 -->
@@ -296,9 +285,7 @@ function emMarketPrefix(code) {
   if (a && CODE) a.href = `https://quote.eastmoney.com/${emMarketPrefix(CODE)}${CODE}.html`;
 })();
 function stockUrl(code) {
-  let u = '/stock/live?code=' + encodeURIComponent(code);
-  if (PERIOD && PERIOD !== '15m') u += '&period=' + encodeURIComponent(PERIOD);
-  return u;
+  return '/stock/live?code=' + encodeURIComponent(code) + '&period=' + encodeURIComponent(PERIOD || '15m');
 }
 
 // 盘中模式：始终带 mode=live；period != '15m' 时附加 period
@@ -634,12 +621,76 @@ function computeSlTpSuggestion() {
   return { base, baseLabel, sl: base * (1 - DN_AMP_MEDIAN), tp: base * (1 + UP_AMP_MEDIAN) };
 }
 
+// 空仓：只有「买入目标价」——止损/止盈是持仓之后的事，空仓时没有成本价可锚定
+function renderBuyPlanPanel(t, cur) {
+  const el = document.getElementById('planBody');
+  const title = document.getElementById('planTitle');
+  if (title) title.innerText = '买入目标价 vs 现价（空仓）';
+  const saved = t && t.buy_target != null ? t.buy_target : null;
+  const ref = buyRef(cur);
+  const val = saved != null ? saved : (ref && ref.price != null ? ref.price : null);
+  const suggested = saved == null && val != null;
+  let cmpTxt = '';
+  if (val != null && cur != null) {
+    cmpTxt = cur <= val
+      ? ' <span style="color:#b91c1c;font-weight:600;">✅ 已到买点</span>'
+      : ` <span style="color:#9ca3af;font-size:.74rem;">(还需跌 ${((cur - val) / cur * 100).toFixed(2)}%)</span>`;
+  }
+  const after = (val != null && UP_AMP_MEDIAN != null && DN_AMP_MEDIAN != null)
+    ? `买入后按分布参考：止损 ${(val * (1 - DN_AMP_MEDIAN)).toFixed(2)} / 止盈 ${(val * (1 + UP_AMP_MEDIAN)).toFixed(2)}（持仓后再设）`
+    : '';
+  el.innerHTML = `
+    <div style="font-size:.78rem;color:#6b7280;margin-bottom:.4rem;">现价 <b style="font-family:monospace;color:#374151;">${cur != null ? cur.toFixed(2) : '—'}</b>
+      ${ref ? `<span style="color:#9ca3af;">　建议 ${ref.price.toFixed(2)}（${ref.label}）</span>` : ''}</div>
+    <div style="display:flex;align-items:center;gap:.4rem;margin-bottom:.5rem;">
+      <span style="color:#6b7280;font-size:.84rem;">买入目标价</span>
+      <input id="buyTargetInput" type="number" step="0.01" value="${val != null ? Number(val).toFixed(2) : ''}" placeholder="—"
+             style="width:5.5em;padding:.2rem .35rem;border:1px solid ${suggested ? '#fcd34d' : '#d1d5db'};border-radius:.3rem;font-family:monospace;font-size:.84rem;">
+      <span style="font-size:.8rem;">${cmpTxt}${suggested ? ' <span style="color:#d97706;font-size:.7rem;">建议·未存</span>' : ''}</span>
+    </div>
+    <div style="display:flex;gap:.4rem;align-items:center;">
+      <button onclick="suggestBuyTarget()" type="button"
+              style="padding:.25rem .6rem;border:1px solid #4f46e5;background:#eef2ff;color:#4f46e5;border-radius:.3rem;font-size:.78rem;cursor:pointer;">按分布建议</button>
+      <button onclick="saveBuyTarget()" type="button"
+              style="padding:.25rem .6rem;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:.3rem;font-size:.78rem;cursor:pointer;">保存</button>
+      <span id="slTpMsg" style="font-size:.76rem;color:#9ca3af;"></span>
+    </div>
+    <div style="font-size:.72rem;color:#9ca3af;margin-top:.35rem;">${after || (UP_AMP_MEDIAN == null ? '分布数据加载中…' : '')}</div>`;
+}
+
+function suggestBuyTarget() {
+  const ref = buyRef(curPrice());
+  const msg = document.getElementById('slTpMsg');
+  if (!ref) { if (msg) msg.innerHTML = '<span style="color:#dc2626;">分布数据未就绪</span>'; return; }
+  document.getElementById('buyTargetInput').value = ref.price.toFixed(2);
+  if (msg) msg.innerHTML = `<span style="color:#4f46e5;">已填建议（${ref.label}）</span>`;
+}
+
+async function saveBuyTarget() {
+  const v = document.getElementById('buyTargetInput').value;
+  const msg = document.getElementById('slTpMsg');
+  if (msg) msg.innerText = '保存中…';
+  try {
+    const j = await fetch(`${API}/sl_tp`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ buy_target: v }),
+    }).then(r => r.json());
+    if (j.success) { if (msg) msg.innerHTML = '<span style="color:#15803d;">✓ 已保存</span>'; loadOverview(); }
+    else if (msg) msg.innerHTML = `<span style="color:#dc2626;">失败：${j.message || ''}</span>`;
+  } catch (e) {
+    if (msg) msg.innerHTML = `<span style="color:#dc2626;">请求异常：${e.message}</span>`;
+  }
+}
+
 function renderPlanPanel(t, latestClose) {
   const el = document.getElementById('planBody');
   const p = (t && t.active_plan) || {};
   const cur = latestClose;
-  const cost = (t && t.avg_cost != null) ? t.avg_cost : p.entry_price;
   const holding = !!(t && t.holding);
+  if (!holding) return renderBuyPlanPanel(t, cur);
+  const title = document.getElementById('planTitle');
+  if (title) title.innerText = '止损 / 止盈 vs 现价（持仓）';
+  const cost = (t && t.avg_cost != null) ? t.avg_cost : p.entry_price;
 
   // 现价 vs 目标价的对比 + 触发提示
   function cmp(target, kind) {
@@ -1413,9 +1464,11 @@ async function loadCycles() {
   const _toggle = (id, on) => { const e = document.getElementById(id); if (e) e.style.display = on ? '' : 'none'; };
   _toggle('ampColUp', showUp);   _toggle('ampColDn', showDn);
   _toggle('cycleColUp', showUp); _toggle('cycleColDn', showDn);
+  const distCard = document.querySelector('.lv-dist');
+  if (distCard) distCard.classList.toggle('both', showUp && showDn);   // 两边都显示时才标「↑上涨/↓下跌」
 
   // 周期长度分布（只渲染显示中的那一边）
-  const lenOpt = { value: c => c.cycle_length_max, xtitle: 'CycleLengthMax (根)',
+  const lenOpt = { value: c => c.cycle_length_max, xtitle: 'CycleLengthMax (根)', unit: '根',
                    numfmt: '.0f', fmt: v => `${Math.round(v)} 根` };
   if (showUp) renderDist(all.filter(c => c.direction > 0), distUpEl, distUpInfo,
              current && current.direction > 0 ? current : null, '#dc2626', lenOpt);
@@ -1424,7 +1477,7 @@ async function loadCycles() {
 
   // 振幅分布（只渲染显示中的那一边）
   const ampOpt = { value: c => c.amplitude_extreme != null ? c.amplitude_extreme * 100 : null,
-                   xtitle: '周期振幅 (%)', numfmt: '.2f', fmt: v => `${v.toFixed(2)}%` };
+                   xtitle: '周期振幅 (%)', unit: '%', numfmt: '.2f', fmt: v => `${v.toFixed(2)}%` };
   if (showUp) renderDist(ampAll.filter(c => c.direction > 0), ampUpEl, ampUpInfo,
              ampCur && ampCur.direction > 0 ? ampCur : null, '#dc2626', ampOpt);
   if (showDn) renderDist(ampAll.filter(c => c.direction < 0), ampDnEl, ampDnInfo,
@@ -1582,13 +1635,12 @@ async function applyMtfP() {
 // 多周期自动定P 的控件（放在振幅预估面板顶部，一处驱动振幅+长度两个 P）
 // 始终按多周期趋势自动定 P；下方滑块/输入框仍可手动微调，刷新时再按趋势重置。
 function mtfControlHtml() {
-  return `<div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;padding:.5rem .6rem;margin-bottom:.7rem;">`
-    + `  <div style="display:flex;align-items:center;gap:.4rem;font-weight:700;color:#4f46e5;font-size:.82rem;">`
-    + `    <span>📊 多周期趋势自动定 P</span>`
-    + `    <button onclick="applyMtfP()" title="立即按 15m/30m/60m 当前趋势重算 P" style="margin-left:auto;padding:.12rem .5rem;border:1px solid #c4b5fd;background:#fff;border-radius:5px;cursor:pointer;font-size:.74rem;color:#4f46e5;">🎯 重新计算</button>`
+  return `<div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;padding:.35rem .5rem;">`
+    + `  <div style="display:flex;align-items:center;gap:.4rem;font-weight:700;color:#4f46e5;font-size:.78rem;">`
+    + `    <span title="确认0/1/2 → 上涨 振幅P55/65/80 · 下跌 振幅P65/80/90 · 长度P50/65/75">📊 多周期自动定 P</span>`
+    + `    <button onclick="applyMtfP()" title="立即按 15m/30m/60m 当前趋势重算 P" style="margin-left:auto;padding:.08rem .45rem;border:1px solid #c4b5fd;background:#fff;border-radius:5px;cursor:pointer;font-size:.72rem;color:#4f46e5;">🎯 重算</button>`
     + `  </div>`
-    + `  <div id="mtfStateTxt" style="color:#6b7280;margin-top:.35rem;font-family:monospace;font-size:.78rem;">读取 15m/30m/60m 趋势…</div>`
-    + `  <div style="color:#9ca3af;font-size:.72rem;margin-top:.2rem;">确认0/1/2 → 上涨 振幅P55/65/80 · 下跌 振幅P65/80/90 · 长度P50/65/75</div>`
+    + `  <div id="mtfStateTxt" style="color:#6b7280;margin-top:.2rem;font-family:monospace;font-size:.72rem;">读取 15m/30m/60m 趋势…</div>`
     + `</div>`;
 }
 
@@ -1596,22 +1648,19 @@ function mtfControlHtml() {
 function buildEstimateShells() {
   const dirTxt = CUR_DIR > 0 ? '上涨' : CUR_DIR < 0 ? '下跌' : '—';
   const shell = (sliderId, labelId, pct, onInput, curId, estId, title) =>
-      `<div style="font-size:.85rem;">`
-    + `  <div style="font-weight:700;margin-bottom:.4rem;color:#374151;">📍 当前（${dirTxt}趋势）</div>`
-    + `  <div id="${curId}" style="color:#6b7280;line-height:1.8;margin-bottom:.7rem;">—</div>`
-    + `  <div style="font-weight:700;margin-bottom:.35rem;color:#374151;">🎯 ${title}</div>`
-    + `  <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.55rem;">`
-    + `    <span style="color:#6b7280;font-size:.8rem;white-space:nowrap;">分布分位 P</span>`
-    + `    <input id="${labelId}" type="number" min="1" max="99" step="1" value="${pct}" oninput="${onInput}(this.value,'input')" onchange="${onInput}(this.value)" title="可直接输入 1-99 的分位，或拖右侧滑块" style="width:3.4rem;padding:.2rem .3rem;border:1px solid #d1d5db;border-radius:5px;font-family:monospace;text-align:center;font-weight:600;color:#4f46e5;">`
-    + `    <input id="${sliderId}" type="range" min="1" max="99" step="1" value="${pct}" oninput="${onInput}(this.value,'slider')" style="flex:1;accent-color:#4f46e5;">`
-    + `  </div>`
-    + `  <div id="${estId}" style="line-height:1.9;">—</div>`
-    + `</div>`;
-  const ampEl = document.getElementById('ampEstimatePanel');
-  if (ampEl) ampEl.innerHTML = mtfControlHtml()
-    + shell('ampPctSlider','ampPctLabel',AMP_PCT,'onAmpPct','ampCurBlock','ampEstBlock','预估幅度与目标价');
-  const lenEl = document.getElementById('cycleEstimatePanel');
-  if (lenEl) lenEl.innerHTML = shell('lenPctSlider','lenPctLabel',LEN_PCT,'onLenPct','lenCurBlock','lenEstBlock','预估周期与结束时间');
+      `<div class="est-h">🎯 ${title}</div>`
+    + `<div id="${curId}" class="est-cur">—</div>`
+    + `<div class="est-p">`
+    + `  <span style="color:#6b7280;font-size:.76rem;white-space:nowrap;">分位 P</span>`
+    + `  <input id="${labelId}" type="number" min="1" max="99" step="1" value="${pct}" oninput="${onInput}(this.value,'input')" onchange="${onInput}(this.value)" title="可直接输入 1-99 的分位，或拖右侧滑块" style="width:3rem;padding:.1rem .25rem;border:1px solid #d1d5db;border-radius:5px;font-family:monospace;text-align:center;font-weight:600;color:#4f46e5;">`
+    + `  <input id="${sliderId}" type="range" min="1" max="99" step="1" value="${pct}" oninput="${onInput}(this.value,'slider')" style="flex:1;accent-color:#4f46e5;">`
+    + `</div>`
+    + `<div id="${estId}" class="est-res">—</div>`;
+  // 振幅 + 长度两个预估合在一栏（当前方向：${dirTxt}）
+  const el = document.getElementById('cycleEstimatePanel');
+  if (el) el.innerHTML = mtfControlHtml()
+    + shell('ampPctSlider','ampPctLabel',AMP_PCT,'onAmpPct','ampCurBlock','ampEstBlock',`幅度 → 目标价（${dirTxt}）`)
+    + shell('lenPctSlider','lenPctLabel',LEN_PCT,'onLenPct','lenCurBlock','lenEstBlock',`长度 → 结束时间（${dirTxt}）`);
 }
 
 // 分位 P：拖滑块「选择」或直接「输入」数字皆可（1-99）；两个控件保持同步，
@@ -1979,8 +2028,8 @@ function renderEstimateAmp() {
   const now = t.last_price != null ? Number(t.last_price) : LATEST_LIVE_CLOSE;
   cur.innerHTML =
       `起点价 <b style="font-family:monospace;color:#374151;">${start != null ? start.toFixed(2) : '—'}</b>`
-    + `　现价 <b style="font-family:monospace;color:#374151;">${now != null ? now.toFixed(2) : '—'}</b><br>`
-    + `已走振幅 <b style="color:${down?'#15803d':'#b91c1c'};font-family:monospace;">${t.amplitude_pct != null ? t.amplitude_pct + '%' : '—'}</b>`;
+    + ` → 现价 <b style="font-family:monospace;color:#374151;">${now != null ? now.toFixed(2) : '—'}</b>`
+    + `　已走 <b style="color:${down?'#15803d':'#b91c1c'};font-family:monospace;">${t.amplitude_pct != null ? t.amplitude_pct + '%' : '—'}</b>`;
 
   // 该分位对应的「整段周期振幅(%)」与目标价（与"建议买入价"同源）
   const pt = projAmpTarget();
@@ -2009,9 +2058,8 @@ function renderEstimateLen() {
   if (!t) { cur.innerHTML = '<span style="color:#9ca3af;">等待趋势数据…</span>'; est.innerHTML = ''; return; }
   const elapsed = t.bars_in_trend != null ? t.bars_in_trend : 0;
   cur.innerHTML =
-      `已持续 <b style="font-family:monospace;color:#374151;">${elapsed}</b> 根<br>`
-    + `起始 <span style="font-family:monospace;">${t.started_at || '—'}</span><br>`
-    + `末根 <span style="font-family:monospace;">${LATEST_LIVE_DATE ? LATEST_LIVE_DATE.slice(0,16) : '—'}</span>`;
+      `已走 <b style="font-family:monospace;color:#374151;">${elapsed}</b> 根`
+    + `　<span style="font-family:monospace;" title="起始 → 末根">${(t.started_at || '—').slice(5, 16)} → ${LATEST_LIVE_DATE ? LATEST_LIVE_DATE.slice(5, 16) : '—'}</span>`;
 
   let projLen = LEN_FIT.mean + invNorm(LEN_PCT / 100) * LEN_FIT.std;
   projLen = Math.max(1, Math.round(projLen));
@@ -2024,7 +2072,7 @@ function renderEstimateLen() {
     + (remaining > 0
         ? `预估还剩 <b style="font-family:monospace;">${remaining}</b> 根（约 ${tradingDays} 交易日）<br>`
           + `预估结束 <b style="font-family:monospace;font-size:1.05rem;color:#4f46e5;">${_fmtDT(endDate)}</b>`
-          + `<div style="color:#9ca3af;font-size:.72rem;margin-top:.2rem;">按交易时段顺推，不计节假日停牌</div>`
+          + ` <span style="color:#9ca3af;font-size:.7rem;" title="按交易时段顺推，不计节假日停牌">ⓘ</span>`
         : `<b style="color:#9a3412;">当前已达/超过该分位长度</b>`);
 }
 
@@ -2090,29 +2138,41 @@ function renderDist(subset, el, infoEl, current, curColor, opts) {
     annos.push({ x:cur, y:cy, yref:'y', text:`当前 ${fmt(cur)}`, showarrow:true, arrowhead:3, ax:0, ay:-28, font:{size:12, color:curColor, weight:700}, arrowcolor:curColor });
     traces.push({ type:'scatter', mode:'markers', x:[cur], y:[cy], name:'当前周期', marker:{color:curColor, size:11, symbol:'diamond'}, hovertemplate:`当前 %{x:${nf}}<extra></extra>` });
   }
+  // 紧凑版：去轴标题/图例（灰柱=历史样本，紫线=正态拟合，◆=当前），y 轴密度值没有阅读价值也隐藏
+  annos.forEach(a => { a.font = { ...(a.font || {}), size: 10 }; if (a.ay) a.ay = -20; });
+  el.textContent = '';
   Plotly.newPlot(el, traces, {
-    margin: { t:30, r:20, l:55, b:90 },
-    xaxis: { title: { text: opts.xtitle, standoff: 12 } },
-    yaxis: { title: '概率密度', rangemode: 'tozero' },
-    bargap: 0.02, showlegend: true,
-    legend: { orientation: 'h', y: -0.38, yanchor: 'top', x: 0.5, xanchor: 'center' },
+    margin: { t:22, r:12, l:12, b:26 },
+    xaxis: { tickfont:{ size:10, color:'#94a3b8' }, gridcolor:'#f1f5f9', zeroline:false,
+             ticksuffix: opts.unit || '' },
+    yaxis: { rangemode: 'tozero', showticklabels:false, gridcolor:'#f1f5f9', zeroline:false },
+    bargap: 0.02, showlegend: false,
     shapes, annotations: annos,
-  }, { responsive: true });
+  }, { responsive: true, displayModeBar: false });
 
   if (infoEl) {
     const sampTxt = `样本 ${n} 个`
       + (capped ? `（取最近 ${MAX_HIST}，共 ${totalCompleted} 已完成）` : '')
       + (n < LOW_N ? ' <b style="color:#b45309;">⚠ 样本偏少</b>' : '');
-    infoEl.innerHTML = cur != null
-      ? `${sampTxt}｜均值 ${fmt(mean)} / 标准差 ${fmt(sig)}<br>当前 <b>${fmt(cur)}</b>，z=<b>${zTxt}</b>，历史分位 <b>${pctTxt}</b>（历史上 ${pctTxt} 的周期更小）`
-      : `${sampTxt}｜均值 ${fmt(mean)} / 标准差 ${fmt(sig)}`;
+    infoEl.innerHTML = (cur != null
+      ? `当前 <b style="color:${curColor}">${fmt(cur)}</b> · 分位 <b>${pctTxt}</b> · z ${zTxt}　`
+      : '')
+      + `<span title="历史上 ${pctTxt} 的周期比当前小">${sampTxt} · 均值 ${fmt(mean)} · σ ${fmt(sig)}</span>`;
   }
 }
 
 document.getElementById('liveRefreshNow').onclick = liveRefreshOnce;
 
 // 周期切换器：切完同时重刷 K 线和正态分布（两者都按 period 走）
+// 地址栏始终带 period（含默认 15m），复制/收藏的链接能原样还原周期
+function lvSyncPeriodUrl() {
+  const u = new URL(window.location.href);
+  if (u.searchParams.get('period') === PERIOD) return;
+  u.searchParams.set('period', PERIOD);
+  history.replaceState(null, '', u.toString());
+}
 (function initPeriod() {
+  lvSyncPeriodUrl();
   const sel = document.getElementById('periodSelect');
   if (!sel) return;
   sel.value = PERIOD;
@@ -2120,10 +2180,7 @@ document.getElementById('liveRefreshNow').onclick = liveRefreshOnce;
     const newP = sel.value;
     if (newP === PERIOD) return;
     PERIOD = newP;
-    const u = new URL(window.location.href);
-    if (PERIOD === '15m') u.searchParams.delete('period');
-    else u.searchParams.set('period', PERIOD);
-    history.replaceState(null, '', u.toString());
+    lvSyncPeriodUrl();
     load15m();
     loadCycles();
   };

@@ -226,6 +226,7 @@ def _query_trade_info(code: str, latest_close):
         'trade_mode': None,           # 'simulate' / 'real' / None
         'active_plan': None,          # 最近一条 active/pending 的 TradePlan 概要
         'status_label': '未持仓',
+        'buy_target': None,           # 空仓时的买入目标价（MANUAL plan.target_price）
         'status_color': 'dim',        # dim / green / blue / orange
     }
     try:
@@ -281,7 +282,7 @@ def _query_trade_info(code: str, latest_close):
 
     # 3) 取最近一个 TradePlan 拿状态/计划价
     plan = (TradePlan.query
-            .filter_by(stock_code=code)
+            .filter(TradePlan.stock_code == code, ~TradePlan.plan_id.like('MANUAL-%'))
             .order_by(TradePlan.id.desc())
             .first())
 
@@ -335,6 +336,8 @@ def _query_trade_info(code: str, latest_close):
             info['active_plan']['stop_loss_price'] = float(manual.stop_loss_price)
         if manual.take_profit_price is not None:
             info['active_plan']['take_profit_price'] = float(manual.take_profit_price)
+        # 空仓时的「买入目标价」（MANUAL plan 的 target_price）
+        info['buy_target'] = float(manual.target_price) if manual.target_price is not None else None
 
     # 4) 浮盈/浮亏（持仓 + 有均价 + 有最新价时）：买入费计入成本
     #    浮盈 = 市值 − (买入金额 + 买入费)；收益率 = 浮盈 / (买入金额 + 买入费)
@@ -350,7 +353,7 @@ def _query_trade_info(code: str, latest_close):
         info['holding'] = True
         info['status_label'] = '持仓中'
         info['status_color'] = 'green'
-    elif plan and plan.status in ('planning', 'pending'):
+    elif (plan and plan.status in ('planning', 'pending')) or info.get('buy_target') is not None:
         info['status_label'] = '计划中'
         info['status_color'] = 'blue'
     elif plan and plan.status == 'completed':
@@ -996,7 +999,9 @@ def api_1m_refresh(code):
 def api_set_sl_tp(code):
     """保存某股票的止损/止盈到独立的 MANUAL-<code> TradePlan。
 
-    body(JSON): {stop_loss_price, take_profit_price}  —— 任一可为空/null
+    body(JSON): {stop_loss_price, take_profit_price, buy_target} —— 只改 body 里出现的键，
+    值为空/null 即清空。buy_target = 空仓时的买入目标价（存 target_price）；
+    持仓才有止损/止盈。
     用 MANUAL-<code> 作 plan_id，独立于成交导入推断的 INFER-<code>（后者每次导入会被
     wipe 重建），所以手动设的止损止盈不会丢。entry_price 取当前持仓成本/最新价（非空约束）。
     """
@@ -1015,8 +1020,6 @@ def api_set_sl_tp(code):
         except (TypeError, ValueError):
             return None
 
-    sl = _f(body.get('stop_loss_price'))
-    tp = _f(body.get('take_profit_price'))
 
     # entry_price 非空：优先持仓成本，否则最新日线收盘，再否则 0
     latest_daily = (StockDaily.query
@@ -1035,13 +1038,18 @@ def api_set_sl_tp(code):
         plan = TradePlan(
             plan_id=plan_id, stock_code=code, stock_name=name,
             trade_mode=TradePlan.MODE_REAL, direction=TradePlan.DIRECTION_LONG,
-            status=TradePlan.STATUS_ACTIVE, entry_price=entry,
+            status=TradePlan.STATUS_ACTIVE if trade_info.get('holding') else TradePlan.STATUS_PLANNING,
+            entry_price=entry,
         )
         db.session.add(plan)
     plan.stock_name = name
     plan.entry_price = entry
-    plan.stop_loss_price = sl
-    plan.take_profit_price = tp
+    if 'stop_loss_price' in body:
+        plan.stop_loss_price = _f(body.get('stop_loss_price'))
+    if 'take_profit_price' in body:
+        plan.take_profit_price = _f(body.get('take_profit_price'))
+    if 'buy_target' in body:
+        plan.target_price = _f(body.get('buy_target'))
     try:
         db.session.commit()
     except Exception as e:
@@ -1052,8 +1060,9 @@ def api_set_sl_tp(code):
     return jsonify({'success': True, 'data': {
         'plan_id': plan_id,
         'entry_price': float(entry) if entry is not None else None,
-        'stop_loss_price': sl,
-        'take_profit_price': tp,
+        'stop_loss_price': float(plan.stop_loss_price) if plan.stop_loss_price is not None else None,
+        'take_profit_price': float(plan.take_profit_price) if plan.take_profit_price is not None else None,
+        'buy_target': float(plan.target_price) if plan.target_price is not None else None,
     }})
 
 
