@@ -1,44 +1,63 @@
 {% extends "base.html" %}
 {% block content %}
 {% set view_mode = view_mode | default('after_close') %}
-<div class="stock-detail" style="padding:1.25rem;max-width:1400px;margin:0 auto;">
+<div class="stock-detail" style="padding:1.25rem;max-width:min(1760px,96vw);margin:0 auto;">
 
-  <!-- ========== 视角导航 tabs + 切换股票搜索 + period 切换器（控制类集中在顶部右侧） ========== -->
-  <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:.6rem;margin-bottom:.9rem;">
-    <div style="flex:1 1 auto;min-width:0;">
-      {% include 'data/_stock_view_tabs.html' %}
-    </div>
-    <div style="display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;">
-      <!-- 切换股票搜索框 -->
-      <div style="position:relative;flex:0 0 260px;min-width:200px;">
-        <input id="stockSearch" type="text" autocomplete="off"
-               placeholder="🔍 切换股票：代码或名称"
-               style="width:100%;padding:.42rem .7rem;border:1px solid #d1d5db;border-radius:8px;font-size:.88rem;outline:none;box-sizing:border-box;"
-               onfocus="this.style.borderColor='#2563eb'" onblur="this.style.borderColor='#d1d5db'">
-        <div id="searchResults"
-             style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);max-height:320px;overflow-y:auto;z-index:50;text-align:left;"></div>
-      </div>
+  <!-- ========== 视角导航 tabs + period 切换器（布局与盘中页一致） ========== -->
+  {% set tabs_right %}
+    <span style="display:inline-flex;align-items:center;gap:.4rem;">
       <span style="color:#6b7280;font-size:.82rem;">周期</span>
-      <select id="periodSelect" style="padding:.3rem .55rem;border:1px solid #d1d5db;border-radius:6px;font-size:.85rem;background:#fff;cursor:pointer;">
+      <select id="periodSelect" style="box-sizing:border-box;height:30px;padding:0 .55rem;border:1px solid #d1d5db;border-radius:6px;font-size:.85rem;background:#fff;cursor:pointer;">
         <option value="15m">15 分钟</option>
         <option value="30m">30 分钟</option>
         <option value="60m">60 分钟</option>
         <option value="daily">日线</option>
       </select>
-      <a href="/stock_stats/" title="个股统计列表（整合分布快照+RNN预测+板块趋势）"
-         style="font-size:.82rem;color:#2563eb;text-decoration:none;white-space:nowrap;font-weight:600;">📋 筛选列表 ↗</a>
-      <a href="/screener/" title="分布快照筛选（按振幅/周期长度/量能分位筛股）"
-         style="font-size:.82rem;color:#2563eb;text-decoration:none;white-space:nowrap;">📈 分布快照筛选 ↗</a>
+    </span>
+  {% endset %}
+  {% include 'data/_stock_view_tabs.html' %}
+
+  <!-- ========== 搜索 + 快捷入口条（对应盘中页的「搜索 + 盘中状态条」） ========== -->
+  <div style="display:flex;gap:.75rem;align-items:stretch;flex-wrap:wrap;margin-bottom:1rem;">
+    <div style="position:relative;flex:0 0 320px;min-width:240px;">
+      <input id="stockSearch" type="text" autocomplete="off"
+             placeholder="切换股票：代码或名称"
+             style="width:100%;height:100%;min-height:36px;padding:.5rem .75rem;border:1px solid #d1d5db;border-radius:8px;font-size:.9rem;outline:none;box-sizing:border-box;"
+             onfocus="this.style.borderColor='#2563eb'" onblur="this.style.borderColor='#d1d5db'">
+      <div id="searchResults"
+           style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);max-height:320px;overflow-y:auto;z-index:50;text-align:left;"></div>
+    </div>
+    <div class="sv-bar">
+      <span style="font-size:1.05rem;">📊</span>
+      <span style="font-weight:600;color:#1e40af;font-size:.9rem;">{{ '历史回放' if view_mode == 'replay' else '收盘后' }}</span>
+      <a href="/stock_stats/" title="个股统计列表（整合分布快照+RNN预测+板块趋势）"><b>📋 筛选列表 ↗</b></a>
+      <a href="/screener/" title="分布快照筛选（按振幅/周期长度/量能分位筛股）">📈 分布快照筛选 ↗</a>
       {% if stock_code %}
-      <a href="/stock_trend/stock/{{ stock_code }}" title="查看 {{ stock_code }} 的日K趋势打分 / 历史评分"
-         style="font-size:.82rem;color:#2563eb;text-decoration:none;white-space:nowrap;font-weight:600;">📊 日K趋势 ↗</a>
-      <a href="/stock/onemin?code={{ stock_code }}" title="1 分钟数据完整性检测（按年份）"
-         style="font-size:.82rem;color:#2563eb;text-decoration:none;white-space:nowrap;">1m 完整性 ↗</a>
+      <a href="/stock_trend/stock/{{ stock_code }}" title="查看 {{ stock_code }} 的日K趋势打分 / 历史评分"><b>📊 日K趋势 ↗</b></a>
+      <a href="/stock/onemin?code={{ stock_code }}" title="1 分钟数据完整性检测（按年份）">1m 完整性 ↗</a>
       {% endif %}
-      <a href="/trade/real?status=active" target="_blank" title="交易持仓管理（实盘进行中计划）"
-         style="font-size:.82rem;color:#dc2626;text-decoration:none;white-space:nowrap;font-weight:600;">💼 交易持仓 ↗</a>
+      <a href="/trade/real?status=active" target="_blank" title="交易持仓管理（实盘进行中计划）" style="color:#dc2626;"><b>💼 交易持仓 ↗</b></a>
+      {% if stock_code %}
+      <!-- 股票池快捷操作 -->
+      <span id="poolActions" style="margin-left:auto;display:inline-flex;align-items:center;gap:.4rem;flex-wrap:wrap;">
+        <span style="color:#6b7280;font-size:.78rem;">股票池:</span>
+        <button class="btn btn-sm" id="btnAddCandidate" onclick="quickAddPool('candidate')"
+                style="padding:.25rem .65rem;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:6px;font-size:.8rem;cursor:pointer;">+ 候选池</button>
+        <button class="btn btn-sm" id="btnAddWatching" onclick="quickAddPool('watching')"
+                style="padding:.25rem .65rem;background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;border-radius:6px;font-size:.8rem;cursor:pointer;">+ 观察池</button>
+        <a href="/stock_pool/" target="_blank"
+           style="padding:.25rem .65rem;background:#f3f4f6;color:#4b5563;border:1px solid #d1d5db;border-radius:6px;font-size:.8rem;text-decoration:none;font-weight:400;">→ 池管理</a>
+      </span>
+      {% endif %}
     </div>
   </div>
+  <style>
+    .sv-bar { flex:1 1 auto; min-width:340px; display:flex; align-items:center; gap:.55rem .9rem; flex-wrap:wrap;
+              padding:.4rem .75rem; border:1px solid #bfdbfe; border-radius:8px; background:#eff6ff; }
+    .sv-bar > a { font-size:.82rem; color:#2563eb; text-decoration:none; white-space:nowrap; }
+    .sv-bar > a b { font-weight:600; }
+    .sv-bar > a:hover { text-decoration:underline; }
+  </style>
 
   <!-- ========== (历史回放专属) 时光机日期 ========== -->
   {% if view_mode == 'replay' %}
@@ -79,96 +98,40 @@
   </script>
   {% else %}
 
-  <!-- ========== 股票池快捷操作（与"股票池"语义关联，单独一行右对齐） ========== -->
-  <div id="poolActions" style="display:flex;justify-content:flex-end;align-items:center;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem;">
-    <span style="color:#6b7280;font-size:.78rem;margin-right:.1rem;">股票池:</span>
-    <button class="btn btn-sm" id="btnAddCandidate" onclick="quickAddPool('candidate')"
-            style="padding:.25rem .65rem;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:6px;font-size:.8rem;cursor:pointer;">+ 候选池</button>
-    <button class="btn btn-sm" id="btnAddWatching" onclick="quickAddPool('watching')"
-            style="padding:.25rem .65rem;background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;border-radius:6px;font-size:.8rem;cursor:pointer;">+ 观察池</button>
-    <a href="/stock_pool/" target="_blank"
-       style="padding:.25rem .65rem;background:#f3f4f6;color:#4b5563;border:1px solid #d1d5db;border-radius:6px;font-size:.8rem;text-decoration:none;">→ 池管理</a>
-  </div>
-
-  <!-- ========== 顶部基本信息 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:.75rem;">
-      <div style="flex:1 1 auto;min-width:260px;">
-        <h1 style="margin:0;font-size:1.5rem;">
-          <span id="stockName">—</span>
-          <span style="color:#6b7280;font-weight:400;">({{ stock_code }})</span>
-          <span id="poolBadge" style="display:none;margin-left:.5rem;font-size:.78rem;font-weight:600;padding:.15rem .5rem;border-radius:9999px;"></span>
-          {% if stock_code %}
-          <a id="emStockLink" href="#" target="_blank" rel="noopener"
-             title="在东方财富查看 {{ stock_code }} 个股信息"
-             style="margin-left:.5rem;font-size:.78rem;font-weight:500;color:#fff;background:#e11d48;padding:.15rem .5rem;border-radius:.35rem;text-decoration:none;vertical-align:middle;">东方财富 ↗</a>
-          {% endif %}
-        </h1>
-        <div id="overviewMeta" style="color:#6b7280;font-size:.875rem;margin-top:.25rem;">加载中…</div>
-        <div id="overviewBoards" style="display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;margin-top:.4rem;">
-          <span style="color:#6b7280;font-size:.78rem;">所属板块:</span>
-          <span style="color:#9ca3af;font-size:.82rem;">—</span>
-        </div>
-        <!-- 交易详情行（未持仓时不显示）-->
-        <div id="overviewTradeDetail" style="display:none;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.4rem;font-size:.85rem;color:#374151;"></div>
-      </div>
-      <div style="display:flex;gap:1.25rem;align-items:flex-start;flex-wrap:wrap;">
-        <div><div style="color:#6b7280;font-size:.75rem;">最新收盘</div><div id="overviewPrice" style="font-size:1.5rem;font-weight:600;color:#2563eb;">—</div></div>
-        <div><div style="color:#6b7280;font-size:.75rem;">总市值</div><div id="overviewTotalCap" style="font-size:1.5rem;font-weight:600;color:#7c3aed;">—</div></div>
-        <div><div style="color:#6b7280;font-size:.75rem;">流通市值</div><div id="overviewCircCap" style="font-size:1.5rem;font-weight:600;color:#0891b2;">—</div></div>
-        <div><div style="color:#6b7280;font-size:.75rem;">基金持仓数</div><div id="overviewFunds" style="font-size:1.5rem;font-weight:600;color:#16a34a;">—</div></div>
-        <!-- 交易状态 cell -->
-        <div>
-          <div style="color:#6b7280;font-size:.75rem;">交易状态</div>
-          <div id="overviewTradeBadge" style="font-size:1.05rem;font-weight:600;line-height:1.7;">—</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ========== ① 15m K 线图 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap;margin-bottom:.75rem;">
-      <h2 id="kTitle" style="margin:0;font-size:1.125rem;white-space:nowrap;">① 15 分钟 K 线</h2>
+  <!-- ========== ① K 线 + 右侧报价栏（与盘中页 / 日K查看器同款 kx-* / q-* 布局） ========== -->
+  <div class="card sv-kcard" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:1rem;overflow:hidden;">
+    <div class="kx-toolbar">
+      <span class="lv-ktitle" id="kTitle">① 15 分钟 K 线</span>
       <!-- 取数范围：根数 与 日期区间 二选一。填了日期就完全按区间取，清空回到根数。 -->
-      <div style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;justify-content:flex-end;">
-        <select id="kRange" class="form-select" title="未指定日期区间时生效">
-          <option value="500">最近 500 根</option>
-          <option value="1000" selected>最近 1000 根</option>
-          <option value="2000">最近 2000 根</option>
-          <option value="5000">最近 5000 根</option>
-        </select>
-        <span style="color:#d1d5db;">|</span>
-        <input type="date" id="kStart" class="form-select" style="padding:.3rem .4rem;"
-               title="区间起（含）" onchange="onKRangeChange()">
+      <select id="kRange" class="kx-sel" title="未指定日期区间时生效">
+        <option value="500">最近 500 根</option>
+        <option value="1000" selected>最近 1000 根</option>
+        <option value="2000">最近 2000 根</option>
+        <option value="5000">最近 5000 根</option>
+      </select>
+      <span class="kx-range">
+        <input type="date" id="kStart" class="kx-sel" title="区间起（含）" onchange="onKRangeChange()">
         <span style="color:#9ca3af;">→</span>
-        <input type="date" id="kEnd" class="form-select" style="padding:.3rem .4rem;"
-               title="区间止（含当天整日）" onchange="onKRangeChange()">
-        <button type="button" class="btn" onclick="clearKRange()"
-                style="padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
-          清除区间
-        </button>
-        <span style="color:#d1d5db;">|</span>
+        <input type="date" id="kEnd" class="kx-sel" title="区间止（含当天整日）" onchange="onKRangeChange()">
+        <button type="button" class="kx-btn" onclick="clearKRange()">清除区间</button>
+      </span>
+      <span class="kx-tools">
         <!-- 补充数据：TDX 补 1m（本地 zip 优先）→ 重生成 15m；复用下方「1m 数据体检」的单只修复 -->
-        <span id="k15mFresh" style="font-size:.78rem;color:#6b7280;white-space:nowrap;"></span>
-        <button type="button" id="btnFill15m" onclick="fill15m()"
-                title="从本地 zip / TDX 行情服务器补齐缺失的 1 分钟数据，并重新生成 15 分钟 K 线（TDX 1m 约可回溯 100 个交易日）"
-                style="padding:.3rem .7rem;font-size:.8rem;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:6px;cursor:pointer;">
-          ⬇ 补充数据
-        </button>
-        <button type="button" id="btn1mHealth" onclick="toggle1mHealth()"
-                title="检测 1 分钟历史数据：尾部缺失 / 中间断档 / 不足日 / 跨季度重复，并可一键修复"
-                style="position:relative;padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
-          🩺 1m 数据体检
+        <span id="k15mFresh" style="font-size:.74rem;color:#6b7280;white-space:nowrap;"></span>
+        <button type="button" id="btnFill15m" onclick="fill15m()" class="kx-btn kx-btn-pri"
+                title="从本地 zip / TDX 行情服务器补齐缺失的 1 分钟数据，并重新生成 15 分钟 K 线（TDX 1m 约可回溯 100 个交易日）">⬇ 补充数据</button>
+        <button type="button" id="btn1mHealth" onclick="toggle1mHealth()" class="kx-btn" style="position:relative;"
+                title="检测 1 分钟历史数据：尾部缺失 / 中间断档 / 不足日 / 跨季度重复，并可一键修复">
+          🩺 1m 体检
           <span id="h1mDot" style="display:none;position:absolute;top:-4px;right:-4px;width:9px;height:9px;border-radius:50%;background:#dc2626;"></span>
         </button>
-        <button type="button" id="btn1mBackfill" onclick="toggle1mBackfill()"
-                title="用通达信历史分笔聚合 1m，回补最近 3 年的历史（本地已有 / 停牌的日子自动跳过）"
-                style="padding:.3rem .6rem;font-size:.8rem;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;">
-          📜 补历史 1m
-        </button>
-      </div>
+        <button type="button" id="btn1mBackfill" onclick="toggle1mBackfill()" class="kx-btn"
+                title="用通达信历史分笔聚合 1m，回补最近 3 年的历史（本地已有 / 停牌的日子自动跳过）">📜 补历史 1m</button>
+      </span>
     </div>
+    <div class="kx-body">
+      <div class="kx-chart-wrap">
+        <div class="sv-kpanels">
     <!-- 1m 数据体检面板（默认收起；页面加载时后台体检一次，有问题按钮亮红点） -->
     <div id="h1mPanel" style="display:none;margin-bottom:.6rem;padding:.6rem .8rem;border:1px solid #e5e7eb;border-radius:6px;background:#f9fafb;font-size:.84rem;color:#374151;">
       <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;">
@@ -223,101 +186,131 @@
       </label>
       <span id="kTradeHint" style="font-size:.78rem;color:#9ca3af;margin-left:auto;"></span>
     </div>
-    <div id="currentTrend" style="display:none;margin-bottom:.6rem;padding:.6rem .9rem;border-radius:8px;border:1px solid;display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;"></div>
-    <div id="kChart15m" style="width:100%;height:880px;">加载中…</div>
-    <div id="kSummary15m" style="font-size:.85rem;color:#6b7280;margin-top:.25rem;"></div>
+          <div id="currentTrend" style="display:none;margin-bottom:.6rem;padding:.5rem .8rem;border-radius:8px;border:1px solid;align-items:center;gap:.75rem;flex-wrap:wrap;"></div>
+        </div>
+        <div id="kChart15m" style="width:100%;height:860px;"></div>
+        <div id="kSummary15m" style="font-size:.78rem;color:#6b7280;padding:.2rem .8rem .5rem;"></div>
+      </div>
+      <aside class="kx-quote">
+        <div class="q-name"><span id="stockName">—</span><small>{{ stock_code }}</small>
+          <a id="emStockLink" href="#" target="_blank" rel="noopener" class="q-em"
+             title="在东方财富查看 {{ stock_code }} 个股信息">东方财富 ↗</a></div>
+        <span id="poolBadge" style="display:none;margin-top:.3rem;font-size:.74rem;font-weight:600;padding:.1rem .5rem;border-radius:9999px;"></span>
+        <div class="q-date" style="margin-top:.4rem;margin-bottom:0;">最新收盘</div>
+        <div class="q-price" id="overviewPrice" style="color:#2563eb;margin-top:0;">—</div>
+        <div class="q-sec">基本面</div>
+        <div class="q-grid q-grid-1">
+          <div><span>总市值</span><span id="overviewTotalCap" style="color:#7c3aed;">—</span></div>
+          <div><span>流通市值</span><span id="overviewCircCap" style="color:#0891b2;">—</span></div>
+          <div><span>基金持仓数</span><span id="overviewFunds" style="color:#16a34a;">—</span></div>
+        </div>
+        <div class="q-sec">交易状态</div>
+        <div id="overviewTradeBadge">—</div>
+        <!-- 持仓详情（未持仓时不显示）-->
+        <div id="overviewTradeDetail" style="display:none;align-items:center;flex-wrap:wrap;gap:.35rem .5rem;margin-top:.45rem;font-size:.8rem;color:#374151;"></div>
+        <div class="q-sec">所属板块</div>
+        <div id="overviewBoards" class="q-boards"><span class="q-muted">—</span></div>
+        <div id="overviewMeta" class="q-muted" style="margin-top:.6rem;line-height:1.6;">加载中…</div>
+      </aside>
+    </div>
   </div>
+  <style>
+    /* ===== 与 stock_live.html / daily_viewer.html 的 K 线视图同一套样式（kx-* / q-*） ===== */
+    .sv-kcard { --lv-primary:#2563eb; }
+    .lv-ktitle { font-weight:700; font-size:.9rem; color:#0f172a; white-space:nowrap; }
+    .kx-toolbar { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.45rem .8rem; border-bottom:1px solid #eef2f7; background:#fafbfc; }
+    .kx-sel { box-sizing:border-box; height:28px; padding:0 .4rem; border:1px solid #dbe3ec; border-radius:.3rem; font-size:.78rem; background:#fff; color:#334155; }
+    .kx-range { display:inline-flex; align-items:center; gap:.35rem; }
+    .kx-tools { margin-left:auto; display:inline-flex; align-items:center; gap:.4rem; flex-wrap:wrap; }
+    .kx-btn { box-sizing:border-box; height:28px; padding:0 .6rem; border:1px solid #dbe3ec; background:#fff; color:#475569; border-radius:.3rem; font-size:.76rem; cursor:pointer; white-space:nowrap; }
+    .kx-btn:hover { border-color:#94a3b8; }
+    .kx-btn-pri { border-color:#2563eb; background:#2563eb; color:#fff; }
+    .kx-btn-pri:hover { border-color:#1d4ed8; background:#1d4ed8; }
+    .kx-body { display:grid; grid-template-columns:minmax(0,1fr) 300px; position:relative; }
+    .kx-chart-wrap { position:relative; min-width:0; border-right:1px solid #eef2f7; }
+    .sv-kpanels { padding:.6rem .8rem 0; }
+    .sv-kpanels:empty { display:none; }
+    .kx-quote { padding:.8rem .9rem 1rem; font-size:.8rem; font-variant-numeric:tabular-nums; }
+    .q-name { font-size:1rem; font-weight:700; color:#0f172a; display:flex; align-items:baseline; gap:.35rem; }
+    .q-name small { font-weight:500; color:#64748b; font-size:.8rem; }
+    .q-em { margin-left:auto; font-size:.7rem; font-weight:500; color:#fff; background:#e11d48; padding:.1rem .45rem; border-radius:.3rem; text-decoration:none; }
+    .q-price { font-size:1.9rem; font-weight:700; line-height:1.2; margin-top:.15rem; }
+    .q-date { font-size:.72rem; color:#94a3b8; margin-bottom:.6rem; }
+    .q-grid { display:grid; grid-template-columns:1fr 1fr; column-gap:.9rem; row-gap:.28rem; }
+    .q-grid div { display:flex; justify-content:space-between; gap:.4rem; }
+    .q-grid span:first-child { color:#64748b; }
+    .q-grid span:last-child { font-weight:600; color:#1e293b; }
+    .q-grid-1 { grid-template-columns:1fr; }
+    .q-sec { margin:.85rem 0 .4rem; padding-top:.6rem; border-top:1px solid #eef2f7; font-size:.78rem; font-weight:700; color:#334155; display:flex; justify-content:space-between; }
+    .q-muted { color:#94a3b8; font-size:.75rem; }
+    .q-boards { display:flex; flex-wrap:wrap; gap:.3rem; }
+    .q-boards a { background:#eef2ff; color:#3730a3; padding:.12rem .5rem; border-radius:9999px; font-size:.74rem; text-decoration:none; border:1px solid #c7d2fe; }
+    .q-boards a:hover { background:#c7d2fe; }
+    .q-boards a small { color:#6366f1; font-family:monospace; font-size:.68rem; margin-left:.15rem; }
+    @media (max-width:1100px) { .kx-body { grid-template-columns:1fr; } .kx-chart-wrap { border-right:none; border-bottom:1px solid #eef2f7; } }
+  </style>
 
-  <!-- ========== ①‴ 周期振幅正态分布（最重要，放第一位） ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">①‴ 周期振幅分布（上涨 / 下跌 分开正态拟合 + 当前位置）</h2>
-      <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;">
-        <label title="把振幅小于阈值的中间周期与前后相邻同向周期合并成一个大周期，再统计长度/振幅/能量（去噪）"
-               style="display:flex;align-items:center;gap:.3rem;font-size:.82rem;color:#374151;cursor:pointer;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;padding:.2rem .5rem;">
-          <input type="checkbox" id="mergeCyclesToggle" onchange="onMergeToggle()" style="cursor:pointer;" checked>
-          合并 <input id="mergeThr" type="number" value="5" min="0.5" step="0.5"
-                 style="width:46px;padding:.1rem .25rem;border:1px solid #d1d5db;border-radius:4px;"
-                 onchange="if(document.getElementById('mergeCyclesToggle').checked)onMergeToggle()"> % 以下小周期
-        </label>
-        <span style="color:#6b7280;font-size:.78rem;">口径：(本周期内极值 − 周期起点价) / 周期起点价</span>
-        <a id="ampScreenerLink" href="/screener/" target="_blank"
-           title="跳到全市场正态统计表，按周期振幅筛选其它股票" style="font-size:.82rem;color:#2563eb;text-decoration:none;">
-          → 全市场对比（按振幅筛选）
-        </a>
-      </div>
+  <!-- ========== ①‴ 周期分布：振幅 | 长度 | Cycle1mVolMax5 三栏合一张卡（与盘中页同款） ========== -->
+  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;">
+    <div class="lv-dist-head">
+      <b>周期分布</b>
+      <span class="q-muted">上涨 / 下跌分开正态拟合 + 当前位置 · 越靠右剩余空间越小</span>
+      <label title="把振幅小于阈值的中间周期与前后相邻同向周期合并成一个大周期，再统计长度/振幅/能量（去噪）"
+             style="margin-left:auto;display:flex;align-items:center;gap:.3rem;font-size:.78rem;color:#374151;cursor:pointer;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;padding:.15rem .5rem;">
+        <input type="checkbox" id="mergeCyclesToggle" onchange="onMergeToggle()" style="cursor:pointer;" checked>
+        合并 <input id="mergeThr" type="number" value="5" min="0.5" step="0.5"
+               style="width:46px;padding:.05rem .25rem;border:1px solid #d1d5db;border-radius:4px;"
+               onchange="if(document.getElementById('mergeCyclesToggle').checked)onMergeToggle()"> % 以下小周期
+      </label>
+      <span class="lv-tip" title="振幅口径：(本周期内极值 − 周期起点价) / 周期起点价&#10;长度：周期根数&#10;Cycle1mVolMax5：周期内 1m 量能峰值">ⓘ 口径</span>
     </div>
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;">
-      <div style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#b91c1c;">↑ 上涨周期</h3>
-          <span id="ampDistInfoUp" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="ampDistChartUp" style="width:100%;height:320px;">加载中…</div>
+    <div class="sv-dist-grid">
+      <div class="sv-dist-col">
+        <div class="sv-dist-sub">📈 周期振幅
+          <a id="ampScreenerLink" href="/screener/" target="_blank" title="跳到全市场正态统计表，按周期振幅筛选其它股票">全市场对比 →</a></div>
+        <div class="lv-dist-dir c-up">↑ 上涨周期</div>
+        <div id="ampDistInfoUp" class="lv-dist-info"></div>
+        <div id="ampDistChartUp" class="lv-dist-chart"></div>
+        <div class="lv-dist-dir c-dn">↓ 下跌周期</div>
+        <div id="ampDistInfoDn" class="lv-dist-info"></div>
+        <div id="ampDistChartDn" class="lv-dist-chart"></div>
       </div>
-      <div style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#15803d;">↓ 下跌周期</h3>
-          <span id="ampDistInfoDn" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="ampDistChartDn" style="width:100%;height:320px;">加载中…</div>
+      <div class="sv-dist-col">
+        <div class="sv-dist-sub">⏱ 周期长度
+          <a id="lenScreenerLink" href="/screener/" target="_blank" title="跳到全市场正态统计表，按周期长度筛选其它股票">全市场对比 →</a></div>
+        <div class="lv-dist-dir c-up">↑ 上涨周期</div>
+        <div id="cycleDistInfoUp" class="lv-dist-info"></div>
+        <div id="cycleDistChartUp" class="lv-dist-chart"></div>
+        <div class="lv-dist-dir c-dn">↓ 下跌周期</div>
+        <div id="cycleDistInfoDn" class="lv-dist-info"></div>
+        <div id="cycleDistChartDn" class="lv-dist-chart"></div>
       </div>
-    </div>
-  </div>
-
-  <!-- ========== ①⁗ 周期长度正态分布 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">①⁗ 周期长度分布（上涨 / 下跌 分开正态拟合 + 当前位置）</h2>
-      <a id="lenScreenerLink" href="/screener/" target="_blank"
-         title="跳到全市场正态统计表，按周期长度筛选其它股票" style="font-size:.82rem;color:#2563eb;text-decoration:none;">
-        → 全市场对比（按长度筛选）
-      </a>
-    </div>
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;">
-      <div style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#b91c1c;">↑ 上涨周期</h3>
-          <span id="cycleDistInfoUp" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="cycleDistChartUp" style="width:100%;height:320px;">加载中…</div>
-      </div>
-      <div style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#15803d;">↓ 下跌周期</h3>
-          <span id="cycleDistInfoDn" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="cycleDistChartDn" style="width:100%;height:320px;">加载中…</div>
+      <div class="sv-dist-col">
+        <div class="sv-dist-sub">🔊 Cycle1mVolMax5
+          <a id="v5ScreenerLink" href="/screener/" target="_blank" title="跳到全市场正态统计表，按 1m 量能峰值筛选其它股票">全市场对比 →</a></div>
+        <div class="lv-dist-dir c-up">↑ 上涨周期</div>
+        <div id="v5DistInfoUp" class="lv-dist-info"></div>
+        <div id="v5DistChartUp" class="lv-dist-chart"></div>
+        <div class="lv-dist-dir c-dn">↓ 下跌周期</div>
+        <div id="v5DistInfoDn" class="lv-dist-info"></div>
+        <div id="v5DistChartDn" class="lv-dist-chart"></div>
       </div>
     </div>
   </div>
-
-  <!-- ========== ①⁙ Cycle1mVolMax5 正态分布 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">①⁙ Cycle1mVolMax5 分布（上涨 / 下跌 分开正态拟合 + 当前位置）</h2>
-      <a id="v5ScreenerLink" href="/screener/" target="_blank"
-         title="跳到全市场正态统计表，按 1m 量能峰值筛选其它股票" style="font-size:.82rem;color:#2563eb;text-decoration:none;">
-        → 全市场对比（按量能筛选）
-      </a>
-    </div>
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;">
-      <div style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#b91c1c;">↑ 上涨周期</h3>
-          <span id="v5DistInfoUp" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="v5DistChartUp" style="width:100%;height:320px;">加载中…</div>
-      </div>
-      <div style="flex:1;min-width:320px;">
-        <div style="display:flex;flex-direction:column;align-items:stretch;gap:.2rem;margin-bottom:.4rem;">
-          <h3 style="margin:0;font-size:.95rem;color:#15803d;">↓ 下跌周期</h3>
-          <span id="v5DistInfoDn" style="color:#6b7280;font-size:.8rem;"></span>
-        </div>
-        <div id="v5DistChartDn" style="width:100%;height:320px;">加载中…</div>
-      </div>
-    </div>
-  </div>
+  <style>
+    .lv-dist-head { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; margin-bottom:.5rem; font-size:.95rem; color:#0f172a; }
+    .lv-tip { font-size:.74rem; color:#64748b; cursor:help; }
+    .sv-dist-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; }
+    .sv-dist-col + .sv-dist-col { border-left:1px dashed #e5e7eb; padding-left:1rem; }
+    .sv-dist-sub { font-weight:700; font-size:.84rem; color:#334155; display:flex; align-items:baseline; justify-content:space-between; }
+    .sv-dist-sub a { font-weight:400; font-size:.74rem; color:#2563eb; text-decoration:none; }
+    .lv-dist-dir { font-weight:700; font-size:.76rem; margin-top:.35rem; }
+    .lv-dist-info { font-size:.74rem; color:#64748b; line-height:1.5; min-height:1.1rem; font-variant-numeric:tabular-nums; }
+    .lv-dist-chart { width:100%; height:300px; }
+    .c-up { color:#b91c1c; }
+    .c-dn { color:#15803d; }
+    @media (max-width:1200px) { .sv-dist-grid { grid-template-columns:1fr 1fr; } .sv-dist-col:nth-child(3) { grid-column:1 / -1; border-left:none; padding-left:0; border-top:1px dashed #e5e7eb; padding-top:.5rem; } }
+  </style>
 
   <!-- ========== ①″ 历史局数据表（每个周期的长度/振幅/量能，可筛选排序） ========== -->
   <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
@@ -368,8 +361,10 @@
     </div>
   </div>
 
+  <!-- 两两并排：宽屏下省掉一半纵向滚动 -->
+  <div class="sv-pair">
   <!-- ========== ② 1m 数据 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
+  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;min-width:0;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
       <h2 style="margin:0;font-size:1.125rem;">② 1 分钟数据</h2>
       <select id="oneMinDate" class="form-select" style="min-width:160px;"><option>加载日期…</option></select>
@@ -378,8 +373,25 @@
     <div id="kChart1m" style="width:100%;height:380px;color:#9ca3af;text-align:center;padding-top:120px;">选择日期查看 1m K 线</div>
   </div>
 
+  <!-- ========== ⑥ 基金持仓时序 ========== -->
+  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;min-width:0;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
+      <h2 style="margin:0;font-size:1.125rem;">⑥ 基金持仓数时序</h2>
+      <select id="fundDays" class="form-select">
+        <option value="180">最近 180 天</option>
+        <option value="365" selected>最近 1 年</option>
+        <option value="730">最近 2 年</option>
+        <option value="1825">最近 5 年</option>
+      </select>
+    </div>
+    <div id="fundChart" style="width:100%;height:380px;">加载中…</div>
+  </div>
+
+  </div>
+
+  <div class="sv-pair">
   <!-- ========== ④ 关键指标摘要 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
+  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;min-width:0;">
     <h2 style="margin:0 0 .75rem 0;font-size:1.125rem;">④ 关键指标摘要</h2>
     <div id="metricsBox" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.75rem;">
       <div style="color:#9ca3af;">加载中…</div>
@@ -387,7 +399,7 @@
   </div>
 
   <!-- ========== ⑤ 最近预测 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
+  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;min-width:0;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
       <h2 style="margin:0;font-size:1.125rem;">⑤ 最近 RNN 预测</h2>
       <span id="predCount" style="color:#6b7280;font-size:.85rem;"></span>
@@ -410,19 +422,11 @@
     </div>
   </div>
 
-  <!-- ========== ⑥ 基金持仓时序 ========== -->
-  <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
-      <h2 style="margin:0;font-size:1.125rem;">⑥ 基金持仓数时序</h2>
-      <select id="fundDays" class="form-select">
-        <option value="180">最近 180 天</option>
-        <option value="365" selected>最近 1 年</option>
-        <option value="730">最近 2 年</option>
-        <option value="1825">最近 5 年</option>
-      </select>
-    </div>
-    <div id="fundChart" style="width:100%;height:380px;">加载中…</div>
   </div>
+  <style>
+    .sv-pair { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; margin-bottom:1rem; align-items:start; }
+    @media (max-width:1100px) { .sv-pair { grid-template-columns:1fr; } }
+  </style>
 
   <!-- ========== ①· 15m 数据表（最近 N 根，分页） ========== -->
   <div class="card" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.25rem;margin-bottom:1rem;">
@@ -634,34 +638,21 @@ async function loadOverview() {
   const d = j.data;
   document.getElementById('stockName').innerText = d.name || '—';
   document.getElementById('overviewMeta').innerHTML = `
-    分类: ${d.classification || '—'} &nbsp;|&nbsp;
-    东财: ${d.es_code || '—'} &nbsp;|&nbsp;
-    最新数据日期: ${d.latest_date || '—'}`;
+    分类 ${d.classification || '—'}<br>
+    东财 ${d.es_code || '—'}<br>
+    最新数据日期 ${d.latest_date || '—'}`;
   if (d.latest_close != null) document.getElementById('overviewPrice').innerText = d.latest_close.toFixed(2);
   if (d.fund_holdings_count != null) document.getElementById('overviewFunds').innerText = d.fund_holdings_count;
 
-  // ---- 所属板块 chips（点击跳板块趋势页）----
+  // ---- 所属板块 chips（右侧报价栏，点击跳板块趋势页）----
   const boardsEl = document.getElementById('overviewBoards');
   const boards = d.boards || [];
-  if (boards.length) {
-    boardsEl.innerHTML = '<span style="color:#6b7280;font-size:.78rem;">所属板块:</span>' +
-      boards.map(b => {
+  boardsEl.innerHTML = boards.length
+    ? boards.map(b => {
         const t = b.as_of ? `归属日期 ${b.as_of} · 点击查看板块趋势` : '点击查看板块趋势';
-        return `<a href="/board_data/board?code=${b.board_code}" target="_blank"
-                  title="${t}"
-                  style="background:#eef2ff;color:#3730a3;padding:.18rem .55rem;border-radius:9999px;
-                         font-size:.8rem;text-decoration:none;border:1px solid #c7d2fe;
-                         transition:background .15s;"
-                  onmouseover="this.style.background='#c7d2fe'"
-                  onmouseout="this.style.background='#eef2ff'">
-                  ${b.board_name}
-                  <span style="color:#6366f1;font-family:monospace;font-size:.72rem;">${b.board_code}</span>
-                </a>`;
-      }).join('');
-  } else {
-    boardsEl.innerHTML = '<span style="color:#6b7280;font-size:.78rem;">所属板块:</span>' +
-      '<span style="color:#9ca3af;font-size:.82rem;">暂无板块归属数据</span>';
-  }
+        return `<a href="/board_data/board?code=${b.board_code}" target="_blank" title="${t}">${b.board_name}<small>${b.board_code}</small></a>`;
+      }).join('')
+    : '<span class="q-muted">暂无板块归属数据</span>';
 
   // ---- 总市值 / 流通市值 ----
   const totalEl = document.getElementById('overviewTotalCap');
