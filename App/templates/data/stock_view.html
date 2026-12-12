@@ -204,6 +204,8 @@
           <div><span>流通市值</span><span id="overviewCircCap" style="color:#0891b2;">—</span></div>
           <div><span>基金持仓数</span><span id="overviewFunds" style="color:#16a34a;">—</span></div>
         </div>
+        <div class="q-sec">估值 <small id="valAsOf"></small></div>
+        <div id="valBox" class="q-grid q-grid-1"><span class="q-muted">加载中…</span></div>
         <div class="q-sec">交易状态</div>
         <div id="overviewTradeBadge">—</div>
         <!-- 持仓详情（未持仓时不显示）-->
@@ -643,6 +645,7 @@ async function loadOverview() {
     最新数据日期 ${d.latest_date || '—'}`;
   if (d.latest_close != null) document.getElementById('overviewPrice').innerText = d.latest_close.toFixed(2);
   if (d.fund_holdings_count != null) document.getElementById('overviewFunds').innerText = d.fund_holdings_count;
+  ensureValuation().then(renderValuationBox);   // 现价到手后重算估值区块的「距现价%」
 
   // ---- 所属板块 chips（右侧报价栏，点击跳板块趋势页）----
   const boardsEl = document.getElementById('overviewBoards');
@@ -1013,6 +1016,16 @@ async function load15m() {
     }
   } catch (e) { /* 无交易记录或表不存在时静默跳过 */ }
 
+  // ---- 分析报告估值线：合理价 / 安全边际价（不撑开 y 轴，区间外贴边标注）----
+  await ensureValuation();
+  const vm = buildValuationMarks(data, yRange);
+  if (vm) shapes.push(...vm.shapes);
+
+  // 时间轴刻度精简成「MM-DD HH:MM」、水平排列（底部留给时间滑块，与盘中页一致）
+  const _tickEvery = Math.max(1, Math.ceil(x.length / 12));
+  const _tickvals = [], _ticktext = [];
+  x.forEach((v, i) => { if (i % _tickEvery === 0) { _tickvals.push(v); _ticktext.push(String(v || '').slice(5, 16)); } });
+
   // ---- MACD 子图数据 ----
   const dif = data.map(r => r.dif);
   const dea = data.map(r => r.dea);
@@ -1062,8 +1075,9 @@ async function load15m() {
     hoverlabel:{bgcolor:'rgba(255,255,255,0.96)', bordercolor:'#d1d5db',
                 font:{size:11, color:'#111827'}, align:'left'},
     xaxis:{
-      rangeslider:{visible:false},   // 去掉底部时间条：它会把K线/量/MACD缩小重画一遍，造成重复观感；缩放用鼠标在主图拖框
-      type:'category', tickangle:-45, nticks:12, tickfont:{size:10},
+      // 底部时间滑块（与盘中页同款）：拖两端手柄选时间段，拖中间平移
+      rangeslider:{visible:true, thickness:0.14, bgcolor:'#f8fafc', bordercolor:'#e2e8f0', borderwidth:1},
+      type:'category', tickangle:0, tickvals:_tickvals, ticktext:_ticktext, tickfont:{size:10},
       showspikes:true, spikemode:'across', spikesnap:'cursor',
       spikethickness:1, spikedash:'dot', spikecolor:'#94a3b8',
     },
@@ -1074,6 +1088,7 @@ async function load15m() {
     showlegend: true,
     legend: { orientation: 'h', y: 1.02, x: 0 },
     shapes: shapes.concat(tradeShapes),
+    annotations: vm ? vm.annotations : [],
   }, {responsive:true, locale:'zh-CN'});
 
   if (!hasMacd) {
@@ -1084,6 +1099,87 @@ async function load15m() {
     document.getElementById('kSummary15m').innerHTML +=
       '&nbsp;|&nbsp;<span style="color:#9ca3af;">均线字段为空</span>';
   }
+}
+
+// ===== 分析报告估值：最新一份报告的合理价(fair_mid) + 安全边际价(buy_below) =====
+// 与 stock_live.html 同口径。回放视角下 withAsOf 带 as_of，只取当天及之前的报告。
+let VALUATION = null, _valPromise = null;
+function ensureValuation() {
+  if (!_valPromise) {
+    _valPromise = fetchJson(withAsOf(`${API}/reports`)).then(r => {
+      const reps = (r && r.success && r.data && r.data.reports) || [];
+      VALUATION = reps.find(v => v.fair_mid != null || v.buy_below != null) || null;   // 已按 as_of_date 倒序
+    }).catch(() => { VALUATION = null; }).then(renderValuationBox);
+  }
+  return _valPromise;
+}
+
+// 报价栏「估值」区块：数值 + 距最新收盘的百分比
+function renderValuationBox() {
+  const box = document.getElementById('valBox');
+  if (!box) return;
+  const v = VALUATION;
+  const asOf = document.getElementById('valAsOf');
+  if (!v) {
+    box.innerHTML = `<span class="q-muted">暂无分析报告 · <a href="/stock/reports?code=${CODE}" style="color:#2563eb;text-decoration:none;">去看看 →</a></span>`;
+    if (asOf) asOf.textContent = '';
+    return;
+  }
+  if (asOf) asOf.textContent = v.as_of_date ? `报告 ${v.as_of_date}` : '';
+  const pTxt = document.getElementById('overviewPrice').innerText;
+  const last = parseFloat(pTxt);
+  const f = x => x == null ? '—' : (+x).toFixed(2);
+  const dist = y => (y == null || !(last > 0)) ? ''
+    : `<small class="q-muted" style="font-weight:400;margin-left:.3rem;">${y >= last ? '+' : ''}${((y - last) / last * 100).toFixed(1)}%</small>`;
+  const row = (k, val, col) => `<div><span>${k}</span><span style="color:${col || '#1e293b'};">${val}</span></div>`;
+  box.innerHTML =
+      row('合理价', f(v.fair_mid) + dist(v.fair_mid), '#475569')
+    + (v.fair_low != null || v.fair_high != null ? row('合理区间', `${f(v.fair_low)} ~ ${f(v.fair_high)}`) : '')
+    + row('安全边际价', f(v.buy_below) + dist(v.buy_below), '#15803d')
+    + (v.mos_required != null ? row('要求安全边际', Math.round(v.mos_required * 100) + '%') : '');
+}
+
+// 落在可视价格区间内 → 水平虚线 + 右侧数值标签；区间外 → 贴上/下边缘标「↑/↓ 名称 价格（距现价%）」
+function buildValuationMarks(data, yRange) {
+  if (!VALUATION || !data.length) return null;
+  let lo, hi;
+  if (yRange) [lo, hi] = yRange;
+  else {
+    lo = Math.min(...data.map(r => r.low).filter(v => v > 0));
+    hi = Math.max(...data.map(r => r.high).filter(v => v > 0));
+  }
+  if (!isFinite(lo) || !isFinite(hi)) return null;
+  const last = data[data.length - 1].close;
+  const v = VALUATION;
+  const mos = v.mos_required != null ? `，边际 ${Math.round(v.mos_required * 100)}%` : '';
+  const lines = [
+    { y: v.fair_mid, name: '合理价', color: '#475569' },
+    { y: v.buy_below, name: '安全边际价', color: '#15803d', extra: mos },
+  ].filter(l => l.y != null);
+  const shapes = [], annotations = [], pinned = { top: [], bottom: [] };
+  lines.forEach(l => {
+    const pct = last ? (l.y - last) / last * 100 : null;
+    const pctTxt = pct == null ? '' : `（${pct > 0 ? '+' : ''}${pct.toFixed(1)}%${l.extra || ''}）`;
+    const tag = `${l.name} ${(+l.y).toFixed(2)}${pctTxt}`;
+    const hover = `${l.name}：${(+l.y).toFixed(2)}<br>报告 ${v.as_of_date || '—'}`;
+    const base = { xref: 'paper', x: 1, xanchor: 'right', showarrow: false, hovertext: hover,
+                   font: { size: 10, color: '#fff' }, bgcolor: l.color, borderpad: 2, opacity: 0.9 };
+    if (l.y >= lo && l.y <= hi) {
+      shapes.push({ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: l.y, y1: l.y,
+                    line: { color: l.color, width: 1.2, dash: 'dash' }, layer: 'above' });
+      annotations.push({ ...base, yref: 'y', y: l.y, yanchor: 'bottom', text: tag });
+    } else {
+      const up = l.y > hi;
+      const a = { ...base, yref: 'y', y: up ? hi : lo, yanchor: up ? 'top' : 'bottom',
+                  text: `${up ? '↑' : '↓'} ${tag}` };
+      annotations.push(a);
+      pinned[up ? 'top' : 'bottom'].push({ a, p: l.y });
+    }
+  });
+  // 两条贴同一边时错开：离现价越远的越贴边
+  pinned.top.sort((m, n) => n.p - m.p).forEach((m, i) => { m.a.yshift = -i * 16; });
+  pinned.bottom.sort((m, n) => m.p - n.p).forEach((m, i) => { m.a.yshift = i * 16; });
+  return { shapes, annotations };
 }
 
 // ---------- ①· 15m 数据表（最近 N 根，分页，全字段）----------
