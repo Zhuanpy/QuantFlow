@@ -976,17 +976,24 @@ def check_trading_day():
         from datetime import time as dt_time
         market_closed = now.time() >= dt_time(15, 0)
 
-        # 查询最新的下载记录
-        latest_record = dlr.query.filter(
-            dlr.record_date != date(2050, 1, 1)
-        ).order_by(dlr.end_date.desc()).first()
-
-        data_up_to_date = False
-        last_end_date = None
-        if latest_record:
-            last_end_date = latest_record.end_date.isoformat() if latest_record.end_date else None
-            if latest_record.end_date and latest_record.end_date >= latest_trading_date:
-                data_up_to_date = True
+        # 「是否最新」必须逐只数股票池里还有多少落后，不能拿 end_date 最大的那一行当代表：
+        # 个股页「补充数据」/数据修复只要把任意一只补到最新，代表行就会命中它，
+        # 徽标就会显示「已是最新」，而实际全池停在半个月前（2026-11-26 就这样漏了两周）。
+        # 口径同 download_file 的 stale_pool_count。
+        pool_ids = _active_pool_stock_ids()
+        stale_pool_count = dlr.query.filter(
+            dlr.stock_code_id.in_(pool_ids),
+            dlr.end_date != date(2050, 1, 1),
+            dlr.record_date != date(2050, 1, 1),
+            dlr.end_date < latest_trading_date,
+        ).count() if pool_ids else 0
+        oldest = dlr.query.filter(
+            dlr.stock_code_id.in_(pool_ids),
+            dlr.end_date != date(2050, 1, 1),
+            dlr.record_date != date(2050, 1, 1),
+        ).with_entities(db.func.min(dlr.end_date)).scalar() if pool_ids else None
+        last_end_date = oldest.isoformat() if oldest else None
+        data_up_to_date = stale_pool_count == 0
 
         return jsonify({
             'success': True,
@@ -995,7 +1002,11 @@ def check_trading_day():
             'latest_trading_date': latest_trading_date.isoformat(),
             'last_end_date': last_end_date,
             'data_up_to_date': data_up_to_date,
-            'message': _get_trading_day_message(is_today_trading, market_closed, data_up_to_date, latest_trading_date)
+            'stale_pool_count': stale_pool_count,
+            # latest_trading_date 在 15:00 前已是上一个交易日，所以盘中这个落后计数同样成立
+            'message': (f"股票池 {stale_pool_count} 只落后于 {latest_trading_date}（最早 {last_end_date}）"
+                        if stale_pool_count
+                        else _get_trading_day_message(is_today_trading, market_closed, data_up_to_date, latest_trading_date))
         })
     except Exception as e:
         logging.error(f"检查交易日失败: {e}")
@@ -2448,6 +2459,45 @@ def api_get_download_records():
     except Exception as e:
         logging.error(f"获取下载记录失败: {e}")
         return jsonify({'error': str(e)}), 500
+
+
+@download_data_bp.route('/api/pool_stale_summary', methods=['GET'])
+def api_pool_stale_summary():
+    """盘后下载页「一键修复落后」的取数源：股票池 + 板块里 end_date < 最新交易日 的记录。
+
+    个股和板块分开返回（最落后优先）——个股走数据修复链(/api/repair_codes：zip→TDX分笔→新浪)，
+    板块不进修复链，由前端随后触发一次常规盘后下载（日K 按缺口自动扩大回溯，1m 东财最多 5 天）。
+    口径与列表 scope=pool&stale_only=1 一致：排除忽略(2050-01-01)和退市(名称含「退」)。"""
+    try:
+        latest_td, _is_td = get_latest_trading_date()
+        q = _apply_scope(dlr.query, 'pool').filter(
+            dlr.end_date.isnot(None),
+            dlr.end_date < latest_td,
+            dlr.end_date != date(2050, 1, 1),
+            dlr.record_date != date(2050, 1, 1),
+        ).join(StockCodes, StockCodes.id == dlr.stock_code_id).filter(
+            ~StockCodes.name.like('%退%')
+        ).with_entities(StockCodes.code, dlr.end_date).order_by(dlr.end_date.asc(), StockCodes.code.asc())
+        stocks, boards, seen = [], [], set()
+        oldest_stock = oldest_board = None
+        for code, end in q.all():
+            if not code or code in seen:
+                continue
+            seen.add(code)
+            if code.startswith('BK'):
+                boards.append(code)
+                oldest_board = oldest_board or end
+            else:
+                stocks.append(code)
+                oldest_stock = oldest_stock or end
+        fmt = lambda d: d.strftime('%Y-%m-%d') if d else None
+        return jsonify({'success': True, 'latest_trading_date': fmt(latest_td),
+                        'stocks': stocks, 'boards': boards,
+                        'oldest_stock_end': fmt(oldest_stock), 'oldest_board_end': fmt(oldest_board)})
+    except Exception as e:
+        db.session.rollback()
+        logging.exception('pool_stale_summary 失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @download_data_bp.route('/api/repair_stale_records', methods=['POST'])
