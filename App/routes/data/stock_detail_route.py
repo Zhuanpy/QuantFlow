@@ -102,11 +102,45 @@ def _valid_page_code(raw: str) -> str:
     return s if _PAGE_CODE_RE.match(s) else ''
 
 
+# 美股代码：1~5 个字母（可带 .B 这类股份类别后缀）或指数 .SPX，可带 US. 前缀。
+# 限 5 个字母：/stock/<code> 路径式会接住 reports 这类单词，不能当成代码。
+_US_CODE_RE = re.compile(r'^(?:US\.)?(?:\.[A-Z]{2,5}|[A-Z]{1,5}(?:\.[A-Z])?)$')
+
+
+def _us_symbol_of(raw: str):
+    s = (raw or '').strip().upper()
+    if not s or re.match(r'^(SH|SZ|BJ)\d{6}$', s) or re.match(r'^BK\d', s):
+        return None
+    if not _US_CODE_RE.match(s):
+        return None
+    return s[3:] if s.startswith('US.') else s
+
+
+def _us_notice(raw: str, page_label: str):
+    """输入的是美股代码 → 渲染「此页暂不支持美股」提示页（3 秒后跳美股档案页）。
+    这些页面的数据、交易时段、日历目前都是 A 股口径（美股接入是二期）。不是美股返回 None。"""
+    sym = _us_symbol_of(raw)
+    if not sym:
+        return None
+    info = None
+    try:
+        from App.models.data.UsStock import UsStock
+        UsStock.ensure_table()
+        row = UsStock.query.filter_by(symbol=sym).first()
+        info = row.to_dict() if row else None
+    except Exception:
+        db.session.rollback()
+    return render_template('data/us_not_supported.html', symbol=sym, info=info, page_label=page_label)
+
+
 @stock_detail_bp.route('/')
 @stock_detail_bp.route('/<code>')
 def stock_detail_page(code: str = None):
     if not code:
         code = (request.args.get('code') or '').strip()
+    notice = _us_notice(code, '收盘后')
+    if notice:
+        return notice
     code = _resolve_stock_code(code)
     return render_template('data/stock_view.html', stock_code=code,
                            view_mode='after_close', period=_read_period_arg())
@@ -114,7 +148,11 @@ def stock_detail_page(code: str = None):
 
 @stock_detail_bp.route('/live')
 def stock_live_page():
-    code = _resolve_stock_code((request.args.get('code') or '').strip())
+    raw = (request.args.get('code') or '').strip()
+    notice = _us_notice(raw, '盘中')
+    if notice:
+        return notice
+    code = _resolve_stock_code(raw)
     return render_template('data/stock_live.html', stock_code=code,
                            period=_read_period_arg())
 
@@ -122,7 +160,11 @@ def stock_live_page():
 @stock_detail_bp.route('/reports')
 def stock_reports_page():
     """「📑 分析报告」视角：该股全部估值报告（Claude 分析后入库，见 scripts/Others/save_stock_report.py）。"""
-    code = _resolve_stock_code((request.args.get('code') or '').strip())
+    raw = (request.args.get('code') or '').strip()
+    notice = _us_notice(raw, '分析报告')
+    if notice:
+        return notice
+    code = _resolve_stock_code(raw)
     name = None
     if code:
         try:
@@ -137,7 +179,11 @@ def stock_reports_page():
 
 @stock_detail_bp.route('/replay')
 def stock_replay_page():
-    code = _resolve_stock_code((request.args.get('code') or '').strip())
+    raw = (request.args.get('code') or '').strip()
+    notice = _us_notice(raw, '历史回放')
+    if notice:
+        return notice
+    code = _resolve_stock_code(raw)
     return render_template('data/stock_view.html', stock_code=code,
                            view_mode='replay', period=_read_period_arg())
 
