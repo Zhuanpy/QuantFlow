@@ -38,6 +38,12 @@ def _p15(code: str) -> Path:
 
 
 def _load_15m(code: str) -> pd.DataFrame:
+    from App.utils.market import us_symbol
+    if us_symbol(code):
+        # 美股：data/us/15m（美股数据维护页生成，美东时间）
+        from App.services.us_15m_service import read_15m
+        df = read_15m(us_symbol(code))
+        return df.sort_values('date').reset_index(drop=True) if not df.empty else df
     fp = _p15(code)
     if not fp.exists():
         return pd.DataFrame()
@@ -52,9 +58,16 @@ def _load_15m(code: str) -> pd.DataFrame:
     return df.dropna(subset=['date']).sort_values('date').reset_index(drop=True)
 
 
-def _prev_trading_day(today=None):
-    """today 之前的最近一个交易日（日历拿不到时按工作日估）。"""
+def _prev_trading_day(today=None, code=None):
+    """today 之前的最近一个交易日（日历拿不到时按工作日估）。
+    美股：最新「已收盘」的美股交易日（美东，读本地日历缓存，不连富途）。"""
     from datetime import date
+    from App.utils.market import is_us
+    if code and is_us(code):
+        from App.services.us_maint_service import load_calendar, latest_complete_day
+        d = latest_complete_day(load_calendar()['days'])
+        if d:
+            return d
     today = today or date.today()
     try:
         from App.routes.data.download_data_route import get_trading_dates
@@ -81,6 +94,9 @@ def _load_frames(code: str):
     hist = _load_15m(code)
     if hist.empty:
         return hist, hist
+    from App.utils.market import is_us
+    if is_us(code):
+        return hist, hist                   # 美股没有盘中实时源：live 就是本地 15m
     today = pd.Timestamp.now().normalize()
     if hist['date'].iloc[-1] >= today:
         return hist, hist
@@ -97,11 +113,11 @@ def _load_frames(code: str):
     return hist, live.dropna(subset=['date']).reset_index(drop=True)
 
 
-def _hist_is_fresh(hist: pd.DataFrame) -> bool:
+def _hist_is_fresh(hist: pd.DataFrame, code: str = None) -> bool:
     """本地 15m 是否已更新到上一个交易日（落后时不能据它判「段已走完 / 找不到段」）。"""
     if hist.empty:
         return False
-    return hist['date'].iloc[-1].date() >= _prev_trading_day()
+    return hist['date'].iloc[-1].date() >= _prev_trading_day(code=code)
 
 
 def _segment_of(df: pd.DataFrame, seg_start_at, since=None) -> dict:
@@ -187,17 +203,20 @@ BAR_TIMES = ('09:45', '10:00', '10:15', '10:30', '10:45', '11:00', '11:15', '11:
              '13:15', '13:30', '13:45', '14:00', '14:15', '14:30', '14:45', '15:00')
 
 
-def _bars_between(start, end) -> int:
-    """两个时刻之间的 15m 根数（跳周末与午休，不计节假日停牌）。end 早于 start 返回 0。"""
+def _bars_between(start, end, code: str = None) -> int:
+    """两个时刻之间的 15m 根数（跳周末与午休，不计节假日停牌）。end 早于 start 返回 0。
+    美股（code 给美股代码）按 26 根/日（09:45~16:00 美东）。"""
     if not start or not end or end <= start:
         return 0
+    from App.utils.market import bar_times
+    times = bar_times(code) if code else BAR_TIMES
 
     def _slot(dt):
         hm = dt.strftime('%H:%M')
-        for i, t in enumerate(BAR_TIMES):
+        for i, t in enumerate(times):
             if hm <= t:
                 return i
-        return len(BAR_TIMES) - 1
+        return len(times) - 1
 
     days = 0
     d = start.date()
@@ -205,7 +224,12 @@ def _bars_between(start, end) -> int:
         d += timedelta(days=1)
         if d.weekday() < 5:
             days += 1
-    return max(0, days * len(BAR_TIMES) + _slot(end) - _slot(start))
+    return max(0, days * len(times) + _slot(end) - _slot(start))
+
+
+def _now_for(code):
+    from App.utils.market import now_for
+    return now_for(code)
 
 
 def _f(v):
@@ -267,7 +291,7 @@ def create(payload: dict) -> dict:
         signal_name=(payload.get('signal_name') or None),
         seg_start_at=seg_start,
         seg_start_price=_f(payload.get('seg_start_price')),
-        forecast_at=datetime.now(),
+        forecast_at=_now_for(code),
         price_at=_f(payload.get('price_at')),
         bars_at=_i(payload.get('bars_at')),
         amp_walked_pct=_f(payload.get('amp_walked_pct')),
@@ -290,13 +314,17 @@ def create(payload: dict) -> dict:
 
     # 量能快照：服务端自己算，前端不用传 —— 口径要和 bottom_volume_signal 一致，
     # 放前端算迟早会两边漂。任何一环取不到都只留空，不阻断保存。
+    from App.utils.market import is_us
     try:
-        from App.services.forecast_volume_context import collect as _vol
-        v = _vol(code, direction)
-        for k in ('rvol_15m', 'rvol_base_n', 'v5_dn_pct', 'amp_dn_pct',
-                  'vol_board_code', 'vol_board_name', 'board_rvol',
-                  'bottom_vol_hit', 'vol_note'):
-            setattr(fc, k, v.get(k))
+        if is_us(code):
+            fc.vol_note = '美股暂不采集量能（口径依赖 A 股分位快照/板块）'
+        else:
+            from App.services.forecast_volume_context import collect as _vol
+            v = _vol(code, direction)
+            for k in ('rvol_15m', 'rvol_base_n', 'v5_dn_pct', 'amp_dn_pct',
+                      'vol_board_code', 'vol_board_name', 'board_rvol',
+                      'bottom_vol_hit', 'vol_note'):
+                setattr(fc, k, v.get(k))
     except Exception as e:
         logger.warning(f'[forecast] {code} 量能快照采集失败（不影响保存）: {e}')
 
@@ -367,7 +395,7 @@ def refresh(fc: CycleForecast, df: pd.DataFrame = None, live_price=None,
         if hseg and hseg.get('is_active'):
             seg = seg or hseg               # 收盘口径段还在走 → 先按在走处理，收盘后再定
             seg = {**seg, 'is_active': True}
-    if (not seg or not seg.get('is_active')) and not _hist_is_fresh(hist):
+    if (not seg or not seg.get('is_active')) and not _hist_is_fresh(hist, fc.stock_code):
         return False                        # 数据没跟上，不下「段已走完」的结论（误判作废的也先不动）
 
     if reopen:
@@ -417,7 +445,7 @@ def refresh(fc: CycleForecast, df: pd.DataFrame = None, live_price=None,
     hit = (ext <= fc.target_price) if down else (ext >= fc.target_price)
     if hit and seg.get('bars_after') and fc.reached_at is None:
         fc.reached_price = round(float(ext), 3)
-        fc.reached_at = seg.get('extreme_at') or datetime.now()
+        fc.reached_at = seg.get('extreme_at') or _now_for(fc.stock_code)
         note = (f'下预估后{"最低" if down else "最高"} {fc.reached_price} '
                 f'已达目标 {fc.target_price}')
         if fc.status == ST_PENDING:
@@ -555,7 +583,10 @@ def backfill_volume(limit: int = 500, force: bool = False) -> dict:
     rows = q.order_by(CycleForecast.id.desc()).limit(limit).all()
 
     ok, empty, failed = 0, 0, []
+    from App.utils.market import is_us
     for fc in rows:
+        if is_us(fc.stock_code):
+            continue
         try:
             v = _vol(fc.stock_code, fc.direction, as_of=fc.forecast_at)
         except Exception as e:
@@ -761,6 +792,9 @@ def convert_to_plan(fc_id: int, quantity: int = 100, trade_mode: str = 'simulate
         raise ValueError(f'预估 {fc_id} 不存在')
     if fc.plan_id:
         return {'plan_id': fc.plan_id, 'already': True}
+    from App.utils.market import is_us
+    if is_us(fc.stock_code):
+        raise ValueError('美股暂不支持转交易计划（交易计划/持仓目前只有 A 股）')
 
     plan_id = f'FC{fc.id}-{fc.stock_code}-{datetime.now():%Y%m%d%H%M%S}'
     reason = (f'周期预估：{fc.direction} 段（起 {fc.seg_start_at:%Y-%m-%d %H:%M}，'
@@ -859,7 +893,7 @@ def update(fc_id: int, fields: dict) -> dict:
             if v and fc.seg_start_at:
                 # +1：段长度含首尾两根（与 bars_in_trend 口径一致，段只有1根时=1），
                 # 而 _bars_between 给的是两点之间的间距
-                nb = _bars_between(fc.seg_start_at, v) + 1
+                nb = _bars_between(fc.seg_start_at, v, fc.stock_code) + 1
                 if nb > 1:
                     changed.append(f'预估长度 {fc.proj_len_bars}→{nb} 根')
                     fc.proj_len_bars = nb

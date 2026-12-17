@@ -43,6 +43,15 @@
       <div id="searchResults"
            style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);max-height:320px;overflow-y:auto;z-index:50;"></div>
     </div>
+    {% if market == 'US' %}
+    <div style="flex:1 1 auto;min-width:340px;display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;padding:.4rem .75rem;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;">
+      <span style="font-weight:700;color:#1e40af;font-size:.9rem;">🇺🇸 美股</span>
+      <span style="color:#1e3a8a;font-size:.8rem;">时间均为<b>美东（ET）</b> · 数据截至 <b id="usDataEnd" style="font-family:monospace;">—</b></span>
+      <span style="color:#64748b;font-size:.75rem;">非实时：15m 由本地 1m 生成，到维护页「更新落后」后刷新本页</span>
+      <a href="/us_data_page" target="_blank" style="margin-left:auto;padding:.3rem .75rem;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:6px;font-size:.83rem;text-decoration:none;">美股数据维护 →</a>
+      <a href="/us/profile/{{ stock_code }}" target="_blank" style="font-size:.8rem;color:#2563eb;">档案页</a>
+    </div>
+    {% else %}
     <div style="flex:1 1 auto;min-width:340px;display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;padding:.4rem .75rem;border:1px solid #fed7aa;border-radius:8px;background:#fff7ed;">
       <span style="font-size:1.05rem;">⚡</span>
       <span style="font-weight:600;color:#9a3412;font-size:.9rem;">盘中模式</span>
@@ -56,13 +65,14 @@
       <span id="lvFillHint" style="color:#6b7280;font-size:.75rem;white-space:nowrap;"></span>
       <span id="liveNextHint" style="color:#9a3412;font-size:.75rem;margin-left:auto;">每 15 分钟自动拉一次 1m</span>
     </div>
+    {% endif %}
   </div>
 
   {% if not stock_code %}
   <div style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:3rem 1.5rem;text-align:center;color:#6b7280;">
     <div style="font-size:2.5rem;margin-bottom:.5rem;">⚡</div>
     <div style="font-size:1.05rem;color:#374151;margin-bottom:.4rem;">输入股票代码或名称进入盘中视角</div>
-    <div style="font-size:.85rem;">示例：<code style="background:#f3f4f6;padding:.1rem .4rem;border-radius:4px;">/stock/live?code=002812</code></div>
+    <div style="font-size:.85rem;">示例：<code style="background:#f3f4f6;padding:.1rem .4rem;border-radius:4px;">/stock/live?code=002812</code>　美股：<code style="background:#f3f4f6;padding:.1rem .4rem;border-radius:4px;">/stock/live?code=NVDA</code></div>
   </div>
   <script> document.getElementById('stockSearch').focus(); </script>
   {% else %}
@@ -70,7 +80,7 @@
   <!-- 基本信息已并入 K 线右侧报价栏（与日K查看器同款），这里不再单独一张卡 -->
 
   <!-- 焦点面板：当前趋势 + 持仓 + 计划比对 -->
-  <div style="display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:.6rem;margin-bottom:.8rem;">
+  <div style="display:grid;grid-template-columns:repeat({{ 2 if market == 'US' else 4 }},minmax(220px,1fr));gap:.6rem;margin-bottom:.8rem;">
     <div class="card" id="trendPanel" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.65rem .85rem;">
       <div style="color:#6b7280;font-size:.78rem;margin-bottom:.4rem;">当前趋势</div>
       <div id="trendBody" style="color:#9ca3af;">—</div>
@@ -80,11 +90,11 @@
       <div style="color:#6b7280;font-size:.78rem;margin-bottom:.4rem;">当前周期预估</div>
       <div id="trendFcBody" style="color:#374151;font-size:.82rem;"><span style="color:#9ca3af;">—</span></div>
     </div>
-    <div class="card" id="holdingPanel" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.65rem .85rem;">
+    <div class="card" id="holdingPanel" {% if market == 'US' %}hidden{% endif %} style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.65rem .85rem;">
       <div style="color:#6b7280;font-size:.78rem;margin-bottom:.4rem;">持仓详情</div>
       <div id="holdingBody" style="color:#9ca3af;">—</div>
     </div>
-    <div class="card" id="planPanel" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.65rem .85rem;position:relative;">
+    <div class="card" id="planPanel" {% if market == 'US' %}hidden{% endif %} style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.65rem .85rem;position:relative;">
       <div style="color:#6b7280;font-size:.78rem;margin-bottom:.4rem;display:flex;align-items:center;gap:.35rem;">
         <span id="planTitle">买卖标准 vs 现价</span>
         <span onclick="toggleSlTpHelp()" title="点击查看止盈止损规则"
@@ -302,6 +312,8 @@
 <script>
 const CODE = '{{ stock_code }}';
 const API = `/stock/api/${CODE}`;
+const MARKET = '{{ market | default("CN") }}';    // CN / US
+const IS_US = MARKET === 'US';                    // 美股：美东时间、26 根/日、无盘中实时
 let PERIOD = '{{ period | default("15m") }}';   // 15m / 30m / 60m / daily
 // 东方财富个股页前缀：6→sh，0/3→sz，4/8/920→bj
 function emMarketPrefix(code) {
@@ -312,7 +324,9 @@ function emMarketPrefix(code) {
 }
 (function setEmStockLink() {
   const a = document.getElementById('emStockLink');
-  if (a && CODE) a.href = `https://quote.eastmoney.com/${emMarketPrefix(CODE)}${CODE}.html`;
+  if (a && CODE) a.href = IS_US
+    ? `https://www.futunn.com/stock/${CODE.replace(/^\./, '')}-US`
+    : `https://quote.eastmoney.com/${emMarketPrefix(CODE)}${CODE}.html`;
 })();
 function stockUrl(code) {
   return '/stock/live?code=' + encodeURIComponent(code) + '&period=' + encodeURIComponent(PERIOD || '15m');
@@ -362,9 +376,20 @@ function lvRecentRemove(code) {
     render();
   }
   function go(code) { if (code) window.location.href = stockUrl(code); }
+  let usList = null;
+  async function usMatches(q) {
+    if (!usList) {
+      const j = await fetchJson('/api/us/stocks?local=0');
+      usList = (j && j.success) ? (j.data || []).filter(s => s.is_active) : [];
+    }
+    const Q = q.toUpperCase();
+    return usList.filter(s => s.symbol.startsWith(Q) || (s.name || '').toUpperCase().includes(Q))
+                 .slice(0, 8).map(s => ({ code: s.symbol, name: `${s.name || s.symbol} · 美股` }));
+  }
   async function goByQuery(q) {
     if (!q) return;
     if (/^\d{4,6}$/.test(q)) { go(q); return; }
+    if (/^(US\.)?\.?[A-Za-z]{1,5}(\.[A-Za-z])?$/.test(q) && !items.length) { go(q.toUpperCase()); return; }
     if (items.length) { go(items[0].code); return; }
     const j = await fetchJson(`/stock_trend/api/search?q=${encodeURIComponent(q)}&limit=1`);
     const list = (j && j.success) ? (j.data || []) : [];
@@ -406,8 +431,10 @@ function lvRecentRemove(code) {
     });
   }
   async function search(q) {
-    const j = await fetchJson(`/stock_trend/api/search?q=${encodeURIComponent(q)}&limit=15`);
-    items = (j && j.success) ? (j.data || []) : [];
+    const [j, us] = await Promise.all([
+      fetchJson(`/stock_trend/api/search?q=${encodeURIComponent(q)}&limit=15`),
+      /[A-Za-z]/.test(q) ? usMatches(q) : Promise.resolve([])]);
+    items = us.concat((j && j.success) ? (j.data || []) : []);
     recentMode = false;
     render();
   }
@@ -472,8 +499,13 @@ let QUOTE = null;
 const qF = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '—' : Number(v).toFixed(d);
 const qSign = v => (v > 0 ? '+' : '') + qF(v);
 const qCls = (v, base) => (v == null || base == null || v === base) ? '' : (v > base ? 'c-up' : 'c-dn');
-function qVol(shares) {            // 个股成交量存「股」→ 手 / 万手 / 亿手
+function qVol(shares) {            // 个股成交量存「股」→ 手 / 万手 / 亿手（美股没有「手」，直接按股）
   if (shares === null || shares === undefined) return '—';
+  if (IS_US) {
+    if (Math.abs(shares) >= 1e8) return (shares / 1e8).toFixed(2) + '亿股';
+    if (Math.abs(shares) >= 1e4) return (shares / 1e4).toFixed(2) + '万股';
+    return Math.round(shares) + '股';
+  }
   const h = shares / 100;
   if (Math.abs(h) >= 1e8) return (h / 1e8).toFixed(2) + '亿手';
   if (Math.abs(h) >= 1e4) return (h / 1e4).toFixed(2) + '万手';
@@ -488,7 +520,7 @@ function qMoney(v) {
 
 async function loadQuote() {
   try {
-    const q = await fetch(`/api/daily_viewer/stock/${CODE}/quote`).then(r => r.json());
+    const q = await fetch(IS_US ? `${API}/us_quote` : `/api/daily_viewer/stock/${CODE}/quote`).then(r => r.json());
     QUOTE = q && !q.error ? q : { error: (q && q.error) || '报价加载失败' };
   } catch (e) { QUOTE = { error: '报价加载失败' }; }
   renderLiveQuote();
@@ -510,7 +542,7 @@ function renderLiveQuote() {
   const q = QUOTE;
   if (!q) return;
   if (q.error) { el.innerHTML = `<div class="q-loading">${q.error}</div>`; return; }
-  let v = { ...q }, src = `${q.date} 收盘 · 日K · 不复权`, est = false;
+  let v = { ...q }, src = IS_US ? `${q.date} 收盘（美东）· 由 1m 合成 · 不复权` : `${q.date} 收盘 · 日K · 不复权`, est = false;
   const bars = liveDayBars();
   if (bars.length) {
     // 今日：昨收 = 日K最新收盘；开高低收量由当天 15m 合成。成交额 15m 没有，按每根典型价估算。
@@ -897,8 +929,9 @@ async function load15m() {
   const segs = j.segments || [];
   const up = segs.filter(s => s.direction > 0).length;
   const dn = segs.filter(s => s.direction < 0).length;
+  if (IS_US) { const e = document.getElementById('usDataEnd'); if (e) e.textContent = String(j.last_date).slice(0, 16); }
   document.getElementById('kSummary15m').innerHTML =
-    `${j.count} 根（今天 live ${j.live_bars || 0}）· ${String(j.first_date).slice(0, 10)} → ${String(j.last_date).slice(0, 16)}` +
+    `${j.count} 根${IS_US ? '（美东）' : `（今天 live ${j.live_bars || 0}）`} · ${String(j.first_date).slice(0, 10)} → ${String(j.last_date).slice(0, 16)}` +
     (segs.length ? ` · 波段 <span class="c-up">涨 ${up}</span> / <span class="c-dn">跌 ${dn}</span>` : '');
 
   renderTrendPanel(j.current_trend);
@@ -1612,9 +1645,13 @@ function invNorm(p) {
   q = Math.sqrt(-2 * Math.log(1 - p)); return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);
 }
 
-// A 股 15m K 线的 16 个收盘时点（每交易日）
-const BAR_TIMES = ['09:45','10:00','10:15','10:30','10:45','11:00','11:15','11:30',
-                   '13:15','13:30','13:45','14:00','14:15','14:30','14:45','15:00'];
+// 15m K 线每个交易日的收盘时点：A 股 16 根；美股（美东）09:45~16:00 共 26 根
+const BAR_TIMES = IS_US
+  ? (() => { const t = []; for (let m = 9 * 60 + 45; m <= 16 * 60; m += 15)
+               t.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
+             return t; })()
+  : ['09:45','10:00','10:15','10:30','10:45','11:00','11:15','11:30',
+     '13:15','13:30','13:45','14:00','14:15','14:30','14:45','15:00'];
 
 // 从某根 15m K 线时间，按交易时段（跳过午休/周末，不计节假日）前推 N 根，返回 Date
 function addTradingBars(startStr, bars) {
@@ -1625,8 +1662,8 @@ function addTradingBars(startStr, bars) {
   let idx = BAR_TIMES.indexOf(hhmm);
   if (idx < 0) { idx = BAR_TIMES.findIndex(t => t >= hhmm); if (idx < 0) idx = BAR_TIMES.length - 1; }
   const total = idx + Math.max(0, Math.round(bars));
-  let dayAdvance = Math.floor(total / 16);
-  const slot = total % 16;
+  let dayAdvance = Math.floor(total / BAR_TIMES.length);
+  const slot = total % BAR_TIMES.length;
   const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   let advanced = 0;
   while (advanced < dayAdvance) {
@@ -1913,6 +1950,7 @@ async function saveForecast(){
 async function loadVolBar(){
   const el = document.getElementById('fcVolBar');
   if (!el) return;
+  if (IS_US) { el.innerHTML = '<span style="color:#9ca3af;">量能参考依赖 A 股分位快照与板块，美股暂不提供。</span>'; return; }
   const dir = CUR_DIR < 0 ? 'down' : (CUR_DIR > 0 ? 'up' : '');
   try{
     // 后端返回 404/500 时给的是 HTML 错误页，直接 .json() 会抛
@@ -2004,8 +2042,8 @@ async function loadForecasts(){
       const live = ['pending','reached','expired'].includes(f.status);
       const act = `<a onclick="fcEdit(${f.id}, 15)" style="color:#2563eb;cursor:pointer;" title="改目标价/结束时间/备注">编辑</a> · `
         + (live
-          ? `<a onclick="convertForecast(${f.id})" style="color:#15803d;cursor:pointer;">转计划</a>
-             · <a onclick="cancelForecast(${f.id})" style="color:#9ca3af;cursor:pointer;" title="只改状态，记录保留为校准样本">作废</a> · `
+          ? (IS_US ? '' : `<a onclick="convertForecast(${f.id})" style="color:#15803d;cursor:pointer;">转计划</a> · `)
+             + `<a onclick="cancelForecast(${f.id})" style="color:#9ca3af;cursor:pointer;" title="只改状态，记录保留为校准样本">作废</a> · `
           : (f.plan_id
               ? `<a onclick="fcUnconvert(${f.id})" style="color:#9a3412;cursor:pointer;" title="解除与该计划的关联，回到可编辑">撤销转计划</a> · `
               : ''))
@@ -2391,7 +2429,7 @@ function renderDist(subset, el, infoEl, current, curColor, opts) {
   }
 }
 
-document.getElementById('liveRefreshNow').onclick = liveRefreshOnce;
+if (!IS_US) document.getElementById('liveRefreshNow').onclick = liveRefreshOnce;
 
 // ---------- 补充数据（复用个股页的 /1m/health + /1m/repair） ----------
 let _lvFillTimer = null;
@@ -2480,9 +2518,11 @@ loadCycles();
 // 量能参考独立加载：它只依赖 15m 与分布快照，与周期拟合无关。
 // 之前挂在 loadCycles 的拟合完成之后，任何一只票拟合失败就会让它永远停在"读取中…"。
 loadVolBar();
-lvFillCheck();
-liveRefreshOnce();
-livePollTimer = setInterval(liveRefreshOnce, 15 * 60 * 1000);
+if (!IS_US) {
+  lvFillCheck();
+  liveRefreshOnce();
+  livePollTimer = setInterval(liveRefreshOnce, 15 * 60 * 1000);
+}
 {% endif %}
 </script>
 {% endblock %}

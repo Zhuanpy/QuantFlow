@@ -102,18 +102,10 @@ def _valid_page_code(raw: str) -> str:
     return s if _PAGE_CODE_RE.match(s) else ''
 
 
-# 美股代码：1~5 个字母（可带 .B 这类股份类别后缀）或指数 .SPX，可带 US. 前缀。
-# 限 5 个字母：/stock/<code> 路径式会接住 reports 这类单词，不能当成代码。
-_US_CODE_RE = re.compile(r'^(?:US\.)?(?:\.[A-Z]{2,5}|[A-Z]{1,5}(?:\.[A-Z])?)$')
-
-
 def _us_symbol_of(raw: str):
-    s = (raw or '').strip().upper()
-    if not s or re.match(r'^(SH|SZ|BJ)\d{6}$', s) or re.match(r'^BK\d', s):
-        return None
-    if not _US_CODE_RE.match(s):
-        return None
-    return s[3:] if s.startswith('US.') else s
+    """美股代码 → symbol（规则见 App.utils.market.us_symbol）；不是美股返回 None。"""
+    from App.utils.market import us_symbol
+    return us_symbol(raw)
 
 
 def _us_notice(raw: str, page_label: str):
@@ -149,11 +141,13 @@ def stock_detail_page(code: str = None):
 @stock_detail_bp.route('/live')
 def stock_live_page():
     raw = (request.args.get('code') or '').strip()
-    notice = _us_notice(raw, '盘中')
-    if notice:
-        return notice
+    us = _us_symbol_of(raw)
+    if us:
+        # 美股：读 data/us/15m（美股数据维护页生成），全部美东时间；没有盘中实时拼接
+        return render_template('data/stock_live.html', stock_code=us, market='US',
+                               period=_read_period_arg())
     code = _resolve_stock_code(raw)
-    return render_template('data/stock_live.html', stock_code=code,
+    return render_template('data/stock_live.html', stock_code=code, market='CN',
                            period=_read_period_arg())
 
 
@@ -505,6 +499,9 @@ def _resolve_stock_name(code, info):
 @stock_detail_bp.route('/api/<code>/overview', methods=['GET'])
 def api_overview(code):
     """股票基础信息 + 最新价 + 基金持仓数 + 所属板块 + 市值"""
+    us = _us_symbol_of(code)
+    if us:
+        return jsonify({'success': True, 'data': _us_overview(us)})
     # 用 find_stock 而不是 first()：处理同代码歧义（例如 000001 = 平安银行 vs 上证指数）
     info = StockInfo.find_stock(code)
     classification = StockClassification.query.filter_by(code=code).first()
@@ -535,6 +532,59 @@ def api_overview(code):
             'cap_source': cap_source,
             'trade_info': trade_info,
         }
+    })
+
+
+def _us_overview(sym: str) -> dict:
+    """美股的 overview：名称取维护清单 us_stock，最新价取 15m 末根（美东）。"""
+    name, kind = sym, None
+    try:
+        from App.models.data.UsStock import UsStock
+        UsStock.ensure_table()
+        row = UsStock.query.filter_by(symbol=sym).first()
+        if row:
+            name, kind = (row.name or sym), row.kind
+    except Exception:
+        db.session.rollback()
+    df = StockData15m.load_15m(sym)
+    last = df.iloc[-1] if len(df) else None
+    latest_close = float(last['close']) if last is not None else None
+    return {
+        'code': sym, 'name': name, 'market': 'US', 'kind': kind,
+        'classification': '美股' + ('指数' if kind == 'index' else ''),
+        'es_code': None, 'market_code': 'US.' + sym,
+        'latest_close': latest_close,
+        'latest_date': pd.Timestamp(last['date']).date().isoformat() if last is not None else None,
+        'fund_holdings_count': None, 'fund_holdings_ratio': None,
+        'boards': [], 'total_cap': None, 'circ_cap': None, 'cap_source': None,
+        'trade_info': _query_trade_info(sym, latest_close),
+    }
+
+
+@stock_detail_bp.route('/api/<code>/us_quote', methods=['GET'])
+def api_us_quote(code):
+    """美股报价栏：由本地 1m 聚合的日K算（与日K查看器 quote 接口同字段，没有的留空）。美东日期。"""
+    sym = _us_symbol_of(code)
+    if not sym:
+        return jsonify({'error': '不是美股代码'})
+    from App.services.us_profile_service import load_daily
+    d = load_daily(sym)
+    if d.empty:
+        return jsonify({'error': '本地没有该股 1m 数据（到「美股数据维护」页更新）'})
+    last = d.iloc[-1]
+    prev_close = float(d.iloc[-2]['close']) if len(d) > 1 else None
+    y = d[pd.to_datetime(d['day']) > pd.Timestamp(last['day']) - pd.Timedelta(days=365)]
+    c = float(last['close'])
+    return jsonify({
+        'date': last['day'].isoformat(), 'open': float(last['open']), 'high': float(last['high']),
+        'low': float(last['low']), 'close': c, 'prev_close': prev_close,
+        'change': (c - prev_close) if prev_close else None,
+        'change_pct': (c / prev_close - 1) * 100 if prev_close else None,
+        'amplitude': (float(last['high']) - float(last['low'])) / prev_close * 100 if prev_close else None,
+        'volume': float(last['volume']), 'money': None, 'avg_price': None,
+        'vol_ratio': None, 'turnover': None, 'limit_up': None, 'limit_down': None,
+        'high_52w': float(y['high'].max()), 'low_52w': float(y['low'].min()),
+        'fund': None, 'market': 'US',
     })
 
 
@@ -815,7 +865,7 @@ def api_15m(code):
 
     # live 模式：拼接当日 1m → 15m，重算尾部信号（始终先在 15m 上做 live merge）
     live_bars = 0
-    if mode == 'live' and as_of_ts is None:
+    if mode == 'live' and as_of_ts is None and not _us_symbol_of(code):   # 美股无盘中实时源
         today = pd.Timestamp.now().normalize()
         df, live_bars = _append_live_15m(df, code, today)
 
@@ -1183,8 +1233,11 @@ def api_forecast_create(code):
     body = request.get_json(silent=True) or {}
     body['stock_code'] = code
     if not body.get('stock_name'):
-        info = StockInfo.find_stock(code)
-        body['stock_name'] = info.name if info else code
+        if _us_symbol_of(code):
+            body['stock_name'] = _us_overview(_us_symbol_of(code))['name']
+        else:
+            info = StockInfo.find_stock(code)
+            body['stock_name'] = info.name if info else code
     try:
         return jsonify({'success': True, 'data': create(body)})
     except ValueError as e:
@@ -1489,7 +1542,7 @@ def api_15m_rows(code):
         return jsonify({'success': False, 'message': f'未找到 {code} 的 15m 数据'}), 404
     df['date'] = pd.to_datetime(df['date'])
 
-    if mode == 'live' and as_of_ts is None:
+    if mode == 'live' and as_of_ts is None and not _us_symbol_of(code):
         today = pd.Timestamp.now().normalize()
         df, _ = _append_live_15m(df, code, today)
 
@@ -1594,7 +1647,7 @@ def api_cycles(code):
 
     # live 模式：先在 15m 层做 live merge（拼上今天的 1m），再走后面的 period 处理
     live_merged = False
-    if mode == 'live' and as_of_ts is None:
+    if mode == 'live' and as_of_ts is None and not _us_symbol_of(code):
         today = pd.Timestamp.now().normalize()
         df, _live_bars = _append_live_15m(df, code, today)
         live_merged = True
@@ -1675,7 +1728,8 @@ def api_cycles(code):
         for k, (a, b) in enumerate(seg_bounds):
             if df['date'].iloc[b] > as_of_ts:
                 inprogress_idx.add(k)
-    elif live_merged and seg_bounds:
+    elif (live_merged or (mode == 'live' and _us_symbol_of(code))) and seg_bounds:
+        # 美股盘中页没有实时拼接，但最后一段同样还没走完
         inprogress_idx.add(len(seg_bounds) - 1)
 
     cycles = []
