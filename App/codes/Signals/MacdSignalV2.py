@@ -2,13 +2,18 @@
 """
 v2 趋势信号：直接价格 vs 长均线判定，比 v1 的"三均线对齐"滞后小很多。
 
-规则：
-  上涨 flip：MACD > 0  AND  连续 n 根 low  > MA30
-  下跌 flip：MACD < 0  AND  连续 n 根 high < MA30
+规则（2026-12-17 起为「混合」方向条件）：
+  上涨 flip：连续 n 根 (MACD柱 > 0 或 DIF > 0) AND low  > MA30
+  下跌 flip：连续 n 根 (MACD柱 < 0 或 DIF < 0) AND high < MA30
+  MACD柱 = 2×(DIF−DEA) 量的是加速度：上涨途中横盘歇一歇就翻负，单用它会把
+  「急拉后横盘」的上涨确认卡住（例 002281 12-16）。DIF = MA12−MA30 量的是方向，
+  但急速 V 反时 MA12 还没穿 MA30，单用它又会晚。两者取「或」兼得。
+  全市场回测（4929 只 × 2 年 15m）：段数/振幅/长度分布与纯 MACD 柱几乎不变
+  （段/千根 12.26→12.82，振幅中位 9.30%→9.07%），当前方向仅 48 只不同。
 
 确认时间 = 连续段的"末根 K 线"（i） —— 系统只有到这一根才能下结论。
-起点时间 = 从确认点 i 往回走到"MACD 变色那一根"（上涨=MACD 转正的第一根、
-          下跌=MACD 转负的第一根）。即趋势真正的起点是 MACD 变红/变绿处，
+起点时间 = 从确认点 i 往回走到方向条件开始成立的那一根（上涨=「MACD柱>0 或 DIF>0」
+          连续成立的第一根、下跌对称）。即趋势真正的起点是 MACD 变红/变绿处，
           而不是连续 7 根确认窗口的首根 —— 确认晚不代表趋势晚开始。
           这样统计到的周期根数/振幅更完整。回溯不会越过上一段 flip 的起点。
 
@@ -84,14 +89,18 @@ def compute_v2_signals(data: pd.DataFrame, n: int = 7) -> pd.DataFrame:
     data = data.copy().reset_index(drop=True)
 
     # 补齐 MACD 三件套（如果调用方已经算过会被原样覆盖，数学结果一致）
-    if 'MACD' not in data.columns or 'EmaLong' not in data.columns:
+    if 'MACD' not in data.columns or 'EmaLong' not in data.columns or 'Dif' not in data.columns:
         data = calculate_MACD(data)
 
     macd_col = data['MACD']
+    dif_col = data['Dif']
     long_ma = data['EmaLong']   # 30 周期 SMA，"长均线"
 
-    up_cond = (macd_col > 0) & (data['low']  > long_ma)
-    dn_cond = (macd_col < 0) & (data['high'] < long_ma)
+    # 方向条件：MACD柱 或 DIF 任一同向即可（见模块文档「混合」说明）
+    up_dir = (macd_col > 0) | (dif_col > 0)
+    dn_dir = (macd_col < 0) | (dif_col < 0)
+    up_cond = up_dir & (data['low']  > long_ma)
+    dn_cond = dn_dir & (data['high'] < long_ma)
 
     # 连续 n 根都满足：rolling 求和 == n
     up_consec_end = up_cond.rolling(n).sum() == n   # 这一根是连续段的"末根"
@@ -101,7 +110,8 @@ def compute_v2_signals(data: pd.DataFrame, n: int = 7) -> pd.DataFrame:
     for col in [Signal, SignalChoice, SignalId, SignalStartIndex]:
         data[col] = pd.NA
 
-    macd_vals = macd_col.to_numpy()
+    up_dir_vals = up_dir.fillna(False).to_numpy(dtype=bool)
+    dn_dir_vals = dn_dir.fillna(False).to_numpy(dtype=bool)
 
     def _mark(start_idx, sig_int, choice):
         ts = data['date'].iloc[start_idx]
@@ -115,18 +125,18 @@ def compute_v2_signals(data: pd.DataFrame, n: int = 7) -> pd.DataFrame:
     flips = []         # [(start_idx, sig_int, choice), ...] 先收集，后处理再落地
     for i in range(len(data)):
         if up_consec_end.iloc[i] and last_side != 'up':
-            # 确认点是 i（连续 7 根满足），但趋势真正的起点是"MACD 变红那一根"——
-            # 从 i 往回走到当前 MACD>0 连续段的第一根，把起点提前。
+            # 确认点是 i（连续 7 根满足），但趋势真正的起点是方向条件开始成立那一根——
+            # 从 i 往回走到当前「MACD柱>0 或 DIF>0」连续段的第一根，把起点提前。
             start_idx = i
-            while start_idx > prev_start + 1 and macd_vals[start_idx - 1] > 0:
+            while start_idx > prev_start + 1 and up_dir_vals[start_idx - 1]:
                 start_idx -= 1
             flips.append((start_idx, upInt, up))
             last_side = 'up'
             prev_start = start_idx
         elif dn_consec_end.iloc[i] and last_side != 'down':
-            # 对称：回溯到 MACD 变绿（<0）那一根
+            # 对称：回溯到「MACD柱<0 或 DIF<0」开始成立那一根
             start_idx = i
-            while start_idx > prev_start + 1 and macd_vals[start_idx - 1] < 0:
+            while start_idx > prev_start + 1 and dn_dir_vals[start_idx - 1]:
                 start_idx -= 1
             flips.append((start_idx, downInt, down))
             last_side = 'down'
