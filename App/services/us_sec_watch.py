@@ -215,9 +215,21 @@ def _notify(symbol: str, filings: list) -> int:
     return sent
 
 
+UA_MISSING_MSG = '未配置 SEC_USER_AGENT，已跳过 SEC 披露同步（在 .env 加 SEC_USER_AGENT=名称 邮箱 后重启生效）'
+_ua_warned = False
+
+
 def sync_all(app, push: bool = True) -> dict:
+    global _ua_warned
     out = {}
     with app.app_context():
+        if not os.environ.get('SEC_USER_AGENT'):
+            # SEC 对不带联系方式的 User-Agent 一律 403；没配就别去撞，每轮刷一整段堆栈。
+            # 只在进程内提示一次；状态里照样带上原因（档案页能看到）。
+            if not _ua_warned:
+                logger.warning(f'[sec] {UA_MISSING_MSG}')
+                _ua_warned = True
+            return {sym: {'symbol': sym, 'skipped': UA_MISSING_MSG} for sym in watch_list()}
         for sym in watch_list():
             try:
                 out[sym] = sync_symbol(sym, push=push)
@@ -234,11 +246,12 @@ def _run(app, interval_sec):
         while not _stop.is_set():
             res = sync_all(app)
             errs = [v['error'] for v in res.values() if 'error' in v]
+            skipped = next((v['skipped'] for v in res.values() if 'skipped' in v), None)
             with _lock:
                 _state['cycles'] += 1
                 _state['last_run'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
                 _state['last_result'] = res
-                _state['last_error'] = '; '.join(errs) or None
+                _state['last_error'] = '; '.join(errs) or skipped or None
                 _state['next_run'] = datetime.fromtimestamp(
                     datetime.now().timestamp() + interval_sec).strftime('%Y-%m-%d %H:%M:%S')
             _stop.wait(interval_sec)
