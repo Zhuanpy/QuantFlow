@@ -8,7 +8,7 @@
             <div class="qf-head-sub">维护清单只来自这里（通达信 EBK 导入 / 手工添加），与 A 股全市场表隔离 · 1m 数据走富途</div>
         </div>
         <div class="qf-head-actions">
-            <a class="qf-btn qf-btn-secondary" href="{{ url_for('us_data.us_data_page') }}">1m 数据下载 →</a>
+            <a class="qf-btn qf-btn-secondary" href="{{ url_for('us_data.us_data_page') }}">美股数据维护 →</a>
         </div>
     </div>
 
@@ -66,7 +66,7 @@
             <input type="text" id="q" class="txt search" placeholder="搜索代码 / 名称" oninput="renderTable()">
             <span class="spacer"></span>
             <span class="sel-info" id="selInfo"></span>
-            <button class="qf-btn qf-btn-primary sm" id="dlSelBtn" onclick="downloadSelected()" disabled>下载选中 1m →</button>
+            <button class="qf-btn qf-btn-primary sm" id="dlSelBtn" onclick="downloadSelected()" disabled>更新选中数据 →</button>
         </div>
         <div id="tableBox"><div class="empty">加载中…</div></div>
     </section>
@@ -306,7 +306,7 @@ function renderTable() {
           ? `<span class="loc">${s.local.start} ~ <b>${s.local.end}</b> <small>${s.local.days} 天 · ${s.local.bars.toLocaleString()} 根</small></span>`
           : '<span class="nodata">无本地数据</span>';
         return `<tr class="${s.is_active ? '' : 'off'}">
-          <td><input type="checkbox" class="sel" value="${esc(s.futu_code)}" onchange="updateSel()" ${s.is_active ? '' : 'disabled'}></td>
+          <td><input type="checkbox" class="sel" value="${esc(s.symbol)}" onchange="updateSel()" ${s.is_active ? '' : 'disabled'}></td>
           <td><span class="sym">${esc(s.symbol)}</span></td>
           <td><span class="edit${s.name ? '' : ' ph'}" onclick="editField(${s.id}, 'name', this)">${esc(s.name || '点击填写')}</span></td>
           <td><span class="kind ${s.kind}">${esc(s.kind_label)}</span></td>
@@ -353,7 +353,7 @@ function updateSel() {
 }
 function downloadSelected() {
   const codes = selected(); if (!codes.length) return;
-  location.href = `{{ url_for('us_data.us_data_page') }}?codes=${encodeURIComponent(codes.join(','))}`;
+  location.href = `{{ url_for('us_data.us_data_page') }}?update=${encodeURIComponent(codes.join(','))}`;
 }
 
 document.addEventListener('DOMContentLoaded', load);

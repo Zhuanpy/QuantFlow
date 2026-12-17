@@ -1,216 +1,60 @@
 {% extends "base.html" %}
 {% block content %}
+{# 美股数据维护：对应 A 股「盘后数据下载」页。清单来自「美股股票管理」(us_stock)；
+   状态每次从本地文件现扫；1m 走富途，下完自动生成 15m + 趋势信号。全部美东时间（ET）。 #}
 <div class="us-container">
 
     <div class="qf-head">
         <div class="qf-head-main">
-            <h1 class="qf-head-title">🇺🇸 美股 1m 历史数据下载</h1>
-            <div class="qf-head-sub">数据源：富途 OpenAPI（需 FutuOpenD 运行中）· 本地 parquet 即真相源，状态现扫现算</div>
+            <h1 class="qf-head-title">🇺🇸 美股数据维护</h1>
+            <div class="qf-head-sub">1m（富途 OpenAPI）→ 15m + 趋势信号 · 时间均为美东（ET）· <span id="clock">—</span></div>
+        </div>
+        <div class="qf-head-actions">
+            <a class="qf-btn qf-btn-secondary" href="{{ url_for('us_data.us_stocks_page') }}">美股股票管理 →</a>
         </div>
     </div>
 
-    <div class="us-grid">
-        <!-- 左：输入 + 操作（体检/下载放在同一张卡里，流程一眼看完） -->
-        <section class="card">
-            <div class="card-title"><span class="step">1</span>选择标的</div>
+    <!-- 统计 -->
+    <div class="stat-row" id="statRow"><div class="stat"><b>—</b><span>加载中…</span></div></div>
 
-            <div class="lbl-row">
-                <label class="field-lbl" for="codesInput">股票代码</label>
-                <span class="lbl-links">
-                    <button type="button" class="link-btn" onclick="loadFromList()" title="填入美股管理清单里「维护中」的全部股票">从清单载入</button>
-                    <a class="link-btn" href="{{ url_for('us_data.us_stocks_page') }}">管理清单 →</a>
-                </span>
-            </div>
-            <div class="codes-box" onclick="document.getElementById('codesInput').focus()">
-                <input type="text" id="codesInput" class="codes-input" autocomplete="off" spellcheck="false"
-                       placeholder="AAPL, NVDA, TSLA …  逗号或空格分隔，回车体检"
-                       oninput="renderChips()"
-                       onkeydown="if(event.key==='Enter'){event.preventDefault();doCheck();}">
-                <button type="button" class="codes-clear" id="codesClear" title="清空"
-                        onclick="event.stopPropagation();clearCodes()">&times;</button>
-            </div>
-            <div class="chips" id="codesChips"><span class="chips-empty">尚未输入</span></div>
-
-            <div class="card-title mt"><span class="step">2</span>回溯区间</div>
-            <div class="seg" id="yearsSeg">
-                <label><input type="radio" name="years" value="8" checked><span>8 年<em>拉满·推荐</em></span></label>
-                <label><input type="radio" name="years" value="5"><span>5 年</span></label>
-                <label><input type="radio" name="years" value="3"><span>3 年</span></label>
-                <label><input type="radio" name="years" value="1"><span>1 年</span></label>
-            </div>
-            <div class="hint">
-                富途 1m 最深保留 8 年。额度扣「只」不扣「量」，分批拉省不下额度，
-                反而可能跨过 7 天释放期<b>重复扣费</b>——一次拉到底。
-            </div>
-
-            <div class="actions">
-                <button class="qf-btn qf-btn-secondary" onclick="doCheck()">① 检查本地数据<small>不耗额度</small></button>
-                <button class="qf-btn qf-btn-primary" id="dlBtn" onclick="doDownload()" disabled
-                        title="先体检，确认额度消耗后再下载">② 开始下载</button>
-                <button class="qf-btn btn-danger" id="stopBtn" onclick="doStop()" style="display:none;">停止</button>
-            </div>
-            <div id="dlSummary" class="dl-summary"></div>
-        </section>
-
-        <!-- 右：额度常驻（与 A 股页面最本质的区别） -->
-        <aside class="card quota-card">
-            <div class="card-title">历史K线额度
-                <button class="link-btn" onclick="loadQuota()" title="刷新额度">↻ 刷新</button>
-            </div>
-            <div class="quota-main">
-                <span class="quota-num" id="quotaRemain">-</span>
-                <span class="quota-of">剩余 / 共 <span id="quotaTotal">-</span></span>
-            </div>
-            <div class="quota-bar"><div id="quotaBarFill"></div></div>
-            <div id="quotaErr" class="err-line"></div>
-            <div class="hint"><b>最近 7 天内</b>按<b>股票只数</b>计，与区间长短、次数、K线周期无关；7 天内重复拉同一只<b>不重复扣</b>，当日消耗的额度 7 天后自动释放。</div>
-            <div class="sub-lbl">已占用</div>
-            <div id="quotaDetail" class="quota-detail"><span class="muted">-</span></div>
-        </aside>
-    </div>
-
-    <!-- 体检结果 -->
+    <!-- 操作 -->
     <section class="card">
-        <div class="card-title">体检结果
-            <span class="title-note">按美股交易日历逐日核对根数（全天 390 / 半日市 210），缺失日与根数不足日都会列出</span>
+        <div class="ops">
+            <button class="qf-btn qf-btn-primary" id="btnUpdate" onclick="plan('update')">⬇ 更新落后</button>
+            <button class="qf-btn qf-btn-secondary" id="btnRepair" onclick="plan('repair')">🛠 修复缺口</button>
+            <button class="qf-btn qf-btn-secondary" id="btnRebuild" onclick="plan('rebuild15m')">↻ 重建全部 15m</button>
+            <button class="qf-btn btn-danger" id="btnStop" onclick="doStop()" style="display:none;">停止</button>
+            <span class="spacer"></span>
+            <span class="pill" id="opendPill">FutuOpenD —</span>
+            <span class="quota" id="quotaBox" title="富途历史K线额度：最近 7 天内每拉 1 只新股票占 1 个，7 天内重复拉不重复扣">额度 —</span>
+            <button class="link-btn" onclick="reloadAll()">↻ 刷新</button>
         </div>
-        <div id="checkResult"><div class="empty">输入代码后点「检查本地数据」</div></div>
+        <div class="hint">
+            <b>更新落后</b>：无数据的拉满 8 年，有数据的从本地最后一天拉到今天；<b>修复缺口</b>：从最早缺失的交易日拉到今天；
+            两者都会自动重建 15m。<b>重建 15m</b> 只用本地 1m，不连富途、不耗额度。
+            额度按「只」计、与区间长短无关。
+        </div>
+        <div id="planBox"></div>
     </section>
 
-    <!-- 下载进度 -->
-    <section class="card">
-        <div class="card-title">下载进度</div>
+    <!-- 进度 -->
+    <section class="card" id="progCard" style="display:none;">
+        <div class="card-title">任务进度 <span class="title-note" id="progMode"></span></div>
         <div class="progress-wrap"><div class="progress-bar" id="progBar"></div></div>
-        <div id="dlStatus" class="dl-status">尚未开始</div>
+        <div id="dlStatus" class="dl-status">—</div>
         <pre id="dlLog" class="dl-log"></pre>
     </section>
 
+    <!-- 状态总表 -->
+    <section class="card">
+        <div class="card-title list-title">
+            <span>数据状态</span>
+            <div class="seg small" id="fltSeg"></div>
+            <input type="text" id="q" class="txt search" placeholder="搜索代码 / 名称" oninput="renderTable()">
+        </div>
+        <div id="tableBox"><div class="empty">加载中…</div></div>
+    </section>
 </div>
-
-<style>
-.us-container { max-width: 1240px; margin: 0 auto; padding: 1rem; }
-.us-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1rem; align-items: start; }
-@media (max-width: 900px) { .us-grid { grid-template-columns: 1fr; } }
-
-.card { background: var(--card-background,#fff); border-radius: 12px; padding: 1.1rem 1.2rem;
-        margin-bottom: 1rem; box-shadow: var(--shadow-sm,0 1px 3px rgba(0,0,0,.1)); }
-.us-grid > .card { margin-bottom: 0; }
-.us-grid { margin-bottom: 1rem; }
-.card-title { font-weight: 700; font-size: .95rem; color: var(--text-primary,#1e293b); margin-bottom: .7rem;
-              display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.card-title.mt { margin-top: 1.2rem; }
-.title-note { font-weight: 400; font-size: .76rem; color: var(--text-secondary,#64748b); }
-.step { display: inline-flex; width: 1.35rem; height: 1.35rem; border-radius: 50%; align-items: center;
-        justify-content: center; font-size: .72rem; color: #fff; background: var(--brand-bg,#1e1b4b); }
-.lbl-row { display: flex; justify-content: space-between; align-items: baseline; }
-.lbl-links { display: inline-flex; gap: .2rem; }
-.lbl-links a.link-btn { text-decoration: none; }
-.field-lbl, .sub-lbl { display: block; font-size: .76rem; color: var(--text-secondary,#64748b); margin-bottom: .3rem; }
-.sub-lbl { margin-top: .9rem; }
-.hint { font-size: .76rem; color: var(--text-secondary,#64748b); line-height: 1.6; margin-top: .5rem; }
-.muted { color: var(--text-secondary,#94a3b8); font-size: .78rem; }
-.err-line { color: #b91c1c; font-size: .8rem; margin-top: .4rem; white-space: pre-wrap; }
-.err-line:empty { display: none; }
-
-/* 代码输入：统一高度 + 聚焦环 + 实时解析成标签，避免分隔符写错 */
-.codes-box { display: flex; align-items: center; height: 2.6rem; padding: 0 .4rem 0 .8rem;
-             border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; cursor: text;
-             transition: border-color .15s, box-shadow .15s; }
-.codes-box:focus-within { border-color: var(--brand-indigo,#6366f1); box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
-.codes-input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent;
-               font: 500 .95rem/1 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .02em;
-               text-transform: uppercase; color: var(--text-primary,#1e293b); }
-.codes-input::placeholder { text-transform: none; font-family: inherit; letter-spacing: 0; color: #94a3b8; }
-.codes-clear { border: none; background: none; color: #94a3b8; font-size: 1.2rem; line-height: 1;
-               width: 1.8rem; height: 1.8rem; border-radius: 6px; cursor: pointer; visibility: hidden; }
-.codes-clear:hover { background: #f1f5f9; color: #475569; }
-.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; min-height: 1.5rem; align-items: center; }
-.chip { font: 600 .74rem ui-monospace, Consolas, monospace; padding: .15rem .5rem; border-radius: 999px;
-        background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
-.chip.dup { background: #fef3c7; color: #92400e; border-color: #fde68a; }
-.chips-count { font-size: .74rem; color: var(--text-secondary,#64748b); margin-left: .25rem; }
-.chips-empty { font-size: .74rem; color: #94a3b8; }
-
-/* 年数：分段选择替代下拉，选项少直接摊开 */
-.seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; flex-wrap: wrap; }
-.seg label { margin: 0; cursor: pointer; }
-.seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg span { display: inline-flex; align-items: baseline; gap: .3rem; padding: .45rem .95rem; font-size: .85rem;
-            color: #334155; border-right: 1px solid #e2e8f0; transition: background .15s; }
-.seg label:last-child span { border-right: none; }
-.seg span em { font-style: normal; font-size: .7rem; color: #94a3b8; }
-.seg label:hover span { background: #f8fafc; }
-.seg input:checked + span { background: #eef2ff; color: #3730a3; font-weight: 600; }
-.seg input:checked + span em { color: #6366f1; }
-.seg input:focus-visible + span { outline: 2px solid #6366f1; outline-offset: -2px; }
-
-.actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1.1rem; padding-top: 1rem;
-           border-top: 1px dashed #e2e8f0; }
-.actions .qf-btn small { font-weight: 400; font-size: .7rem; color: #64748b; }
-.btn-danger { background: #dc2626; color: #fff; }
-.btn-danger:hover { background: #b91c1c; }
-.dl-summary { margin-top: .7rem; font-size: .84rem; }
-.dl-summary:empty { display: none; }
-.dl-summary b { color: #b91c1c; }
-
-/* 额度 */
-.quota-card .card-title { justify-content: space-between; }
-.link-btn { border: none; background: none; color: var(--brand-indigo,#6366f1); font-size: .78rem;
-            cursor: pointer; padding: .15rem .35rem; border-radius: 6px; font-weight: 500; }
-.link-btn:hover { background: #eef2ff; }
-.quota-main { display: flex; align-items: baseline; gap: .5rem; }
-.quota-num { font-size: 2.4rem; font-weight: 800; line-height: 1; color: var(--brand-ink,#111827);
-             font-variant-numeric: tabular-nums; }
-.quota-of { font-size: .8rem; color: var(--text-secondary,#64748b); }
-.quota-bar { height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; margin-top: .6rem; }
-.quota-bar div { height: 100%; width: 0; background: var(--brand-flow, #6366f1); transition: width .3s; }
-.quota-detail { display: flex; flex-wrap: wrap; gap: .3rem; max-height: 9.5rem; overflow: auto; }
-.quota-detail .qd { font-size: .72rem; background: #f1f5f9; color: #334155; padding: .15rem .45rem;
-                    border-radius: 6px; white-space: nowrap; }
-.quota-detail .qd b { font-family: ui-monospace, Consolas, monospace; }
-.quota-detail .qd i { font-style: normal; color: #94a3b8; }
-
-/* 体检表 */
-.empty { padding: 1.4rem; text-align: center; font-size: .82rem; color: #94a3b8;
-         border: 1px dashed #e2e8f0; border-radius: 10px; }
-.table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
-.chk-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
-.chk-table th, .chk-table td { padding: .5rem .7rem; border-bottom: 1px solid #f1f5f9;
-                               text-align: left; white-space: nowrap; }
-.chk-table tbody tr:last-child td { border-bottom: none; }
-.chk-table tbody tr:hover { background: #f8fafc; }
-.chk-table th { background: #f8fafc; font-weight: 600; font-size: .76rem; color: #475569; }
-.chk-table td.num, .chk-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.tag { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .72rem; font-weight: 600; }
-.tag.ok   { background: #dcfce7; color: #166534; }
-.tag.warn { background: #fef3c7; color: #92400e; }
-.tag.none { background: #f1f5f9; color: #475569; }
-.tag.cost { background: #fee2e2; color: #b91c1c; }
-.tag.free { background: #dcfce7; color: #166534; }
-/* 缺口详情单行截断，点开看全部——同 A 股修复页的处理 */
-.gap-cell { display: inline-block; max-width: 340px; overflow: hidden; text-overflow: ellipsis;
-            white-space: nowrap; vertical-align: bottom; color: #b91c1c; }
-.gap-cell.clickable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
-
-/* 下载进度 */
-.progress-wrap { height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden; }
-.progress-bar { height: 100%; width: 0; background: var(--brand-flow, #2563eb); transition: width .3s; }
-.dl-status { font-size: .84rem; margin-top: .55rem; color: #334155; }
-.dl-log { margin: .6rem 0 0; max-height: 240px; overflow: auto; font-size: .75rem; line-height: 1.55;
-          background: #0f172a; color: #cbd5e1; padding: .7rem .8rem; border-radius: 10px; white-space: pre-wrap; }
-.dl-log:empty { display: none; }
-
-/* 缺口弹窗 */
-.gm { display: none; position: fixed; inset: 0; z-index: 1000; background: rgba(15,23,42,.5);
-      align-items: center; justify-content: center; padding: 1rem; }
-.gm.open { display: flex; }
-.gm-box { background: #fff; border-radius: 12px; width: min(680px,100%);
-          max-height: 80vh; display: flex; flex-direction: column; }
-.gm-head { display: flex; justify-content: space-between; align-items: center;
-           padding: .75rem 1rem; border-bottom: 1px solid #e2e8f0; font-weight: 600; }
-.gm-body { padding: 1rem; overflow: auto; font-size: .82rem; white-space: pre-wrap; line-height: 1.7; }
-.gm-x { background: none; border: none; font-size: 1.3rem; cursor: pointer; color: #64748b; }
-</style>
 
 <div class="gm" id="gapModal" onclick="if(event.target===this)closeGap()">
     <div class="gm-box">
@@ -220,234 +64,307 @@
     </div>
 </div>
 
+<style>
+.us-container { max-width: 1300px; margin: 0 auto; padding: 1rem; }
+.card { background: #fff; border-radius: 12px; padding: 1.1rem 1.2rem; margin-bottom: 1rem;
+        box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,.1)); }
+.card-title { font-weight: 700; font-size: .95rem; color: #1e293b; margin-bottom: .75rem;
+              display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.title-note { font-weight: 400; font-size: .78rem; color: #64748b; }
+.hint { font-size: .76rem; color: #64748b; line-height: 1.6; margin-top: .7rem; }
+.muted { color: #94a3b8; font-size: .78rem; }
+.spacer { flex: 1; }
+.btn-danger { background: #dc2626; color: #fff; }
+.btn-danger:hover { background: #b91c1c; }
+.link-btn { border: none; background: none; color: #6366f1; font-size: .8rem; cursor: pointer; padding: .2rem .4rem; border-radius: 6px; }
+.link-btn:hover { background: #eef2ff; }
+.qf-btn.sm { padding: .3rem .7rem; font-size: .8rem; }
+
+.stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: .6rem; margin-bottom: 1rem; }
+.stat { background: #fff; border-radius: 12px; padding: .65rem .8rem; box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,.1));
+        cursor: default; border: 1px solid transparent; }
+.stat.click { cursor: pointer; }
+.stat.click:hover { border-color: #c7d2fe; }
+.stat b { display: block; font-size: 1.45rem; font-weight: 800; color: #111827; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.stat span { font-size: .74rem; color: #64748b; }
+.stat.ok b { color: #15803d; } .stat.warn b { color: #b45309; } .stat.bad b { color: #b91c1c; } .stat.info b { color: #4f46e5; }
+
+.ops { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.pill { font-size: .74rem; padding: .15rem .55rem; border-radius: 999px; background: #f1f5f9; color: #475569; }
+.pill.on { background: #dcfce7; color: #166534; } .pill.off { background: #fee2e2; color: #b91c1c; }
+.quota { font-size: .78rem; color: #334155; font-variant-numeric: tabular-nums; }
+
+.plan { margin-top: 1rem; border-top: 1px dashed #e2e8f0; padding-top: .9rem; }
+.plan-head { font-size: .86rem; color: #1e293b; }
+.plan-list { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .55rem; }
+.chip { font: 600 .74rem ui-monospace, Consolas, monospace; padding: .12rem .5rem; border-radius: 999px;
+        background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; }
+.chip small { font-weight: 400; color: #94a3b8; margin-left: .25rem; }
+.chip.cost { background: #fee2e2; color: #b91c1c; border-color: #fecaca; }
+.plan-actions { margin-top: .8rem; display: flex; gap: .5rem; align-items: center; }
+
+.progress-wrap { height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden; }
+.progress-bar { height: 100%; width: 0; background: var(--brand-flow, #2563eb); transition: width .3s; }
+.dl-status { font-size: .84rem; margin-top: .55rem; color: #334155; }
+.dl-log { margin: .6rem 0 0; max-height: 240px; overflow: auto; font-size: .75rem; line-height: 1.55;
+          background: #0f172a; color: #cbd5e1; padding: .7rem .8rem; border-radius: 10px; white-space: pre-wrap; }
+.dl-log:empty { display: none; }
+
+.list-title { gap: .7rem; }
+.seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; flex-wrap: wrap; }
+.seg label { margin: 0; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: inline-flex; gap: .3rem; padding: .28rem .65rem; font-size: .79rem; color: #334155; border-right: 1px solid #e2e8f0; }
+.seg label:last-child span { border-right: none; }
+.seg span em { font-style: normal; color: #94a3b8; font-size: .72rem; }
+.seg input:checked + span { background: #eef2ff; color: #3730a3; font-weight: 600; }
+.txt { height: 2rem; padding: 0 .6rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: .84rem; outline: none; }
+.txt:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
+.search { width: 170px; }
+
+.empty { padding: 1.4rem; text-align: center; font-size: .82rem; color: #94a3b8; border: 1px dashed #e2e8f0; border-radius: 10px; }
+.table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.tbl th, .tbl td { padding: .5rem .6rem; border-bottom: 1px solid #f1f5f9; text-align: left; white-space: nowrap; vertical-align: top; }
+.tbl th { background: #f8fafc; font-weight: 600; font-size: .75rem; color: #475569; }
+.tbl tbody tr:hover { background: #f8fafc; }
+.tbl tbody tr:last-child td { border-bottom: none; }
+.sym { font: 700 .86rem ui-monospace, Consolas, monospace; color: #1e293b; }
+.sub { font-size: .72rem; color: #94a3b8; margin-top: .1rem; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size: .78rem; }
+.kind { font-size: .68rem; padding: .03rem .4rem; border-radius: 999px; background: #f1f5f9; color: #475569; margin-left: .3rem; }
+.kind.index { background: #ede9fe; color: #6d28d9; }
+.tag { display: inline-block; padding: .08rem .5rem; border-radius: 999px; font-size: .72rem; font-weight: 600; }
+.tag.ok { background: #dcfce7; color: #166534; } .tag.behind { background: #fef3c7; color: #92400e; }
+.tag.gap { background: #fee2e2; color: #b91c1c; } .tag.m15 { background: #e0e7ff; color: #3730a3; }
+.tag.nodata { background: #f1f5f9; color: #475569; } .tag.error { background: #fee2e2; color: #b91c1c; }
+.gaplink { color: #b91c1c; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.res-ok { color: #15803d; } .res-fail { color: #b91c1c; }
+.msgcell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
+.act a { color: #2563eb; cursor: pointer; text-decoration: none; font-size: .79rem; }
+.act a.dim { color: #94a3b8; pointer-events: none; }
+
+.gm { display: none; position: fixed; inset: 0; z-index: 1000; background: rgba(15,23,42,.5); align-items: center; justify-content: center; padding: 1rem; }
+.gm.open { display: flex; }
+.gm-box { background: #fff; border-radius: 12px; width: min(680px,100%); max-height: 80vh; display: flex; flex-direction: column; }
+.gm-head { display: flex; justify-content: space-between; align-items: center; padding: .75rem 1rem; border-bottom: 1px solid #e2e8f0; font-weight: 600; }
+.gm-body { padding: 1rem; overflow: auto; font-size: .82rem; white-space: pre-wrap; line-height: 1.7; }
+.gm-x { background: none; border: none; font-size: 1.3rem; cursor: pointer; color: #64748b; }
+</style>
+
 <script>
-let _checked = [];       // 最近一次体检结果
-let _pollTimer = null;
-let _gapTexts = {};
+let ST = null;            // /api/us/maint/status 的 data
+let PLAN = null;          // 待确认的预览
+let _poll = null;
+let _flt = 'all';
 
-function esc(s) {
-    return String(s == null ? '' : s)
-        .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
+const STATE = {
+  ok: ['ok', '最新'], behind: ['behind', '落后'], gap: ['gap', '有缺口'],
+  m15: ['m15', '15m 待生成'], nodata: ['nodata', '无数据'], error: ['error', '出错'],
+};
+const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const fmt = n => n == null ? '—' : Number(n).toLocaleString();
 
-function _rawCodes() {
-    return (document.getElementById('codesInput').value || '')
-        .split(/[,，;；、\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
-}
-function parseCodes() { return [...new Set(_rawCodes())]; }   // 去重，免得同一只算两次额度
+// ---------- 状态 ----------
+async function reloadAll() { await loadStatus(); loadQuota(); }
 
-function renderChips() {
-    const raw = _rawCodes(), seen = new Set();
-    const box = document.getElementById('codesChips');
-    document.getElementById('codesClear').style.visibility = raw.length ? 'visible' : 'hidden';
-    if (!raw.length) { box.innerHTML = '<span class="chips-empty">尚未输入</span>'; return; }
-    const chips = raw.map(c => {
-        const dup = seen.has(c); seen.add(c);
-        return `<span class="chip${dup ? ' dup' : ''}" ${dup ? 'title="重复，将忽略"' : ''}>${esc(c)}</span>`;
-    }).join('');
-    box.innerHTML = chips + `<span class="chips-count">共 ${seen.size} 只</span>`;
-}
-function clearCodes() {
-    const el = document.getElementById('codesInput');
-    el.value = ''; renderChips(); el.focus();
-    _checked = [];
-    document.getElementById('dlBtn').disabled = true;
-    document.getElementById('dlSummary').innerHTML = '';
-    document.getElementById('checkResult').innerHTML = '<div class="empty">输入代码后点「检查本地数据」</div>';
-}
-async function loadFromList() {
-    const j = await fetch('/api/us/stocks/active_codes').then(r => r.json()).catch(e => ({success: false, message: e.message}));
-    if (!j.success) { alert('读取清单失败：' + (j.message || '')); return; }
-    if (!j.codes.length) { alert('清单为空：先到「美股股票管理」导入 EBK'); return; }
-    setCodes(j.codes);
-}
-function setCodes(codes) {
-    // 去掉 US. 前缀显示；指数 US..SPX 显示成 .SPX（后端 normalize 会还原）
-    document.getElementById('codesInput').value = codes.map(c => c.replace(/^US\./i, '')).join(', ');
-    renderChips();
-}
-function selectedYears() {
-    const r = document.querySelector('input[name="years"]:checked');
-    return r ? r.value : '8';
+async function loadStatus() {
+  const j = await fetch('/api/us/maint/status').then(r => r.json()).catch(e => ({ success: false, message: e.message }));
+  if (!j.success) { document.getElementById('tableBox').innerHTML = `<div class="empty" style="color:#b91c1c;">${esc(j.message)}</div>`; return; }
+  ST = j.data;
+  renderStats(); renderFilters(); renderTable();
+  const p = document.getElementById('opendPill');
+  p.className = 'pill ' + (ST.opend_up ? 'on' : 'off');
+  p.textContent = ST.opend_up ? 'FutuOpenD 在线' : 'FutuOpenD 未运行';
+  p.title = ST.opend_up ? '' : '更新/修复需要 FutuOpenD；重建 15m 不需要';
+  document.getElementById('clock').textContent =
+    `现在 ET ${ST.now_et} · 最新已收盘交易日 ${ST.latest_day || '—'}`
+    + (ST.calendar.source === 'futu' ? '' : '（日历未缓存，按工作日估算）');
 }
 
-// ---- 额度 ----
-function loadQuota() {
-    fetch('/api/us_data/quota').then(r => r.json()).then(j => {
-        const errEl = document.getElementById('quotaErr');
-        if (!j.success) {
-            errEl.textContent = j.message || '查询失败';
-            document.getElementById('quotaRemain').textContent = '-';
-            return;
-        }
-        errEl.textContent = '';
-        const q = j.quota;
-        document.getElementById('quotaRemain').textContent = q.remain;
-        document.getElementById('quotaTotal').textContent = q.total;
-        document.getElementById('quotaBarFill').style.width =
-            (q.total ? Math.max(0, Math.min(100, q.remain / q.total * 100)) : 0) + '%';
-        document.getElementById('quotaDetail').innerHTML = q.detail.length
-            ? q.detail.map(d => `<span class="qd" title="${esc(d.name||'')} · ${esc(d.request_time||'')}">`
-                + `<b>${esc(d.code)}</b> <i>${esc((d.request_time||'').slice(0,10))}</i></span>`).join('')
-            : '<span class="muted">尚未占用任何额度</span>';
-    }).catch(e => {
-        document.getElementById('quotaErr').textContent = '查询额度失败：' + e.message;
-    });
+async function loadQuota() {
+  const el = document.getElementById('quotaBox');
+  const j = await fetch('/api/us_data/quota').then(r => r.json()).catch(() => null);
+  if (!j || !j.success) { el.textContent = '额度 —'; el.title = (j && j.message) || '查询失败'; return; }
+  const q = j.quota;
+  el.innerHTML = `额度 剩余 <b>${q.remain}</b> / ${q.total}`;
+  el.title = '最近 7 天内已占用：' + (q.detail.map(d => d.code.replace(/^US\./, '')).join(', ') || '无');
 }
 
-// ---- 体检 ----
-function doCheck() {
-    const codes = parseCodes();
-    if (!codes.length) { alert('请先输入股票代码'); return; }
-    const box = document.getElementById('checkResult');
-    box.innerHTML = '<div class="hint">体检中…（正在读取本地数据并核对美股交易日历）</div>';
-    document.getElementById('dlBtn').disabled = true;
-
-    fetch('/api/us_data/check', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ codes })
-    }).then(r => r.json()).then(j => {
-        if (!j.success) { box.innerHTML = `<div class="err-line">${esc(j.message)}</div>`; return; }
-        _checked = j.items || [];
-        renderCheck(_checked);
-        document.getElementById('dlBtn').disabled = !_checked.length;
-        loadQuota();
-    }).catch(e => {
-        box.innerHTML = `<div class="err-line">体检失败：${esc(e.message)}</div>`;
-    });
+function renderStats() {
+  const s = ST.summary;
+  const card = (n, l, cls, flt) => `<div class="stat ${cls || ''}${flt ? ' click' : ''}" ${flt ? `onclick="setFlt('${flt}')"` : ''}><b>${n}</b><span>${l}</span></div>`;
+  document.getElementById('statRow').innerHTML =
+      card(s.total, '维护中', '', 'all')
+    + card(s.ok, '最新', 'ok', 'ok')
+    + card(s.behind, '落后', s.behind ? 'warn' : '', 'behind')
+    + card(s.gap, '有缺口', s.gap ? 'bad' : '', 'gap')
+    + card(s.m15, '15m 待生成', s.m15 ? 'info' : '', 'm15')
+    + card(s.nodata, '无数据', s.nodata ? 'warn' : '', 'nodata')
+    + card(s.failed_last, '上次失败', s.failed_last ? 'bad' : '', 'fail');
+  const todo = s.behind + s.m15 + s.nodata;
+  document.getElementById('btnUpdate').textContent = `⬇ 更新落后${todo ? `（${todo}）` : ''}`;
+  const rep = ST.stocks.filter(r => (r.missing || []).length || (r.short || []).length).length;
+  document.getElementById('btnRepair').textContent = `🛠 修复缺口${rep ? `（${rep}）` : ''}`;
 }
 
-function renderCheck(items) {
-    _gapTexts = {};
-    const rows = items.map((it, i) => {
-        let status, gaps = '';
-        if (!it.has_data) {
-            status = '<span class="tag none">本地无数据</span>';
-        } else if (it.ok) {
-            status = '<span class="tag ok">完整</span>';
-        } else {
-            status = '<span class="tag warn">有缺口</span>';
-            const parts = [];
-            if (it.missing_days.length)
-                parts.push(`整天缺失 ${it.missing_days.length} 天：` + it.missing_days.join(', '));
-            if (it.short_days.length)
-                parts.push(`根数不足 ${it.short_days.length} 天：` +
-                    it.short_days.map(s => `${s.date} ${s.got}/${s.expect}(${s.type})`).join(', '));
-            const txt = parts.join('\n\n');
-            _gapTexts[i] = `${it.code}\n\n${txt}`;
-            gaps = `<span class="gap-cell clickable" onclick="showGap(${i})"
-                     title="点击查看完整缺口清单">${esc(txt.replace(/\n+/g,' | '))}</span>`;
-        }
-        const cost = it.in_quota
-            ? '<span class="tag free">免费重拉</span>'
-            : '<span class="tag cost">消耗 1 额度</span>';
+const FLT = [['all', '全部'], ['todo', '需处理'], ['behind', '落后'], ['gap', '缺口'], ['m15', '15m 待生成'],
+             ['nodata', '无数据'], ['fail', '上次失败'], ['ok', '最新']];
+function fltMatch(r, f) {
+  if (f === 'all') return true;
+  if (f === 'todo') return r.state !== 'ok';
+  if (f === 'fail') return r.last_run && r.last_run.result === 'fail';
+  return r.state === f;
+}
+function renderFilters() {
+  document.getElementById('fltSeg').innerHTML = FLT.map(([k, l]) => {
+    const n = ST.stocks.filter(r => fltMatch(r, k)).length;
+    return `<label><input type="radio" name="flt" value="${k}" ${k === _flt ? 'checked' : ''} onchange="setFlt('${k}')"><span>${l}<em>${n}</em></span></label>`;
+  }).join('');
+}
+function setFlt(k) { _flt = k; renderFilters(); renderTable(); }
+
+function renderTable() {
+  if (!ST) return;
+  const q = document.getElementById('q').value.trim().toUpperCase();
+  const rows = ST.stocks.filter(r => fltMatch(r, _flt) && (!q || r.symbol.includes(q) || (r.name || '').toUpperCase().includes(q)));
+  const box = document.getElementById('tableBox');
+  if (!ST.stocks.length) { box.innerHTML = `<div class="empty">维护清单为空：先到 <a href="{{ url_for('us_data.us_stocks_page') }}">美股股票管理</a> 导入 EBK</div>`; return; }
+  if (!rows.length) { box.innerHTML = '<div class="empty">没有符合条件的股票</div>'; return; }
+  const busy = document.getElementById('btnStop').style.display !== 'none';
+  box.innerHTML = `<div class="table-wrap"><table class="tbl"><thead><tr>
+      <th>代码 / 名称</th><th>状态</th><th>1m 数据（ET）</th><th>落后</th><th>缺口</th>
+      <th>15m</th><th>上次运行</th><th></th></tr></thead><tbody>`
+    + rows.map((r, i) => {
+        const [cls, lbl] = STATE[r.state] || ['nodata', r.state];
+        const m1 = r.m1 ? `<span class="mono">${r.m1.start} ~ <b>${r.m1.end}</b> ${r.m1.end_time}</span><div class="sub">${r.m1.days} 天 · ${fmt(r.m1.bars)} 根</div>` : '<span class="muted">—</span>';
+        const behind = r.behind == null ? '<span class="muted">—</span>' : (r.behind ? `<b style="color:#b45309;">${r.behind} 天</b>` : '<span class="res-ok">0</span>');
+        const nm = (r.missing || []).length, ns = (r.short || []).length;
+        const gap = (nm || ns) ? `<span class="gaplink" onclick="showGap('${esc(r.symbol)}')">${nm ? `缺 ${nm} 天` : ''}${nm && ns ? ' · ' : ''}${ns ? `不足 ${ns} 天` : ''}</span>` : (r.m1 ? '<span class="res-ok">无</span>' : '<span class="muted">—</span>');
+        const m15 = r.m15 ? `<span class="mono">${r.m15.end}</span>${r.m15_stale ? ' <span class="tag m15">旧</span>' : ''}<div class="sub">${fmt(r.m15.bars)} 根 · 生成于 ${r.m15.built_at}</div>` : '<span class="muted">未生成</span>';
+        const lr = r.last_run;
+        const last = lr ? `<span class="${lr.result === 'ok' ? 'res-ok' : 'res-fail'}">${lr.result === 'ok' ? '✓' : '✗'} ${esc(lr.run_at)}</span><div class="sub"><span class="msgcell" title="${esc(lr.message)}">${esc(lr.message)}</span></div>` : '<span class="muted">—</span>';
+        const dis = busy ? ' dim' : '';
+        const act = `<a class="${dis}" onclick="plan('update', ['${esc(r.symbol)}'])">更新</a>`
+          + ((nm || ns) ? ` · <a class="${dis}" onclick="plan('repair', ['${esc(r.symbol)}'])">修复</a>` : '')
+          + (r.m1 ? ` · <a class="${dis}" onclick="plan('rebuild15m', ['${esc(r.symbol)}'])">重建15m</a>` : '')
+          + (r.kind === 'stock' ? ` · <a href="/us/profile/${encodeURIComponent(r.symbol)}">档案</a>` : '');
         return `<tr>
-            <td><b>${esc(it.symbol)}</b></td>
-            <td>${status}</td>
-            <td>${cost}</td>
-            <td class="num">${it.bars ? it.bars.toLocaleString() : '-'}</td>
-            <td class="num">${it.days || '-'}</td>
-            <td>${it.start || '-'}</td>
-            <td>${it.end || '-'}</td>
-            <td>${gaps}</td>
-        </tr>`;
-    }).join('');
-
-    const newCount = items.filter(x => !x.in_quota).length;
-    document.getElementById('checkResult').innerHTML = `
-        <div class="table-wrap"><table class="chk-table">
-            <thead><tr><th>代码</th><th>本地状态</th><th>额度</th><th class="num">根数</th>
-                <th class="num">交易日</th><th>起</th><th>止</th><th>缺口</th></tr></thead>
-            <tbody>${rows}</tbody>
-        </table></div>`;
-    document.getElementById('dlSummary').innerHTML = newCount
-        ? `本次下载将消耗 <b>${newCount}</b> 个历史K线额度（其余为最近 7 天内拉过的，免费）。`
-        : `所选标的最近 7 天内都拉过，本次下载 <b>不消耗额度</b>。`;
+          <td><span class="sym">${esc(r.symbol)}</span><span class="kind ${r.kind}">${esc(r.kind_label || '')}</span><div class="sub">${esc(r.name || '')}</div></td>
+          <td><span class="tag ${cls}" title="${esc(r.error || '')}">${lbl}</span></td>
+          <td>${m1}</td><td>${behind}</td><td>${gap}</td><td>${m15}</td><td>${last}</td>
+          <td class="act">${act}</td></tr>`;
+      }).join('') + '</tbody></table></div>';
 }
 
-function showGap(i) {
-    const t = _gapTexts[i]; if (!t) return;
-    document.getElementById('gapTitle').textContent = '缺口详情';
-    document.getElementById('gapBody').textContent = t;
-    document.getElementById('gapModal').classList.add('open');
+function showGap(sym) {
+  const r = ST.stocks.find(x => x.symbol === sym); if (!r) return;
+  const parts = [];
+  if (r.missing.length) parts.push(`整天缺失 ${r.missing.length} 天：\n` + r.missing.join(', '));
+  if (r.short.length) parts.push(`根数不足 ${r.short.length} 天（得/应）：\n` + r.short.map(s => `${s.date} ${s.got}/${s.expect}`).join(', '));
+  document.getElementById('gapTitle').textContent = `${sym} 缺口（美东交易日）`;
+  document.getElementById('gapBody').textContent = parts.join('\n\n')
+    + '\n\n说明：冷门股某些分钟无成交，富途不出该分钟 K 线，会表现为「根数不足」，重拉也补不上，属正常。';
+  document.getElementById('gapModal').classList.add('open');
 }
 function closeGap() { document.getElementById('gapModal').classList.remove('open'); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeGap(); });
 
-// ---- 下载 ----
-function doDownload() {
-    const codes = parseCodes();
-    if (!codes.length) { alert('请先输入并体检'); return; }
-    const years = selectedYears();
-    const newCount = _checked.filter(x => !x.in_quota).length;
-    const msg = newCount
-        ? `将下载 ${codes.length} 只，回溯 ${years} 年。\n\n其中 ${newCount} 只是新标的，`
-          + `会消耗 ${newCount} 个历史K线额度（额度按只计，不可撤销）。\n\n确认开始？`
-        : `将下载 ${codes.length} 只，回溯 ${years} 年。\n\n均为最近 7 天内拉过的，不消耗额度。\n\n确认开始？`;
-    if (!confirm(msg)) return;
+// ---------- 预览 → 确认 → 运行 ----------
+async function plan(mode, symbols) {
+  const box = document.getElementById('planBox');
+  box.innerHTML = '<div class="plan muted">计算中…</div>';
+  const j = await fetch('/api/us/maint/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode, symbols: symbols || null }) }).then(r => r.json()).catch(e => ({ success: false, message: e.message }));
+  if (!j.success) { box.innerHTML = `<div class="plan" style="color:#b91c1c;">${esc(j.message)}</div>`; return; }
+  const p = j.data;
+  PLAN = p;
+  if (!p.targets.length) { box.innerHTML = `<div class="plan muted">${esc(p.message || '没有需要处理的')}</div>`; return; }
+  const cost = new Set(p.new_quota || []);
+  const needFutu = mode !== 'rebuild15m';
+  let quotaTxt = '';
+  if (needFutu) {
+    if (!p.opend_up) quotaTxt = '<span style="color:#b91c1c;">FutuOpenD 未运行，无法开始。</span>';
+    else if (p.new_quota == null) quotaTxt = `<span class="muted">额度查询失败：${esc(p.quota_error || '')}</span>`;
+    else quotaTxt = p.new_quota.length
+      ? `将占用 <b style="color:#b91c1c;">${p.new_quota.length}</b> 个新额度（红色；最近 7 天内没拉过），剩余 ${p.quota.remain} / ${p.quota.total}`
+      : `全部最近 7 天内拉过，<b>不消耗新额度</b>（剩余 ${p.quota.remain} / ${p.quota.total}）`;
+  }
+  box.innerHTML = `<div class="plan">
+      <div class="plan-head"><b>${esc(p.mode_label)}</b>：${p.targets.length} 只 ${needFutu ? '· ' + quotaTxt : '· 只用本地 1m，不连富途'}</div>
+      <div class="plan-list">${p.targets.map(t => `<span class="chip${cost.has(t.symbol) ? ' cost' : ''}">${esc(t.symbol)}${needFutu ? `<small>从 ${t.start}</small>` : ''}</span>`).join('')}</div>
+      <div class="plan-actions">
+        <button class="qf-btn qf-btn-primary sm" onclick="runPlan()" ${needFutu && !p.opend_up ? 'disabled' : ''}>确认开始</button>
+        <button class="qf-btn qf-btn-secondary sm" onclick="cancelPlan()">取消</button>
+      </div></div>`;
+}
+function cancelPlan() { PLAN = null; document.getElementById('planBox').innerHTML = ''; }
 
-    fetch('/api/us_data/download', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ codes, years: parseInt(years, 10) })
-    }).then(r => r.json()).then(j => {
-        if (!j.success) { alert(j.message || '启动失败'); return; }
-        startPoll();
-    }).catch(e => alert('启动失败：' + e.message));
+async function runPlan() {
+  if (!PLAN) return;
+  const j = await fetch('/api/us/maint/run', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: PLAN.mode, symbols: PLAN.targets.map(t => t.symbol) }) }).then(r => r.json())
+    .catch(e => ({ success: false, message: e.message }));
+  if (!j.success) { document.getElementById('planBox').innerHTML = `<div class="plan" style="color:#b91c1c;">${esc(j.message)}</div>`; return; }
+  document.getElementById('progMode').textContent = j.message;
+  cancelPlan();
+  startPoll();
 }
 
 function doStop() {
-    fetch('/api/us_data/stop', { method: 'POST' })
-        .then(() => { document.getElementById('dlStatus').textContent = '正在停止…（当前标的处理完即停）'; });
+  fetch('/api/us_data/stop', { method: 'POST' }).then(() => {
+    document.getElementById('dlStatus').textContent = '正在停止…（当前这只处理完即停）';
+  });
+}
+
+function setBusy(b) {
+  ['btnUpdate', 'btnRepair', 'btnRebuild'].forEach(id => document.getElementById(id).disabled = b);
+  document.getElementById('btnStop').style.display = b ? '' : 'none';
+  if (ST) renderTable();
 }
 
 function startPoll() {
-    document.getElementById('dlBtn').disabled = true;
-    document.getElementById('stopBtn').style.display = '';
-    if (_pollTimer) clearInterval(_pollTimer);
-    _pollTimer = setInterval(pollOnce, 1500);
-    pollOnce();
+  document.getElementById('progCard').style.display = '';
+  setBusy(true);
+  clearInterval(_poll);
+  _poll = setInterval(pollOnce, 1500);
+  pollOnce();
 }
 
 function pollOnce() {
-    fetch('/api/us_data/status').then(r => r.json()).then(j => {
-        const s = j.data || {};
-        const pct = s.total ? Math.round(s.done / s.total * 100) : 0;
-        document.getElementById('progBar').style.width = pct + '%';
-        document.getElementById('dlLog').textContent = (s.log || []).join('\n');
-        const el = document.getElementById('dlLog');
-        el.scrollTop = el.scrollHeight;
-
-        if (s.running) {
-            document.getElementById('dlStatus').textContent =
-                `下载中… ${s.done}/${s.total} (${pct}%)｜成功 ${s.ok} 失败 ${s.fail}`
-                + `｜当前 ${s.cur || '—'}（第 ${s.cur_pages} 页 / ${(s.cur_bars||0).toLocaleString()} 根）`
-                + `｜累计新增 ${(s.added||0).toLocaleString()} 根`;
-        } else {
-            clearInterval(_pollTimer); _pollTimer = null;
-            document.getElementById('dlBtn').disabled = false;
-            document.getElementById('stopBtn').style.display = 'none';
-            if (s.started) {
-                document.getElementById('dlStatus').textContent =
-                    (s.stopped ? '⏹ 已停止' : (s.error ? '✗ 异常：' + s.error : '✓ 完成'))
-                    + `｜共 ${s.done}/${s.total}，成功 ${s.ok} 失败 ${s.fail}`
-                    + `｜新增 ${(s.added||0).toLocaleString()} 根`
-                    + (s.failed && s.failed.length ? `｜失败：${s.failed.join(', ')}` : '');
-            }
-            loadQuota();
-            if (_checked.length) doCheck();   // 下完自动复检，直接看缺口是否补上
-        }
-    }).catch(() => {});
+  fetch('/api/us_data/status').then(r => r.json()).then(j => {
+    const s = j.data || {};
+    const pct = s.total ? Math.round(s.done / s.total * 100) : 0;
+    document.getElementById('progBar').style.width = pct + '%';
+    const log = document.getElementById('dlLog');
+    log.textContent = (s.log || []).join('\n'); log.scrollTop = log.scrollHeight;
+    if (s.running) {
+      document.getElementById('dlStatus').textContent =
+        `进行中 ${s.done}/${s.total}（${pct}%）｜成功 ${s.ok} 失败 ${s.fail}｜当前 ${s.cur || '—'}`
+        + (s.cur_pages ? `（第 ${s.cur_pages} 页 / ${fmt(s.cur_bars)} 根）` : '')
+        + `｜1m 累计新增 ${fmt(s.added)} 根`;
+    } else {
+      clearInterval(_poll); _poll = null;
+      setBusy(false);
+      if (s.started) {
+        document.getElementById('dlStatus').textContent =
+          (s.stopped ? '⏹ 已停止' : (s.error ? '✗ 异常：' + s.error : '✓ 完成'))
+          + `｜${s.done}/${s.total}，成功 ${s.ok} 失败 ${s.fail}｜1m 新增 ${fmt(s.added)} 根`
+          + (s.failed && s.failed.length ? `｜失败：${s.failed.join(', ')}` : '');
+      }
+      reloadAll();
+    }
+  }).catch(() => {});
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-    // 从「美股股票管理」带过来的 ?codes=US.NVDA,US.TSLA → 预填并直接体检
-    const pre = new URLSearchParams(location.search).get('codes');
-    if (pre) { setCodes(pre.split(',').filter(Boolean)); doCheck(); }
-    loadQuota();
-    // 页面打开时若已有任务在跑，接上进度
-    fetch('/api/us_data/status').then(r => r.json()).then(j => {
-        if (j.data && j.data.running) startPoll();
-    }).catch(() => {});
+document.addEventListener('DOMContentLoaded', async () => {
+  await reloadAll();
+  // 从「美股股票管理」勾选带过来：?update=AAPL,NVDA（兼容旧的 ?codes=US.AAPL）→ 直接打开更新预览
+  const sp = new URLSearchParams(location.search);
+  const pre = sp.get('update') || sp.get('codes');
+  if (pre) plan('update', pre.split(',').map(s => s.trim().replace(/^US\./i, '').toUpperCase()).filter(Boolean));
+  // 页面打开时若已有任务在跑（含旧下载入口启动的），接上进度
+  fetch('/api/us_data/status').then(r => r.json()).then(j => { if (j.data && j.data.running) startPoll(); }).catch(() => {});
 });
 </script>
 {% endblock %}

@@ -117,6 +117,44 @@ def api_us_stocks_active_codes():
         return jsonify({'success': False, 'message': str(e)}), 200
 
 
+# ================================================================ 美股数据维护（状态总表 / 更新 / 修复 / 重建 15m）
+
+@us_data_bp.route('/api/us/maint/status', methods=['GET'])
+def api_us_maint_status():
+    try:
+        from App.services.us_maint_service import maint_status
+        return jsonify({'success': True, 'data': maint_status()})
+    except Exception as e:
+        logging.exception('[us_maint] 状态失败')
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/maint/plan', methods=['POST'])
+def api_us_maint_plan():
+    """body{mode: update|repair|rebuild15m, symbols?:[...]} → 预览目标与额度消耗"""
+    try:
+        from App.services.us_maint_service import plan_job
+        data = request.get_json(silent=True) or {}
+        return jsonify({'success': True, 'data': plan_job(data.get('mode') or 'update', data.get('symbols') or None)})
+    except Exception as e:
+        logging.exception('[us_maint] 预览失败')
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/maint/run', methods=['POST'])
+def api_us_maint_run():
+    """body{mode, symbols?} → 启动后台任务；进度走 /api/us_data/status，停止走 /api/us_data/stop"""
+    try:
+        from App.services.us_maint_service import start_job
+        data = request.get_json(silent=True) or {}
+        ok, msg, targets = start_job(current_app._get_current_object(),
+                                     data.get('mode') or 'update', data.get('symbols') or None)
+        return jsonify({'success': ok, 'message': msg, 'targets': targets}), 200
+    except Exception as e:
+        logging.exception('[us_maint] 启动失败')
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
 @us_data_bp.route('/api/us_data/quota', methods=['GET'])
 def api_quota():
     """历史K线额度。页面常驻显示——这是与 A 股页面最本质的区别：

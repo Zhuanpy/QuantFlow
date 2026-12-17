@@ -54,3 +54,31 @@ class UsStock(db.Model):
             'added_at': self.added_at.strftime('%Y-%m-%d %H:%M') if self.added_at else None,
             'updated_at': self.updated_at.strftime('%Y-%m-%d %H:%M') if self.updated_at else None,
         }
+
+
+class UsDataRun(db.Model):
+    """每只美股最近一次数据维护的结果（只留最近一次：成功/失败原因/新增根数）。
+
+    状态本身（落后几天、缺哪些交易日、15m 新不新）每次从本地文件现扫，不存这里——
+    A 股那边账本和文件漂移的教训。这里只存「文件里看不出来」的东西：上次跑没跑、为什么失败。
+    """
+    __bind_key__ = 'quanttradingsystem'
+    __tablename__ = 'us_data_run'
+    __table_args__ = {'comment': '美股数据维护：每只最近一次运行结果'}
+
+    symbol = db.Column(db.String(16), primary_key=True)
+    run_at = db.Column(db.DateTime, comment='运行时间（本地）')
+    mode = db.Column(db.String(12), comment='update 更新 / repair 修复 / rebuild15m 重建15m')
+    result = db.Column(db.String(10), comment='ok / fail / stopped')
+    message = db.Column(db.String(500), comment='结果说明 / 失败原因')
+    added = db.Column(db.Integer, comment='本次新增 1m 根数')
+
+    @classmethod
+    def ensure_table(cls):
+        eng = db.engines['quanttradingsystem']
+        if not db.inspect(eng).has_table(cls.__tablename__):
+            cls.__table__.create(bind=eng)
+
+    def to_dict(self):
+        return {'run_at': self.run_at.strftime('%Y-%m-%d %H:%M') if self.run_at else None,
+                'mode': self.mode, 'result': self.result, 'message': self.message, 'added': self.added}
