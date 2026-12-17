@@ -2,152 +2,205 @@
 {% block content %}
 <div class="us-container">
 
-    <div class="us-header qf-head">
+    <div class="qf-head">
         <div class="qf-head-main">
-        <h1 class="qf-head-title">🇺🇸 美股 1m 历史数据下载</h1>
-        <div class="us-src qf-head-sub">数据源：富途 OpenAPI（需 FutuOpenD 运行中）</div>
+            <h1 class="qf-head-title">🇺🇸 美股 1m 历史数据下载</h1>
+            <div class="qf-head-sub">数据源：富途 OpenAPI（需 FutuOpenD 运行中）· 本地 parquet 即真相源，状态现扫现算</div>
         </div>
     </div>
 
-    <!-- 额度面板：这是与 A 股页面最本质的区别，必须常驻可见 -->
-    <div class="card quota-card">
-        <div class="card-title">
-            历史K线额度
-            <button class="btn-sm ghost" onclick="loadQuota()">刷新</button>
-        </div>
-        <div class="quota-row">
-            <div class="quota-num" id="quotaRemain">-</div>
-            <div class="quota-meta">
-                <div>剩余 / 合计 <span id="quotaTotal">-</span></div>
-                <div class="hint">额度按<b>股票只数</b>计，与下载区间长短、次数无关；
-                    窗口内重复拉同一只<b>不重复扣</b>。所以策略是「一次拉满」。</div>
+    <div class="us-grid">
+        <!-- 左：输入 + 操作（体检/下载放在同一张卡里，流程一眼看完） -->
+        <section class="card">
+            <div class="card-title"><span class="step">1</span>选择标的</div>
+
+            <label class="field-lbl" for="codesInput">股票代码</label>
+            <div class="codes-box" onclick="document.getElementById('codesInput').focus()">
+                <input type="text" id="codesInput" class="codes-input" autocomplete="off" spellcheck="false"
+                       placeholder="AAPL, NVDA, TSLA …  逗号或空格分隔，回车体检"
+                       oninput="renderChips()"
+                       onkeydown="if(event.key==='Enter'){event.preventDefault();doCheck();}">
+                <button type="button" class="codes-clear" id="codesClear" title="清空"
+                        onclick="event.stopPropagation();clearCodes()">&times;</button>
             </div>
-        </div>
-        <div id="quotaDetail" class="quota-detail"></div>
-        <div id="quotaErr" class="err-line"></div>
+            <div class="chips" id="codesChips"><span class="chips-empty">尚未输入</span></div>
+
+            <div class="card-title mt"><span class="step">2</span>回溯区间</div>
+            <div class="seg" id="yearsSeg">
+                <label><input type="radio" name="years" value="8" checked><span>8 年<em>拉满·推荐</em></span></label>
+                <label><input type="radio" name="years" value="5"><span>5 年</span></label>
+                <label><input type="radio" name="years" value="3"><span>3 年</span></label>
+                <label><input type="radio" name="years" value="1"><span>1 年</span></label>
+            </div>
+            <div class="hint">
+                富途 1m 最深保留 8 年。额度扣「只」不扣「量」，分批拉省不下额度，
+                反而可能跨过释放窗口<b>重复扣费</b>——一次拉到底。
+            </div>
+
+            <div class="actions">
+                <button class="qf-btn qf-btn-secondary" onclick="doCheck()">① 检查本地数据<small>不耗额度</small></button>
+                <button class="qf-btn qf-btn-primary" id="dlBtn" onclick="doDownload()" disabled
+                        title="先体检，确认额度消耗后再下载">② 开始下载</button>
+                <button class="qf-btn btn-danger" id="stopBtn" onclick="doStop()" style="display:none;">停止</button>
+            </div>
+            <div id="dlSummary" class="dl-summary"></div>
+        </section>
+
+        <!-- 右：额度常驻（与 A 股页面最本质的区别） -->
+        <aside class="card quota-card">
+            <div class="card-title">历史K线额度
+                <button class="link-btn" onclick="loadQuota()" title="刷新额度">↻ 刷新</button>
+            </div>
+            <div class="quota-main">
+                <span class="quota-num" id="quotaRemain">-</span>
+                <span class="quota-of">剩余 / 共 <span id="quotaTotal">-</span></span>
+            </div>
+            <div class="quota-bar"><div id="quotaBarFill"></div></div>
+            <div id="quotaErr" class="err-line"></div>
+            <div class="hint">按<b>股票只数</b>计，与区间长短、次数无关；窗口内重复拉同一只<b>不重复扣</b>。</div>
+            <div class="sub-lbl">已占用</div>
+            <div id="quotaDetail" class="quota-detail"><span class="muted">-</span></div>
+        </aside>
     </div>
 
-    <!-- 输入 + 体检 -->
-    <div class="card">
-        <div class="card-title">1. 输入标的并体检</div>
-        <div class="input-row">
-            <input type="text" id="codesInput" class="codes-input"
-                   placeholder="输入美股代码，逗号或空格分隔，如：AAPL, NVDA, TSLA"
-                   onkeydown="if(event.key==='Enter')doCheck()">
-            <button class="btn" onclick="doCheck()">检查本地数据</button>
+    <!-- 体检结果 -->
+    <section class="card">
+        <div class="card-title">体检结果
+            <span class="title-note">按美股交易日历逐日核对根数（全天 390 / 半日市 210），缺失日与根数不足日都会列出</span>
         </div>
-        <div class="hint">
-            体检不只看「有没有数据」——会按美股交易日历逐日核对根数
-            （全天 390 根 / 半日市 210 根），中间缺的交易日、根数不足的日子都会列出来。
-            此步骤<b>不消耗额度</b>。
-        </div>
-        <div id="checkResult"></div>
-    </div>
+        <div id="checkResult"><div class="empty">输入代码后点「检查本地数据」</div></div>
+    </section>
 
-    <!-- 下载 -->
-    <div class="card">
-        <div class="card-title">2. 下载</div>
-        <div class="input-row">
-            <label class="lbl">回溯年数
-                <select id="yearsSel" class="sel">
-                    <option value="8" selected>8 年（拉满，推荐）</option>
-                    <option value="5">5 年</option>
-                    <option value="3">3 年</option>
-                    <option value="1">1 年</option>
-                </select>
-            </label>
-            <button class="btn primary" id="dlBtn" onclick="doDownload()" disabled>开始下载</button>
-            <button class="btn danger" id="stopBtn" onclick="doStop()" style="display:none;">停止</button>
-        </div>
-        <div class="hint">
-            富途 1m 最深保留 8 年。既然扣的是「只」不是「量」，就该一次拉到底——
-            分批拉省不下额度，反而可能因跨过释放窗口而<b>重复扣费</b>。
-        </div>
-        <div id="dlSummary" class="dl-summary"></div>
+    <!-- 下载进度 -->
+    <section class="card">
+        <div class="card-title">下载进度</div>
         <div class="progress-wrap"><div class="progress-bar" id="progBar"></div></div>
         <div id="dlStatus" class="dl-status">尚未开始</div>
         <pre id="dlLog" class="dl-log"></pre>
-    </div>
+    </section>
 
 </div>
 
 <style>
-.us-container { max-width: 1200px; margin: 0 auto; padding: 1rem; }
-.us-header { display:flex; align-items:baseline; justify-content:space-between;
-             margin-bottom:1rem; flex-wrap:wrap; gap:.5rem; }
-.us-header h2 { margin:0; }
-.us-src { font-size:.8rem; color:var(--text-secondary,#6b7280); }
+.us-container { max-width: 1240px; margin: 0 auto; padding: 1rem; }
+.us-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1rem; align-items: start; }
+@media (max-width: 900px) { .us-grid { grid-template-columns: 1fr; } }
 
-.card { background:var(--card-background,#fff); border-radius:.6rem; padding:1rem;
-        margin-bottom:1rem; box-shadow:var(--shadow-sm,0 1px 3px rgba(0,0,0,.1)); }
-.card-title { font-weight:600; margin-bottom:.75rem; display:flex;
-              align-items:center; gap:.6rem; }
+.card { background: var(--card-background,#fff); border-radius: 12px; padding: 1.1rem 1.2rem;
+        margin-bottom: 1rem; box-shadow: var(--shadow-sm,0 1px 3px rgba(0,0,0,.1)); }
+.us-grid > .card { margin-bottom: 0; }
+.us-grid { margin-bottom: 1rem; }
+.card-title { font-weight: 700; font-size: .95rem; color: var(--text-primary,#1e293b); margin-bottom: .7rem;
+              display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.card-title.mt { margin-top: 1.2rem; }
+.title-note { font-weight: 400; font-size: .76rem; color: var(--text-secondary,#64748b); }
+.step { display: inline-flex; width: 1.35rem; height: 1.35rem; border-radius: 50%; align-items: center;
+        justify-content: center; font-size: .72rem; color: #fff; background: var(--brand-bg,#1e1b4b); }
+.field-lbl, .sub-lbl { display: block; font-size: .76rem; color: var(--text-secondary,#64748b); margin-bottom: .3rem; }
+.sub-lbl { margin-top: .9rem; }
+.hint { font-size: .76rem; color: var(--text-secondary,#64748b); line-height: 1.6; margin-top: .5rem; }
+.muted { color: var(--text-secondary,#94a3b8); font-size: .78rem; }
+.err-line { color: #b91c1c; font-size: .8rem; margin-top: .4rem; white-space: pre-wrap; }
+.err-line:empty { display: none; }
 
-.quota-row { display:flex; align-items:center; gap:1rem; }
-.quota-num { font-size:2.2rem; font-weight:700; color:var(--primary-color,#2563eb);
-             min-width:4rem; text-align:center; }
-.quota-meta { font-size:.85rem; }
-.quota-detail { margin-top:.6rem; font-size:.78rem; color:var(--text-secondary,#6b7280);
-                display:flex; flex-wrap:wrap; gap:.4rem; }
-.quota-detail span { background:var(--background-color,#f3f4f6);
-                     padding:.15rem .5rem; border-radius:.25rem; }
-.hint { font-size:.78rem; color:var(--text-secondary,#6b7280); line-height:1.6; margin-top:.4rem; }
-.err-line { color:#b91c1c; font-size:.82rem; margin-top:.5rem; white-space:pre-wrap; }
+/* 代码输入：统一高度 + 聚焦环 + 实时解析成标签，避免分隔符写错 */
+.codes-box { display: flex; align-items: center; height: 2.6rem; padding: 0 .4rem 0 .8rem;
+             border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; cursor: text;
+             transition: border-color .15s, box-shadow .15s; }
+.codes-box:focus-within { border-color: var(--brand-indigo,#6366f1); box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
+.codes-input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent;
+               font: 500 .95rem/1 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .02em;
+               text-transform: uppercase; color: var(--text-primary,#1e293b); }
+.codes-input::placeholder { text-transform: none; font-family: inherit; letter-spacing: 0; color: #94a3b8; }
+.codes-clear { border: none; background: none; color: #94a3b8; font-size: 1.2rem; line-height: 1;
+               width: 1.8rem; height: 1.8rem; border-radius: 6px; cursor: pointer; visibility: hidden; }
+.codes-clear:hover { background: #f1f5f9; color: #475569; }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; min-height: 1.5rem; align-items: center; }
+.chip { font: 600 .74rem ui-monospace, Consolas, monospace; padding: .15rem .5rem; border-radius: 999px;
+        background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
+.chip.dup { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+.chips-count { font-size: .74rem; color: var(--text-secondary,#64748b); margin-left: .25rem; }
+.chips-empty { font-size: .74rem; color: #94a3b8; }
 
-.input-row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
-.codes-input { flex:1; min-width:260px; padding:.45rem .6rem; font-size:.9rem;
-               border:1px solid #d1d5db; border-radius:.35rem; }
-.lbl { font-size:.8rem; color:var(--text-secondary,#6b7280);
-       display:inline-flex; align-items:center; gap:.35rem; }
-.sel { padding:.35rem .5rem; border:1px solid #d1d5db; border-radius:.35rem; font-size:.85rem; }
+/* 年数：分段选择替代下拉，选项少直接摊开 */
+.seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; flex-wrap: wrap; }
+.seg label { margin: 0; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: inline-flex; align-items: baseline; gap: .3rem; padding: .45rem .95rem; font-size: .85rem;
+            color: #334155; border-right: 1px solid #e2e8f0; transition: background .15s; }
+.seg label:last-child span { border-right: none; }
+.seg span em { font-style: normal; font-size: .7rem; color: #94a3b8; }
+.seg label:hover span { background: #f8fafc; }
+.seg input:checked + span { background: #eef2ff; color: #3730a3; font-weight: 600; }
+.seg input:checked + span em { color: #6366f1; }
+.seg input:focus-visible + span { outline: 2px solid #6366f1; outline-offset: -2px; }
 
-.btn { padding:.45rem .9rem; border:none; border-radius:.35rem; cursor:pointer;
-       background:var(--primary-color,#2563eb); color:#fff; font-size:.85rem; }
-.btn:disabled { background:#9ca3af; cursor:not-allowed; }
-.btn.primary { background:#7c3aed; }
-.btn.danger { background:#dc2626; }
-.btn-sm { padding:.15rem .5rem; font-size:.75rem; border:none; border-radius:.25rem;
-          cursor:pointer; background:var(--primary-color,#2563eb); color:#fff; }
-.btn-sm.ghost { background:#6b7280; }
+.actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1.1rem; padding-top: 1rem;
+           border-top: 1px dashed #e2e8f0; }
+.actions .qf-btn small { font-weight: 400; font-size: .7rem; color: #64748b; }
+.btn-danger { background: #dc2626; color: #fff; }
+.btn-danger:hover { background: #b91c1c; }
+.dl-summary { margin-top: .7rem; font-size: .84rem; }
+.dl-summary:empty { display: none; }
+.dl-summary b { color: #b91c1c; }
 
-.chk-table { width:100%; border-collapse:collapse; margin-top:.75rem; font-size:.82rem; }
-.chk-table th, .chk-table td { padding:.4rem .5rem; border-bottom:1px solid #e5e7eb;
-                               text-align:left; white-space:nowrap; }
-.chk-table th { background:var(--background-color,#f9fafb); font-weight:600; }
-.tag { display:inline-block; padding:.1rem .45rem; border-radius:.25rem;
-       font-size:.72rem; font-weight:600; color:#fff; }
-.tag.ok { background:#16a34a; }
-.tag.warn { background:#f59e0b; }
-.tag.none { background:#6b7280; }
-.tag.cost { background:#dc2626; }
-.tag.free { background:#16a34a; }
+/* 额度 */
+.quota-card .card-title { justify-content: space-between; }
+.link-btn { border: none; background: none; color: var(--brand-indigo,#6366f1); font-size: .78rem;
+            cursor: pointer; padding: .15rem .35rem; border-radius: 6px; font-weight: 500; }
+.link-btn:hover { background: #eef2ff; }
+.quota-main { display: flex; align-items: baseline; gap: .5rem; }
+.quota-num { font-size: 2.4rem; font-weight: 800; line-height: 1; color: var(--brand-ink,#111827);
+             font-variant-numeric: tabular-nums; }
+.quota-of { font-size: .8rem; color: var(--text-secondary,#64748b); }
+.quota-bar { height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; margin-top: .6rem; }
+.quota-bar div { height: 100%; width: 0; background: var(--brand-flow, #6366f1); transition: width .3s; }
+.quota-detail { display: flex; flex-wrap: wrap; gap: .3rem; max-height: 9.5rem; overflow: auto; }
+.quota-detail .qd { font-size: .72rem; background: #f1f5f9; color: #334155; padding: .15rem .45rem;
+                    border-radius: 6px; white-space: nowrap; }
+.quota-detail .qd b { font-family: ui-monospace, Consolas, monospace; }
+.quota-detail .qd i { font-style: normal; color: #94a3b8; }
+
+/* 体检表 */
+.empty { padding: 1.4rem; text-align: center; font-size: .82rem; color: #94a3b8;
+         border: 1px dashed #e2e8f0; border-radius: 10px; }
+.table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+.chk-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.chk-table th, .chk-table td { padding: .5rem .7rem; border-bottom: 1px solid #f1f5f9;
+                               text-align: left; white-space: nowrap; }
+.chk-table tbody tr:last-child td { border-bottom: none; }
+.chk-table tbody tr:hover { background: #f8fafc; }
+.chk-table th { background: #f8fafc; font-weight: 600; font-size: .76rem; color: #475569; }
+.chk-table td.num, .chk-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .72rem; font-weight: 600; }
+.tag.ok   { background: #dcfce7; color: #166534; }
+.tag.warn { background: #fef3c7; color: #92400e; }
+.tag.none { background: #f1f5f9; color: #475569; }
+.tag.cost { background: #fee2e2; color: #b91c1c; }
+.tag.free { background: #dcfce7; color: #166534; }
 /* 缺口详情单行截断，点开看全部——同 A 股修复页的处理 */
-.gap-cell { max-width:320px; overflow:hidden; text-overflow:ellipsis;
-            white-space:nowrap; color:#b91c1c; }
-.gap-cell.clickable { cursor:pointer; text-decoration:underline dotted; text-underline-offset:2px; }
+.gap-cell { display: inline-block; max-width: 340px; overflow: hidden; text-overflow: ellipsis;
+            white-space: nowrap; vertical-align: bottom; color: #b91c1c; }
+.gap-cell.clickable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
 
-.dl-summary { margin-top:.6rem; font-size:.85rem; }
-.dl-summary b { color:#b91c1c; }
-.progress-wrap { height:6px; background:#e5e7eb; border-radius:3px;
-                 overflow:hidden; margin-top:.75rem; }
-.progress-bar { height:100%; width:0; background:var(--primary-color,#2563eb);
-                transition:width .3s; }
-.dl-status { font-size:.85rem; margin-top:.5rem; }
-.dl-log { margin-top:.5rem; max-height:220px; overflow:auto; font-size:.75rem;
-          background:#111827; color:#d1d5db; padding:.6rem; border-radius:.35rem;
-          white-space:pre-wrap; }
+/* 下载进度 */
+.progress-wrap { height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden; }
+.progress-bar { height: 100%; width: 0; background: var(--brand-flow, #2563eb); transition: width .3s; }
+.dl-status { font-size: .84rem; margin-top: .55rem; color: #334155; }
+.dl-log { margin: .6rem 0 0; max-height: 240px; overflow: auto; font-size: .75rem; line-height: 1.55;
+          background: #0f172a; color: #cbd5e1; padding: .7rem .8rem; border-radius: 10px; white-space: pre-wrap; }
+.dl-log:empty { display: none; }
 
 /* 缺口弹窗 */
-.gm { display:none; position:fixed; inset:0; z-index:1000; background:rgba(17,24,39,.5);
-      align-items:center; justify-content:center; padding:1rem; }
-.gm.open { display:flex; }
-.gm-box { background:#fff; border-radius:.5rem; width:min(680px,100%);
-          max-height:80vh; display:flex; flex-direction:column; }
-.gm-head { display:flex; justify-content:space-between; align-items:center;
-           padding:.75rem 1rem; border-bottom:1px solid #e5e7eb; font-weight:600; }
-.gm-body { padding:1rem; overflow:auto; font-size:.82rem; white-space:pre-wrap;
-           line-height:1.7; }
-.gm-x { background:none; border:none; font-size:1.3rem; cursor:pointer; color:#6b7280; }
+.gm { display: none; position: fixed; inset: 0; z-index: 1000; background: rgba(15,23,42,.5);
+      align-items: center; justify-content: center; padding: 1rem; }
+.gm.open { display: flex; }
+.gm-box { background: #fff; border-radius: 12px; width: min(680px,100%);
+          max-height: 80vh; display: flex; flex-direction: column; }
+.gm-head { display: flex; justify-content: space-between; align-items: center;
+           padding: .75rem 1rem; border-bottom: 1px solid #e2e8f0; font-weight: 600; }
+.gm-body { padding: 1rem; overflow: auto; font-size: .82rem; white-space: pre-wrap; line-height: 1.7; }
+.gm-x { background: none; border: none; font-size: 1.3rem; cursor: pointer; color: #64748b; }
 </style>
 
 <div class="gm" id="gapModal" onclick="if(event.target===this)closeGap()">
@@ -168,9 +221,34 @@ function esc(s) {
         .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-function parseCodes() {
+function _rawCodes() {
     return (document.getElementById('codesInput').value || '')
-        .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+        .split(/[,，;；、\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
+}
+function parseCodes() { return [...new Set(_rawCodes())]; }   // 去重，免得同一只算两次额度
+
+function renderChips() {
+    const raw = _rawCodes(), seen = new Set();
+    const box = document.getElementById('codesChips');
+    document.getElementById('codesClear').style.visibility = raw.length ? 'visible' : 'hidden';
+    if (!raw.length) { box.innerHTML = '<span class="chips-empty">尚未输入</span>'; return; }
+    const chips = raw.map(c => {
+        const dup = seen.has(c); seen.add(c);
+        return `<span class="chip${dup ? ' dup' : ''}" ${dup ? 'title="重复，将忽略"' : ''}>${esc(c)}</span>`;
+    }).join('');
+    box.innerHTML = chips + `<span class="chips-count">共 ${seen.size} 只</span>`;
+}
+function clearCodes() {
+    const el = document.getElementById('codesInput');
+    el.value = ''; renderChips(); el.focus();
+    _checked = [];
+    document.getElementById('dlBtn').disabled = true;
+    document.getElementById('dlSummary').innerHTML = '';
+    document.getElementById('checkResult').innerHTML = '<div class="empty">输入代码后点「检查本地数据」</div>';
+}
+function selectedYears() {
+    const r = document.querySelector('input[name="years"]:checked');
+    return r ? r.value : '8';
 }
 
 // ---- 额度 ----
@@ -186,10 +264,12 @@ function loadQuota() {
         const q = j.quota;
         document.getElementById('quotaRemain').textContent = q.remain;
         document.getElementById('quotaTotal').textContent = q.total;
+        document.getElementById('quotaBarFill').style.width =
+            (q.total ? Math.max(0, Math.min(100, q.remain / q.total * 100)) : 0) + '%';
         document.getElementById('quotaDetail').innerHTML = q.detail.length
-            ? '<span style="background:none;padding:0;">已占用：</span>' +
-              q.detail.map(d => `<span>${esc(d.code)} ${esc(d.name||'')} · ${esc(d.request_time||'')}</span>`).join('')
-            : '<span style="background:none;padding:0;">尚未占用任何额度</span>';
+            ? q.detail.map(d => `<span class="qd" title="${esc(d.name||'')} · ${esc(d.request_time||'')}">`
+                + `<b>${esc(d.code)}</b> <i>${esc((d.request_time||'').slice(0,10))}</i></span>`).join('')
+            : '<span class="muted">尚未占用任何额度</span>';
     }).catch(e => {
         document.getElementById('quotaErr').textContent = '查询额度失败：' + e.message;
     });
@@ -245,8 +325,8 @@ function renderCheck(items) {
             <td><b>${esc(it.symbol)}</b></td>
             <td>${status}</td>
             <td>${cost}</td>
-            <td>${it.bars ? it.bars.toLocaleString() : '-'}</td>
-            <td>${it.days || '-'}</td>
+            <td class="num">${it.bars ? it.bars.toLocaleString() : '-'}</td>
+            <td class="num">${it.days || '-'}</td>
             <td>${it.start || '-'}</td>
             <td>${it.end || '-'}</td>
             <td>${gaps}</td>
@@ -255,11 +335,11 @@ function renderCheck(items) {
 
     const newCount = items.filter(x => !x.in_quota).length;
     document.getElementById('checkResult').innerHTML = `
-        <table class="chk-table">
-            <thead><tr><th>代码</th><th>本地状态</th><th>额度</th><th>根数</th>
-                <th>交易日</th><th>起</th><th>止</th><th>缺口</th></tr></thead>
+        <div class="table-wrap"><table class="chk-table">
+            <thead><tr><th>代码</th><th>本地状态</th><th>额度</th><th class="num">根数</th>
+                <th class="num">交易日</th><th>起</th><th>止</th><th>缺口</th></tr></thead>
             <tbody>${rows}</tbody>
-        </table>`;
+        </table></div>`;
     document.getElementById('dlSummary').innerHTML = newCount
         ? `本次下载将消耗 <b>${newCount}</b> 个历史K线额度（其余为窗口内重拉，免费）。`
         : `所选标的均已在额度窗口内，本次下载 <b>不消耗额度</b>。`;
@@ -278,7 +358,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeGap(); 
 function doDownload() {
     const codes = parseCodes();
     if (!codes.length) { alert('请先输入并体检'); return; }
-    const years = document.getElementById('yearsSel').value;
+    const years = selectedYears();
     const newCount = _checked.filter(x => !x.in_quota).length;
     const msg = newCount
         ? `将下载 ${codes.length} 只，回溯 ${years} 年。\n\n其中 ${newCount} 只是新标的，`
