@@ -19,6 +19,7 @@ NAV_SECTIONS = [
             {'title': None, 'links': [
                 {'endpoint': 'dl_bp.dl', 'label': '股票数据下载'},
                 {'endpoint': 'dl_funds_awkward_bp.download_funds_awake_index', 'label': '基金数据下载'},
+                {'endpoint': 'us_data.us_stocks_page', 'label': '美股股票管理'},
                 {'endpoint': 'us_data.us_data_page', 'label': '美股 1m 数据下载'},
                 {'endpoint': 'data_bp.record_stock_minute', 'label': '股票分钟数据记录'},
                 {'endpoint': 'task_status.task_status_page', 'label': '每日任务状态看板'},

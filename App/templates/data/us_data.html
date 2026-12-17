@@ -14,7 +14,13 @@
         <section class="card">
             <div class="card-title"><span class="step">1</span>选择标的</div>
 
-            <label class="field-lbl" for="codesInput">股票代码</label>
+            <div class="lbl-row">
+                <label class="field-lbl" for="codesInput">股票代码</label>
+                <span class="lbl-links">
+                    <button type="button" class="link-btn" onclick="loadFromList()" title="填入美股管理清单里「维护中」的全部股票">从清单载入</button>
+                    <a class="link-btn" href="{{ url_for('us_data.us_stocks_page') }}">管理清单 →</a>
+                </span>
+            </div>
             <div class="codes-box" onclick="document.getElementById('codesInput').focus()">
                 <input type="text" id="codesInput" class="codes-input" autocomplete="off" spellcheck="false"
                        placeholder="AAPL, NVDA, TSLA …  逗号或空格分隔，回车体检"
@@ -96,6 +102,9 @@
 .title-note { font-weight: 400; font-size: .76rem; color: var(--text-secondary,#64748b); }
 .step { display: inline-flex; width: 1.35rem; height: 1.35rem; border-radius: 50%; align-items: center;
         justify-content: center; font-size: .72rem; color: #fff; background: var(--brand-bg,#1e1b4b); }
+.lbl-row { display: flex; justify-content: space-between; align-items: baseline; }
+.lbl-links { display: inline-flex; gap: .2rem; }
+.lbl-links a.link-btn { text-decoration: none; }
 .field-lbl, .sub-lbl { display: block; font-size: .76rem; color: var(--text-secondary,#64748b); margin-bottom: .3rem; }
 .sub-lbl { margin-top: .9rem; }
 .hint { font-size: .76rem; color: var(--text-secondary,#64748b); line-height: 1.6; margin-top: .5rem; }
@@ -245,6 +254,17 @@ function clearCodes() {
     document.getElementById('dlBtn').disabled = true;
     document.getElementById('dlSummary').innerHTML = '';
     document.getElementById('checkResult').innerHTML = '<div class="empty">输入代码后点「检查本地数据」</div>';
+}
+async function loadFromList() {
+    const j = await fetch('/api/us/stocks/active_codes').then(r => r.json()).catch(e => ({success: false, message: e.message}));
+    if (!j.success) { alert('读取清单失败：' + (j.message || '')); return; }
+    if (!j.codes.length) { alert('清单为空：先到「美股股票管理」导入 EBK'); return; }
+    setCodes(j.codes);
+}
+function setCodes(codes) {
+    // 去掉 US. 前缀显示；指数 US..SPX 显示成 .SPX（后端 normalize 会还原）
+    document.getElementById('codesInput').value = codes.map(c => c.replace(/^US\./i, '')).join(', ');
+    renderChips();
 }
 function selectedYears() {
     const r = document.querySelector('input[name="years"]:checked');
@@ -420,6 +440,9 @@ function pollOnce() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    // 从「美股股票管理」带过来的 ?codes=US.NVDA,US.TSLA → 预填并直接体检
+    const pre = new URLSearchParams(location.search).get('codes');
+    if (pre) { setCodes(pre.split(',').filter(Boolean)); doCheck(); }
     loadQuota();
     // 页面打开时若已有任务在跑，接上进度
     fetch('/api/us_data/status').then(r => r.json()).then(j => {

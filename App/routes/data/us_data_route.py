@@ -17,6 +17,106 @@ def us_data_page():
     return render_template('data/us_data.html')
 
 
+# ================================================================ 美股维护清单（EBK 导入 / 管理）
+
+@us_data_bp.route('/us/stocks')
+def us_stocks_page():
+    return render_template('data/us_stocks.html')
+
+
+def _ebk_items_from_request():
+    """上传文件(file) 或 粘贴文本(text) → parse_ebk 结果 + 文件名。"""
+    from App.services.us_stock_service import parse_ebk
+    f = request.files.get('file')
+    if f:
+        return parse_ebk(f.read()), f.filename
+    data = request.get_json(silent=True) or {}
+    return parse_ebk(data.get('text') or request.form.get('text') or ''), data.get('filename')
+
+
+@us_data_bp.route('/api/us/stocks', methods=['GET'])
+def api_us_stocks():
+    try:
+        from App.services.us_stock_service import list_stocks
+        return jsonify({'success': True, 'stocks': list_stocks(with_local=request.args.get('local') != '0')})
+    except Exception as e:
+        logging.exception('[us_stock] 列表失败')
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/stocks/import/preview', methods=['POST'])
+def api_us_stocks_preview():
+    try:
+        from App.services.us_stock_service import preview
+        parsed, fname = _ebk_items_from_request()
+        if not parsed['items']:
+            return jsonify({'success': False, 'message': '文件里没有可识别的美股代码',
+                            'ignored': parsed['ignored']}), 200
+        return jsonify({'success': True, 'filename': fname, 'items': parsed['items'],
+                        'ignored': parsed['ignored'], 'diff': preview(parsed['items'])})
+    except Exception as e:
+        logging.exception('[us_stock] 预览失败')
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/stocks/import/apply', methods=['POST'])
+def api_us_stocks_apply():
+    """body{items:[...preview 返回的 items], mode: merge|sync, filename}"""
+    try:
+        from App.services.us_stock_service import apply_import
+        data = request.get_json(silent=True) or {}
+        items = data.get('items') or []
+        mode = 'sync' if data.get('mode') == 'sync' else 'merge'
+        if not items:
+            return jsonify({'success': False, 'message': '没有要导入的代码'}), 200
+        return jsonify({'success': True, 'result': apply_import(items, mode, data.get('filename'))})
+    except Exception as e:
+        logging.exception('[us_stock] 导入失败')
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/stocks/add', methods=['POST'])
+def api_us_stocks_add():
+    try:
+        from App.services.us_stock_service import add_manual
+        sym = (request.get_json(silent=True) or {}).get('symbol') or ''
+        return jsonify({'success': True, 'stock': add_manual(sym)})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/stocks/<int:stock_id>', methods=['PATCH', 'DELETE'])
+def api_us_stock_one(stock_id):
+    try:
+        from App.services import us_stock_service as svc
+        if request.method == 'DELETE':
+            return jsonify({'success': True, 'stock': svc.delete(stock_id)})
+        return jsonify({'success': True, 'stock': svc.update(stock_id, request.get_json(silent=True) or {})})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/stocks/fill_names', methods=['POST'])
+def api_us_stocks_fill_names():
+    try:
+        from App.services.us_stock_service import fill_names
+        data = request.get_json(silent=True) or {}
+        return jsonify({'success': True, 'result': fill_names(data.get('symbols') or None,
+                                                               overwrite=bool(data.get('overwrite')))})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
+@us_data_bp.route('/api/us/stocks/active_codes', methods=['GET'])
+def api_us_stocks_active_codes():
+    """1m 下载页「从清单载入」用：启用中的富途代码。"""
+    try:
+        from App.services.us_stock_service import active_futu_codes
+        return jsonify({'success': True, 'codes': active_futu_codes(request.args.get('index') != '0')})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 200
+
+
 @us_data_bp.route('/api/us_data/quota', methods=['GET'])
 def api_quota():
     """历史K线额度。页面常驻显示——这是与 A 股页面最本质的区别：

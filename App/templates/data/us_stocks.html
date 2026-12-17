@@ -1,0 +1,361 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="us-container">
+
+    <div class="qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">🇺🇸 美股股票管理</h1>
+            <div class="qf-head-sub">维护清单只来自这里（通达信 EBK 导入 / 手工添加），与 A 股全市场表隔离 · 1m 数据走富途</div>
+        </div>
+        <div class="qf-head-actions">
+            <a class="qf-btn qf-btn-secondary" href="{{ url_for('us_data.us_data_page') }}">1m 数据下载 →</a>
+        </div>
+    </div>
+
+    <div class="us-grid">
+        <!-- 导入 -->
+        <section class="card">
+            <div class="card-title">导入通达信自选股 EBK
+                <span class="title-note">每行 <code>31#NVDA</code>（31 = 美股，指数如 <code>31#.SPX</code>）</span>
+            </div>
+            <label class="drop" id="drop" for="ebkFile">
+                <input type="file" id="ebkFile" accept=".ebk,.txt" onchange="pickFile(this.files[0])">
+                <div class="drop-main">点击选择或拖入 <b>.ebk</b> 文件</div>
+                <div class="drop-sub" id="dropName">支持 UTF-8 / GBK；非美股行会列出并忽略</div>
+            </label>
+
+            <div class="row-gap">
+                <span class="field-lbl inline">导入方式</span>
+                <div class="seg" id="modeSeg">
+                    <label><input type="radio" name="mode" value="merge" checked onchange="renderPreview()"><span>合并<em>只新增</em></span></label>
+                    <label><input type="radio" name="mode" value="sync" onchange="renderPreview()"><span>同步<em>文件里没有的停用</em></span></label>
+                </div>
+            </div>
+
+            <div id="preview"></div>
+
+            <div class="manual">
+                <span class="field-lbl inline">手工添加</span>
+                <input type="text" id="manualSym" class="txt" placeholder="代码，如 GOOGL 或 .SPX"
+                       onkeydown="if(event.key==='Enter')addManual()">
+                <button class="qf-btn qf-btn-secondary sm" onclick="addManual()">添加</button>
+            </div>
+        </section>
+
+        <!-- 概况 -->
+        <aside class="card">
+            <div class="card-title">概况</div>
+            <div class="stats" id="stats"><span class="muted">加载中…</span></div>
+            <div class="side-actions">
+                <button class="qf-btn qf-btn-secondary sm" onclick="fillNames()" title="从富途基础信息补名称，不消耗K线额度；需 FutuOpenD">补全名称（富途）</button>
+            </div>
+            <div class="hint">停用 = 不再更新，已下载数据与备注保留；删除只移出清单，<b>不删本地数据</b>（重下要花额度）。</div>
+            <div id="sideMsg" class="msg"></div>
+        </aside>
+    </div>
+
+    <!-- 清单 -->
+    <section class="card">
+        <div class="card-title list-title">
+            <span>维护清单</span>
+            <div class="seg small" id="filterSeg">
+                <label><input type="radio" name="flt" value="active" checked onchange="renderTable()"><span>维护中</span></label>
+                <label><input type="radio" name="flt" value="inactive" onchange="renderTable()"><span>已停用</span></label>
+                <label><input type="radio" name="flt" value="all" onchange="renderTable()"><span>全部</span></label>
+            </div>
+            <input type="text" id="q" class="txt search" placeholder="搜索代码 / 名称" oninput="renderTable()">
+            <span class="spacer"></span>
+            <span class="sel-info" id="selInfo"></span>
+            <button class="qf-btn qf-btn-primary sm" id="dlSelBtn" onclick="downloadSelected()" disabled>下载选中 1m →</button>
+        </div>
+        <div id="tableBox"><div class="empty">加载中…</div></div>
+    </section>
+</div>
+
+<style>
+.us-container { max-width: 1240px; margin: 0 auto; padding: 1rem; }
+.us-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1rem; align-items: start; margin-bottom: 1rem; }
+@media (max-width: 900px) { .us-grid { grid-template-columns: 1fr; } }
+.card { background: #fff; border-radius: 12px; padding: 1.1rem 1.2rem; margin-bottom: 1rem;
+        box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,.1)); }
+.us-grid > .card { margin-bottom: 0; }
+.card-title { font-weight: 700; font-size: .95rem; color: #1e293b; margin-bottom: .75rem;
+              display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.title-note { font-weight: 400; font-size: .76rem; color: #64748b; }
+.title-note code, .hint code { background: #f1f5f9; padding: 0 .3rem; border-radius: 4px; font-size: .74rem; }
+.field-lbl { font-size: .76rem; color: #64748b; }
+.field-lbl.inline { margin-right: .5rem; }
+.hint { font-size: .76rem; color: #64748b; line-height: 1.6; margin-top: .7rem; }
+.muted { color: #94a3b8; font-size: .8rem; }
+.msg { font-size: .8rem; margin-top: .5rem; white-space: pre-wrap; }
+.msg:empty { display: none; }
+.qf-btn.sm { padding: .38rem .8rem; font-size: .82rem; }
+
+.drop { display: block; border: 1.5px dashed #c7d2fe; border-radius: 12px; padding: 1.2rem; text-align: center;
+        cursor: pointer; background: #f8faff; transition: background .15s, border-color .15s; }
+.drop:hover, .drop.over { background: #eef2ff; border-color: #6366f1; }
+.drop input { display: none; }
+.drop-main { font-size: .9rem; color: #3730a3; }
+.drop-sub { font-size: .75rem; color: #64748b; margin-top: .25rem; }
+
+.row-gap { display: flex; align-items: center; flex-wrap: wrap; margin-top: .9rem; }
+.seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; }
+.seg label { margin: 0; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: inline-flex; align-items: baseline; gap: .3rem; padding: .4rem .85rem; font-size: .84rem;
+            color: #334155; border-right: 1px solid #e2e8f0; }
+.seg label:last-child span { border-right: none; }
+.seg span em { font-style: normal; font-size: .7rem; color: #94a3b8; }
+.seg input:checked + span { background: #eef2ff; color: #3730a3; font-weight: 600; }
+.seg.small span { padding: .28rem .7rem; font-size: .8rem; }
+
+.pv { margin-top: 1rem; border-top: 1px dashed #e2e8f0; padding-top: .9rem; }
+.pv-head { font-size: .84rem; color: #334155; margin-bottom: .5rem; }
+.pv-grp { margin-top: .45rem; display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.pv-lbl { font-size: .74rem; color: #64748b; min-width: 5.5rem; }
+.chip { font: 600 .74rem ui-monospace, Consolas, monospace; padding: .12rem .5rem; border-radius: 999px; border: 1px solid; }
+.chip.new { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+.chip.re { background: #e0f2fe; color: #075985; border-color: #bae6fd; }
+.chip.keep { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
+.chip.off { background: #fee2e2; color: #b91c1c; border-color: #fecaca; }
+.chip.off.dim { background: #fff; color: #94a3b8; border-color: #e2e8f0; text-decoration: line-through; text-decoration-color: transparent; }
+.chip.ign { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+.pv-actions { margin-top: .9rem; display: flex; gap: .5rem; align-items: center; }
+
+.manual { display: flex; align-items: center; gap: .4rem; margin-top: 1.1rem; padding-top: .9rem; border-top: 1px dashed #e2e8f0; }
+.txt { height: 2.1rem; padding: 0 .65rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: .85rem; outline: none; }
+.txt:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
+#manualSym { flex: 1; max-width: 220px; text-transform: uppercase; font-family: ui-monospace, Consolas, monospace; }
+
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.stat { background: #f8fafc; border-radius: 10px; padding: .55rem .7rem; }
+.stat b { display: block; font-size: 1.4rem; font-weight: 800; color: #111827; font-variant-numeric: tabular-nums; }
+.stat span { font-size: .74rem; color: #64748b; }
+.side-actions { margin-top: .8rem; }
+
+.list-title { gap: .7rem; }
+.search { width: 180px; }
+.spacer { flex: 1; }
+.sel-info { font-size: .78rem; color: #64748b; font-weight: 400; }
+
+.empty { padding: 1.4rem; text-align: center; font-size: .82rem; color: #94a3b8; border: 1px dashed #e2e8f0; border-radius: 10px; }
+.table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .83rem; }
+.tbl th, .tbl td { padding: .5rem .65rem; border-bottom: 1px solid #f1f5f9; text-align: left; white-space: nowrap; }
+.tbl th { background: #f8fafc; font-weight: 600; font-size: .76rem; color: #475569; }
+.tbl tbody tr:hover { background: #f8fafc; }
+.tbl tbody tr.off td { color: #94a3b8; }
+.tbl tbody tr:last-child td { border-bottom: none; }
+.sym { font: 700 .86rem ui-monospace, Consolas, monospace; color: #1e293b; }
+.kind { font-size: .7rem; padding: .05rem .4rem; border-radius: 999px; background: #f1f5f9; color: #475569; }
+.kind.index { background: #ede9fe; color: #6d28d9; }
+.edit { cursor: text; border-bottom: 1px dotted transparent; min-width: 4rem; display: inline-block; }
+.edit:hover { border-bottom-color: #94a3b8; }
+.edit.ph { color: #cbd5e1; }
+.loc { font-family: ui-monospace, Consolas, monospace; font-size: .78rem; color: #334155; }
+.loc small { color: #94a3b8; }
+.nodata { font-size: .74rem; color: #b45309; background: #fef3c7; padding: .08rem .45rem; border-radius: 999px; }
+.sw { position: relative; display: inline-block; width: 2.1rem; height: 1.2rem; }
+.sw input { opacity: 0; width: 0; height: 0; }
+.sw span { position: absolute; inset: 0; background: #cbd5e1; border-radius: 999px; cursor: pointer; transition: background .15s; }
+.sw span::before { content: ''; position: absolute; width: .9rem; height: .9rem; left: .15rem; top: .15rem;
+                   background: #fff; border-radius: 50%; transition: transform .15s; }
+.sw input:checked + span { background: #6366f1; }
+.sw input:checked + span::before { transform: translateX(.9rem); }
+.act a { color: #2563eb; cursor: pointer; text-decoration: none; font-size: .8rem; }
+.act a.del { color: #dc2626; }
+</style>
+
+<script>
+let STOCKS = [];
+let PV = null;          // 最近一次预览 {items, ignored, diff, filename}
+
+const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const mode = () => document.querySelector('input[name="mode"]:checked').value;
+const sideMsg = (t, err) => { const el = document.getElementById('sideMsg'); el.textContent = t || ''; el.style.color = err ? '#b91c1c' : '#166534'; };
+
+// ---- 导入 ----
+const drop = document.getElementById('drop');
+['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) pickFile(f); });
+
+async function pickFile(f) {
+  if (!f) return;
+  document.getElementById('dropName').textContent = `已选：${f.name}（${f.size} 字节）`;
+  const fd = new FormData(); fd.append('file', f);
+  document.getElementById('preview').innerHTML = '<div class="pv muted">解析中…</div>';
+  const j = await fetch('/api/us/stocks/import/preview', { method: 'POST', body: fd }).then(r => r.json()).catch(e => ({ success: false, message: e.message }));
+  if (!j.success) {
+    PV = null;
+    document.getElementById('preview').innerHTML = `<div class="pv msg" style="color:#b91c1c;">${esc(j.message)}</div>`
+      + ignoredHtml(j.ignored || []);
+    return;
+  }
+  PV = j;
+  renderPreview();
+}
+
+function ignoredHtml(ign) {
+  if (!ign.length) return '';
+  return `<div class="pv-grp"><span class="pv-lbl">忽略 ${ign.length}</span>`
+    + ign.map(x => `<span class="chip ign" title="${esc(x.reason)}">${esc(x.line)}</span>`).join('') + '</div>';
+}
+
+function renderPreview() {
+  const box = document.getElementById('preview');
+  if (!PV) return;
+  const d = PV.diff, sync = mode() === 'sync';
+  const grp = (lbl, arr, cls, extra) => arr.length
+    ? `<div class="pv-grp"><span class="pv-lbl">${lbl} ${arr.length}</span>${arr.map(x =>
+        `<span class="chip ${cls}" title="${esc(x.name || '')}">${esc(x.symbol)}</span>`).join('')}${extra || ''}</div>` : '';
+  const changes = d.new.length + d.reactivate.length + (sync ? d.missing.length : 0);
+  box.innerHTML = `<div class="pv">
+      <div class="pv-head"><b>${esc(PV.filename || '')}</b> 识别到 <b>${PV.items.length}</b> 只美股</div>
+      ${grp('新增', d.new, 'new')}
+      ${grp('重新启用', d.reactivate, 're')}
+      ${grp('已在清单', d.keep, 'keep')}
+      ${d.missing.length ? `<div class="pv-grp"><span class="pv-lbl">文件里没有 ${d.missing.length}</span>${d.missing.map(x =>
+          `<span class="chip off${sync ? '' : ' dim'}" title="${sync ? '同步模式：将停用（数据保留）' : '合并模式：不动'}">${esc(x.symbol)}</span>`).join('')}
+          <span class="muted">${sync ? '→ 将停用（数据保留）' : '→ 合并模式不动'}</span></div>` : ''}
+      ${ignoredHtml(PV.ignored)}
+      <div class="pv-actions">
+        <button class="qf-btn qf-btn-primary sm" onclick="applyImport()" ${changes ? '' : 'disabled'}>${changes ? `确认导入（${changes} 项变更）` : '没有变更'}</button>
+        <button class="qf-btn qf-btn-secondary sm" onclick="cancelPreview()">取消</button>
+      </div></div>`;
+}
+
+function cancelPreview() {
+  PV = null; document.getElementById('preview').innerHTML = '';
+  document.getElementById('ebkFile').value = '';
+  document.getElementById('dropName').textContent = '支持 UTF-8 / GBK；非美股行会列出并忽略';
+}
+
+async function applyImport() {
+  if (!PV) return;
+  const sync = mode() === 'sync';
+  if (sync && PV.diff.missing.length &&
+      !confirm(`同步模式会停用 ${PV.diff.missing.length} 只文件里没有的股票（${PV.diff.missing.map(x => x.symbol).join(', ')}）。\n数据和备注都保留，随时可重新启用。确认？`)) return;
+  const j = await fetch('/api/us/stocks/import/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: PV.items, mode: mode(), filename: PV.filename }) }).then(r => r.json());
+  if (!j.success) { sideMsg(j.message, true); return; }
+  const r = j.result, parts = [];
+  if (r.added.length) parts.push(`新增 ${r.added.length}`);
+  if (r.reactivated.length) parts.push(`重新启用 ${r.reactivated.length}`);
+  if (r.deactivated.length) parts.push(`停用 ${r.deactivated.length}`);
+  let nm = '';
+  if (r.names && r.names.error) nm = `\n名称未补全：${r.names.error}`;
+  else if (r.names && r.names.not_found && r.names.not_found.length) nm = `\n富途没查到名称：${r.names.not_found.join(', ')}`;
+  sideMsg(`导入完成：${parts.join('，') || '无变更'}${nm}`, !!(r.names && r.names.error));
+  cancelPreview();
+  load();
+}
+
+async function addManual() {
+  const el = document.getElementById('manualSym');
+  const sym = el.value.trim(); if (!sym) return;
+  const j = await fetch('/api/us/stocks/add', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol: sym }) }).then(r => r.json());
+  if (!j.success) { sideMsg(j.message, true); return; }
+  sideMsg(`已添加 ${j.stock.symbol}${j.stock.name ? ' ' + j.stock.name : ''}`);
+  el.value = ''; load();
+}
+
+async function fillNames() {
+  sideMsg('正在从富途查询名称…');
+  const j = await fetch('/api/us/stocks/fill_names', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json());
+  if (!j.success) { sideMsg(j.message, true); return; }
+  sideMsg(`补全 ${j.result.filled} 只` + (j.result.not_found.length ? `；未找到：${j.result.not_found.join(', ')}` : ''));
+  load();
+}
+
+// ---- 清单 ----
+async function load() {
+  const j = await fetch('/api/us/stocks').then(r => r.json()).catch(e => ({ success: false, message: e.message }));
+  if (!j.success) { document.getElementById('tableBox').innerHTML = `<div class="empty" style="color:#b91c1c;">${esc(j.message)}</div>`; return; }
+  STOCKS = j.stocks;
+  renderStats(); renderTable();
+}
+
+function renderStats() {
+  const act = STOCKS.filter(s => s.is_active);
+  const st = (n, l) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`;
+  document.getElementById('stats').innerHTML =
+      st(act.filter(s => s.kind === 'stock').length, '维护中 · 个股')
+    + st(act.filter(s => s.kind === 'index').length, '维护中 · 指数')
+    + st(act.filter(s => s.local).length + ' / ' + act.length, '有本地 1m')
+    + st(STOCKS.filter(s => s.sec_watch).length, 'SEC 监控');
+}
+
+function renderTable() {
+  const f = document.querySelector('input[name="flt"]:checked').value;
+  const q = document.getElementById('q').value.trim().toUpperCase();
+  const rows = STOCKS.filter(s => (f === 'all' || (f === 'active') === s.is_active)
+    && (!q || s.symbol.includes(q) || (s.name || '').toUpperCase().includes(q)));
+  const box = document.getElementById('tableBox');
+  if (!rows.length) {
+    box.innerHTML = `<div class="empty">${STOCKS.length ? '没有符合条件的股票' : '清单为空：在上方导入通达信 EBK 或手工添加'}</div>`;
+    updateSel(); return;
+  }
+  box.innerHTML = `<div class="table-wrap"><table class="tbl"><thead><tr>
+      <th><input type="checkbox" id="selAll" onchange="toggleAll(this.checked)"></th>
+      <th>代码</th><th>名称</th><th>类型</th><th>本地 1m 数据</th><th title="纳入 SEC 披露监控（仅个股）">SEC 监控</th>
+      <th title="停用后不再更新，数据保留">维护</th><th>备注</th><th></th></tr></thead><tbody>`
+    + rows.map(s => {
+        const loc = s.local
+          ? `<span class="loc">${s.local.start} ~ <b>${s.local.end}</b> <small>${s.local.days} 天 · ${s.local.bars.toLocaleString()} 根</small></span>`
+          : '<span class="nodata">无本地数据</span>';
+        return `<tr class="${s.is_active ? '' : 'off'}">
+          <td><input type="checkbox" class="sel" value="${esc(s.futu_code)}" onchange="updateSel()" ${s.is_active ? '' : 'disabled'}></td>
+          <td><span class="sym">${esc(s.symbol)}</span></td>
+          <td><span class="edit${s.name ? '' : ' ph'}" onclick="editField(${s.id}, 'name', this)">${esc(s.name || '点击填写')}</span></td>
+          <td><span class="kind ${s.kind}">${esc(s.kind_label)}</span></td>
+          <td>${loc}</td>
+          <td>${s.kind === 'stock' ? `<label class="sw"><input type="checkbox" ${s.sec_watch ? 'checked' : ''} onchange="patch(${s.id}, {sec_watch: this.checked})"><span></span></label>` : '<span class="muted">—</span>'}</td>
+          <td><label class="sw"><input type="checkbox" ${s.is_active ? 'checked' : ''} onchange="patch(${s.id}, {is_active: this.checked}, true)"><span></span></label></td>
+          <td><span class="edit${s.notes ? '' : ' ph'}" onclick="editField(${s.id}, 'notes', this)" title="${esc(s.notes || '')}">${esc(s.notes ? (s.notes.length > 24 ? s.notes.slice(0, 24) + '…' : s.notes) : '添加备注')}</span></td>
+          <td class="act">${s.kind === 'stock' ? `<a href="/us/profile/${encodeURIComponent(s.symbol)}">档案页</a> · ` : ''}<a class="del" onclick="delStock(${s.id}, '${esc(s.symbol)}')">删除</a></td>
+        </tr>`;
+      }).join('') + '</tbody></table></div>';
+  updateSel();
+}
+
+function editField(id, field, el) {
+  const s = STOCKS.find(x => x.id === id); if (!s) return;
+  const v = prompt(field === 'name' ? `${s.symbol} 名称` : `${s.symbol} 备注`, s[field] || '');
+  if (v === null) return;
+  patch(id, { [field]: v }, true);
+}
+
+async function patch(id, body, reload) {
+  const j = await fetch(`/api/us/stocks/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) }).then(r => r.json());
+  if (!j.success) { sideMsg(j.message, true); load(); return; }
+  const i = STOCKS.findIndex(x => x.id === id);
+  if (i >= 0) STOCKS[i] = { ...STOCKS[i], ...j.stock };
+  renderStats();
+  if (reload) renderTable();
+}
+
+async function delStock(id, sym) {
+  if (!confirm(`从清单删除 ${sym}？\n本地已下载的 1m 数据不会删除。只是不想更新的话，用「维护」开关停用即可。`)) return;
+  const j = await fetch(`/api/us/stocks/${id}`, { method: 'DELETE' }).then(r => r.json());
+  if (!j.success) { sideMsg(j.message, true); return; }
+  load();
+}
+
+function selected() { return [...document.querySelectorAll('.sel:checked')].map(x => x.value); }
+function toggleAll(v) { document.querySelectorAll('.sel:not(:disabled)').forEach(x => x.checked = v); updateSel(); }
+function updateSel() {
+  const n = selected().length;
+  document.getElementById('selInfo').textContent = n ? `已选 ${n} 只` : '';
+  document.getElementById('dlSelBtn').disabled = !n;
+}
+function downloadSelected() {
+  const codes = selected(); if (!codes.length) return;
+  location.href = `{{ url_for('us_data.us_data_page') }}?codes=${encodeURIComponent(codes.join(','))}`;
+}
+
+document.addEventListener('DOMContentLoaded', load);
+</script>
+{% endblock %}

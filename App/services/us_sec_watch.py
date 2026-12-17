@@ -56,10 +56,18 @@ _cik_cache: dict = {}
 
 
 def watch_list() -> list:
+    """环境变量 US_SEC_WATCH（未设则默认 SPCX）∪ 美股管理页里勾了「SEC 监控」的个股。"""
     raw = os.environ.get('US_SEC_WATCH')
-    if raw:
-        return [s.strip().upper() for s in raw.replace(' ', ',').split(',') if s.strip()]
-    return list(DEFAULT_WATCH)
+    base = ([s.strip().upper() for s in raw.replace(' ', ',').split(',') if s.strip()]
+            if raw else list(DEFAULT_WATCH))
+    try:
+        from flask import has_app_context
+        if has_app_context():
+            from App.services.us_stock_service import sec_watch_symbols
+            base += [s for s in sec_watch_symbols() if s not in base]
+    except Exception as e:
+        logger.warning(f'[sec] 读取美股清单关注失败: {e}')
+    return base
 
 
 def _headers() -> dict:
