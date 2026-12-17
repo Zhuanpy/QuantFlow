@@ -71,15 +71,22 @@ def normalize(sym: str) -> str:
     s = (sym or '').strip().upper().replace(' ', '')
     if not s:
         return ''
+    if s.startswith('.'):                 # 指数 .SPX -> US..SPX
+        return f'US.{s}'
     if '.' in s:
         mkt, code = s.split('.', 1)
-        return f'US.{code}' if mkt in ('US', 'USA') else s
+        if mkt in ('US', 'USA'):
+            return f'US.{code}'
+        if mkt in ('HK', 'SH', 'SZ'):
+            return s
+        return f'US.{s}'                   # BRK.B 这类带点的美股代码
     return f'US.{s}'
 
 
 def to_symbol(code: str) -> str:
-    """US.AAPL -> AAPL（落盘文件名）。"""
-    return code.split('.')[-1]
+    """US.AAPL -> AAPL（落盘文件名）。只去掉市场前缀：
+    US.BRK.B -> BRK.B、指数 US..SPX -> .SPX（按最后一个点切会变成 B / SPX）。"""
+    return code.split('.', 1)[1] if code.upper().startswith('US.') else code
 
 
 def us_quarters_dir() -> Path:
@@ -99,6 +106,16 @@ class _Quote:
             from futu import OpenQuoteContext
         except ImportError:
             raise RuntimeError('futu-api 未安装：pip install futu-api')
+        # 先探端口：OpenD 没开时 OpenQuoteContext 不抛错，而是每 8 秒无限重连，
+        # 请求会一直挂着（实测导入页补名称卡死数分钟）。连不上就立刻报人话。
+        import socket
+        try:
+            with socket.create_connection((OPEND_HOST, OPEND_PORT), timeout=1.5):
+                pass
+        except OSError:
+            raise RuntimeError(
+                f'FutuOpenD 未运行（{OPEND_HOST}:{OPEND_PORT} 连不上）。'
+                f'请先启动 FutuOpenD 并登录牛牛号。')
         try:
             self.ctx = OpenQuoteContext(host=OPEND_HOST, port=OPEND_PORT)
         except Exception as e:
