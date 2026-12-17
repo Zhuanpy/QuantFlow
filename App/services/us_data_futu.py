@@ -10,7 +10,8 @@
   * time_key 是每根 K 线的**结束**时间：全天是 09:31~16:00 共 390 根，
     不是 09:30~15:59。按开始时间做右开区间过滤会把收盘那根切掉，每天静默少 1 根。
   * 半日市（request_trading_days 标 MORNING）是 09:31~13:00 共 210 根。
-  * 历史K线额度按「股票」计，与区间长短/请求次数无关；窗口内重复拉同一只不重复扣。
+  * 历史K线额度按「股票」计，与区间长短/请求次数/K线周期无关；**最近 7 天内**重复拉同一只不重复扣，
+    当日消耗的额度 7 天后自动释放（富途官网 get-history-kl-quota「接口限制」，2026-12 核实）。
     因此策略是**一次拉满**，而不是分批拉。
   * request_trading_days 不消耗额度。
   * 不分页会在 max_count 处静默截断，必须用 page_req_key 翻到底。
@@ -207,7 +208,7 @@ def check_local(codes, calendar_days=None) -> list:
             item = {
                 'code': code, 'symbol': sym,
                 'has_data': bool(len(local)),
-                'in_quota': code in in_quota,      # 已在额度窗口内 → 重拉免费
+                'in_quota': code in in_quota,      # 最近 7 天内拉过 → 重拉免费
                 'bars': int(len(local)),
                 'start': None, 'end': None, 'days': 0,
                 'missing_days': [], 'short_days': [], 'ok': False,

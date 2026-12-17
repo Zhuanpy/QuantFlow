@@ -40,7 +40,7 @@
             </div>
             <div class="hint">
                 富途 1m 最深保留 8 年。额度扣「只」不扣「量」，分批拉省不下额度，
-                反而可能跨过释放窗口<b>重复扣费</b>——一次拉到底。
+                反而可能跨过 7 天释放期<b>重复扣费</b>——一次拉到底。
             </div>
 
             <div class="actions">
@@ -63,7 +63,7 @@
             </div>
             <div class="quota-bar"><div id="quotaBarFill"></div></div>
             <div id="quotaErr" class="err-line"></div>
-            <div class="hint">按<b>股票只数</b>计，与区间长短、次数无关；窗口内重复拉同一只<b>不重复扣</b>。</div>
+            <div class="hint"><b>最近 7 天内</b>按<b>股票只数</b>计，与区间长短、次数、K线周期无关；7 天内重复拉同一只<b>不重复扣</b>，当日消耗的额度 7 天后自动释放。</div>
             <div class="sub-lbl">已占用</div>
             <div id="quotaDetail" class="quota-detail"><span class="muted">-</span></div>
         </aside>
@@ -361,8 +361,8 @@ function renderCheck(items) {
             <tbody>${rows}</tbody>
         </table></div>`;
     document.getElementById('dlSummary').innerHTML = newCount
-        ? `本次下载将消耗 <b>${newCount}</b> 个历史K线额度（其余为窗口内重拉，免费）。`
-        : `所选标的均已在额度窗口内，本次下载 <b>不消耗额度</b>。`;
+        ? `本次下载将消耗 <b>${newCount}</b> 个历史K线额度（其余为最近 7 天内拉过的，免费）。`
+        : `所选标的最近 7 天内都拉过，本次下载 <b>不消耗额度</b>。`;
 }
 
 function showGap(i) {
@@ -383,7 +383,7 @@ function doDownload() {
     const msg = newCount
         ? `将下载 ${codes.length} 只，回溯 ${years} 年。\n\n其中 ${newCount} 只是新标的，`
           + `会消耗 ${newCount} 个历史K线额度（额度按只计，不可撤销）。\n\n确认开始？`
-        : `将下载 ${codes.length} 只，回溯 ${years} 年。\n\n均在额度窗口内，不消耗额度。\n\n确认开始？`;
+        : `将下载 ${codes.length} 只，回溯 ${years} 年。\n\n均为最近 7 天内拉过的，不消耗额度。\n\n确认开始？`;
     if (!confirm(msg)) return;
 
     fetch('/api/us_data/download', {
