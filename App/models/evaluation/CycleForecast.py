@@ -43,7 +43,7 @@ STATUSES = (ST_PENDING, ST_REACHED, ST_EXPIRED, ST_INVALIDATED,
 LIVE_STATUSES = (ST_PENDING, ST_REACHED)
 
 STATUS_LABEL = {
-    ST_PENDING: '等待中', ST_REACHED: '已触达', ST_EXPIRED: '已过期',
+    ST_PENDING: '等待中', ST_REACHED: '已触达', ST_EXPIRED: '周期未走完',   # 过了预估结束时间但段还在走（说明见 status_note）
     ST_INVALIDATED: '周期走完·未达标', ST_SUPERSEDED: '被覆盖',
     ST_CONVERTED: '已转计划', ST_CANCELLED: '手工作废',
 }

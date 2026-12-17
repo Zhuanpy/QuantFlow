@@ -595,7 +595,66 @@ def _append_live_15m(historical_df: pd.DataFrame, code: str, day_ts: pd.Timestam
     live_recomputed = live_recomputed[pre_today.columns]
 
     merged = pd.concat([pre_today, live_recomputed], ignore_index=True)
+    try:
+        merged = _stitch_live_flip_segment(merged)
+    except Exception:
+        logger.exception(f'{code} live 末段起点修补失败，保留原拼接结果')
     return merged, len(live_recomputed)
+
+
+def _stitch_live_flip_segment(df: pd.DataFrame) -> pd.DataFrame:
+    """修补 live 拼接后的「最后一段」，让它与收盘后口径一致。
+
+    问题：warmup 重算发现翻转、且翻转起点落在**今天之前**（如 12-11 13:15 起涨）时，
+    上面只改了今天的行；历史里 13:15~15:00 那几根仍是旧段标签 → 段在今天第一根处断开，
+    当前趋势的起点被截成当天 09:45。live 行又不带 StartPrice，起点价只能走兜底，
+    存下来的预估（seg_start_at / seg_start_price / 目标价）整条都是错的。
+
+    规则：
+      - 最后一段 = 末根 SignalStartIndex 起到末尾的全部 bar，统一改成末根的标签；
+      - 该段 StartPrice 缺失或是改标出来的新段时，按离线口径补：
+        StartPrice = 前一段（反向段）的极值（上涨段取前段最低、下跌段取前段最高），
+        与 StatisticsMacd.s_StartEndIndex 的 EndPrice.shift(1) 同义。
+    同向延续的情形（历史行本就同标签、StartPrice 齐全）不做任何改动。
+    """
+    if df.empty or 'SignalStartIndex' not in df.columns:
+        return df
+    key = pd.to_datetime(df['SignalStartIndex'], errors='coerce')
+    ns = key.iloc[-1]
+    if pd.isna(ns):
+        return df
+    dates = pd.to_datetime(df['date'], errors='coerce')
+    in_tail = dates >= ns
+    relabel = in_tail & (key != ns)
+    last = df.iloc[-1]
+    if relabel.any():
+        df.loc[relabel, 'SignalStartIndex'] = last['SignalStartIndex']
+        for c in ('Signal', 'SignalId'):
+            if c in df.columns:
+                df.loc[relabel, c] = last[c]
+
+    if 'StartPrice' not in df.columns:
+        return df
+    sp_now = pd.to_numeric(df.loc[in_tail, 'StartPrice'], errors='coerce').dropna()
+    if len(sp_now) and not relabel.any():
+        return df                                   # 同向延续：离线起点价齐全，不动
+    before = df[dates < ns]
+    if before.empty:
+        return df
+    bkey = key[dates < ns]
+    prev_seg = before[bkey == bkey.iloc[-1]]        # 紧挨着的前一段（反向段）
+    up = pd.to_numeric(pd.Series([last.get('Signal')]), errors='coerce').iloc[0] > 0
+    col = 'low' if up else 'high'
+    vals = pd.to_numeric(prev_seg[col], errors='coerce')
+    if vals.dropna().empty:
+        return df
+    i_ext = vals.idxmin() if up else vals.idxmax()
+    df['StartPrice'] = pd.to_numeric(df['StartPrice'], errors='coerce')
+    df.loc[in_tail, 'StartPrice'] = float(vals.loc[i_ext])
+    if 'StartPriceIndex' in df.columns:
+        df['StartPriceIndex'] = df['StartPriceIndex'].astype(object)
+        df.loc[in_tail, 'StartPriceIndex'] = df.loc[i_ext, 'date']
+    return df
 
 
 def _signal_name(direction, signal_start_ts):

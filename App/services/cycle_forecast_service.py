@@ -2,8 +2,9 @@
 
 口径说明见 App/models/evaluation/CycleForecast.py 的 docstring。
 
-段信息一律从本地 15m parquet 复算（列 `SignalStartIndex` = 段起始时间戳、
-`StartPrice` = 段起点价），与 live 页 current_trend 同源 —— 不走 HTTP 回调自己的接口。
+段信息从本地 15m parquet 复算（列 `SignalStartIndex` = 段起始时间戳、
+`StartPrice` = 段起点价）；盘中再拼上今天 1m 现算的 15m（_load_frames，与 live 页
+K 线同一条链）—— 触达/超时按含今天的数据判，「段已走完」要收盘口径也认才判。
 
 对外：
     current_segment(code)              -> dict 当前段信息（判断预估是否还成立）
@@ -51,6 +52,58 @@ def _load_15m(code: str) -> pd.DataFrame:
     return df.dropna(subset=['date']).sort_values('date').reset_index(drop=True)
 
 
+def _prev_trading_day(today=None):
+    """today 之前的最近一个交易日（日历拿不到时按工作日估）。"""
+    from datetime import date
+    today = today or date.today()
+    try:
+        from App.routes.data.download_data_route import get_trading_dates
+        cal = get_trading_dates()
+    except Exception:
+        cal = None
+    if cal:
+        prev = [d for d in cal if d < today]
+        if prev:
+            return max(prev)
+    d = today - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def _load_frames(code: str):
+    """(hist, live) 两份 15m：
+    - hist：本地 parquet（收盘后口径，段的起止已定型）
+    - live：hist + 今天 1m 现拼的 15m（与 live 页 K 线同一条链 _append_live_15m），
+      parquet 已含今天时不再拼，live 就是 hist。
+    触达/过期用 live（今天冲到目标价要当场算数）；判「段已走完」要两边都认才算
+    （见 refresh），因为盘中切出来的段还会翻来覆去。"""
+    hist = _load_15m(code)
+    if hist.empty:
+        return hist, hist
+    today = pd.Timestamp.now().normalize()
+    if hist['date'].iloc[-1] >= today:
+        return hist, hist
+    try:
+        from App.routes.data.stock_detail_route import _append_live_15m
+        live, n = _append_live_15m(hist.copy(), code, today)
+    except Exception as e:
+        logger.warning(f'[forecast] {code} 拼今日 live 15m 失败，退回仅本地数据: {e}')
+        return hist, hist
+    if not n:
+        return hist, hist
+    live = live.copy()
+    live['date'] = pd.to_datetime(live['date'], errors='coerce')
+    return hist, live.dropna(subset=['date']).reset_index(drop=True)
+
+
+def _hist_is_fresh(hist: pd.DataFrame) -> bool:
+    """本地 15m 是否已更新到上一个交易日（落后时不能据它判「段已走完 / 找不到段」）。"""
+    if hist.empty:
+        return False
+    return hist['date'].iloc[-1].date() >= _prev_trading_day()
+
+
 def _segment_of(df: pd.DataFrame, seg_start_at, since=None) -> dict:
     """取指定段（按 SignalStartIndex 匹配）的实际走势。找不到返回 {}。
 
@@ -64,7 +117,18 @@ def _segment_of(df: pd.DataFrame, seg_start_at, since=None) -> dict:
     key = pd.to_datetime(df['SignalStartIndex'], errors='coerce')
     seg = df[key == pd.Timestamp(seg_start_at)]
     if seg.empty:
-        return {}
+        # 盘中拼的段：live 页把「这一段第一根 bar 的时间」存成 seg_start_at，但 live 重算的
+        # SignalStartIndex 可能指向更早（warmup 窗口里算出的起点），两者对不上。
+        # 退一步：找 date == seg_start_at 的那根，取它所在的连续段。
+        hit = df.index[df['date'] == pd.Timestamp(seg_start_at)]
+        if not len(hit) or pd.isna(key.loc[hit[0]]):
+            return {}
+        i0, k0 = hit[0], key.loc[hit[0]]
+        run = (key.loc[i0:] == k0)
+        stop = run[~run].index
+        seg = df.loc[i0:(stop[0] - 1) if len(stop) else df.index[-1]]
+        if seg.empty:
+            return {}
     seg_full = seg
     if since is not None:
         seg_after = seg[seg['date'] >= pd.Timestamp(since)]
@@ -244,7 +308,7 @@ def create(payload: dict) -> dict:
     # 提醒：这个价位在本段里**已经走到过**（发生在下预估之前）。不改状态，
     # 但要让人知道 —— 否则会以为"还没到"，实际上是错过了一次。
     out = fc.to_dict()
-    hist = _segment_of(_load_15m(code), seg_start)
+    hist = _segment_of(_load_frames(code)[1], seg_start)   # 含今天盘中走过的
     if hist:
         passed = ((hist['seg_low'] <= target) if direction == 'down'
                   else (hist['seg_high'] >= target))
@@ -265,7 +329,13 @@ def create(payload: dict) -> dict:
 TRACK_STATUSES = (ST_PENDING, ST_REACHED, ST_EXPIRED, ST_CONVERTED)
 
 
-def refresh(fc: CycleForecast, df: pd.DataFrame = None, live_price=None) -> bool:
+# 早期版本只看本地 parquet：parquet 落后几天时，盘中保存的预估一刷新就因「找不到该段」
+# 被判作废。这类记录（未复盘、note 以此开头）复核时段若仍在走，就恢复跟踪。
+_MISSING_SEG_NOTE = '找不到该段'
+
+
+def refresh(fc: CycleForecast, df: pd.DataFrame = None, live_price=None,
+            hist: pd.DataFrame = None) -> bool:
     """刷新一条预估的状态。返回是否有变更。
 
     判定顺序（顺序不能换）：
@@ -277,13 +347,37 @@ def refresh(fc: CycleForecast, df: pd.DataFrame = None, live_price=None) -> bool
     reached_at / reached_price；但只有 pending 会把 status 改成 reached ——
     已转计划的仍是 converted（该看那张计划），超时的仍是 expired（是超时后才到的）。
     """
-    if fc.status not in TRACK_STATUSES:
+    reopen = (fc.status == ST_INVALIDATED and fc.reviewed_at is None
+              and (fc.status_note or '').startswith(_MISSING_SEG_NOTE))
+    if fc.status not in TRACK_STATUSES and not reopen:
         return False
     if df is None:
-        df = _load_15m(fc.stock_code)
-    # 触达只看下预估之后的 bar；段是否存活、总根数仍按整段判
+        hist, df = _load_frames(fc.stock_code)
+    elif hist is None:
+        hist = df
+    # 触达只看下预估之后的 bar；段是否存活、总根数仍按整段判。
+    # df = 含今天盘中 bar 的 live 口径（触达/过期当场算数）
     seg = (_segment_of(df, fc.seg_start_at, since=fc.forecast_at)
            if not df.empty else {})
+
+    # 段走完要「盘中 + 收盘后」两边都认：盘中切出来的段会翻来覆去，只凭 live 判了
+    # 作废就收不回来；本地 parquet 落后于上一交易日时也不判（找不到段多半只是数据没跟上）。
+    if (not seg or not seg.get('is_active')) and hist is not df:
+        hseg = _segment_of(hist, fc.seg_start_at, since=fc.forecast_at) if not hist.empty else {}
+        if hseg and hseg.get('is_active'):
+            seg = seg or hseg               # 收盘口径段还在走 → 先按在走处理，收盘后再定
+            seg = {**seg, 'is_active': True}
+    if (not seg or not seg.get('is_active')) and not _hist_is_fresh(hist):
+        return False                        # 数据没跟上，不下「段已走完」的结论（误判作废的也先不动）
+
+    if reopen:
+        if not seg or not seg.get('is_active'):
+            return False                    # 复核后确实不在了，维持原判
+        fc.status = ST_PENDING
+        fc.status_note = '复核：该段仍在进行（此前因本地 15m 未更新被误判作废），已恢复跟踪'
+        fc.updated_at = datetime.utcnow()
+        refresh(fc, df=df, live_price=live_price, hist=hist)   # 接着按正常流程判触达/超时
+        return True
 
     # 1) 段还在不在？
     if not seg or not seg.get('is_active'):
@@ -311,7 +405,7 @@ def refresh(fc: CycleForecast, df: pd.DataFrame = None, live_price=None) -> bool
                                        if fc.seg_start_at else '?')
         fc.status_note = ('这一周期已走完，全程未触达目标 —— 记录保留，'
                           '未触达的样本同样是校准 P 表的证据' if seg else
-                          f'找不到该段（{seg_label}），可能是弱段被合并或 15m 数据重算')
+                          f'{_MISSING_SEG_NOTE}（{seg_label}），可能是弱段被合并或 15m 数据重算')
         fc.updated_at = datetime.utcnow()
         return True
 
@@ -340,7 +434,7 @@ def refresh(fc: CycleForecast, df: pd.DataFrame = None, live_price=None) -> bool
     if (fc.status == ST_PENDING and fc.proj_end_at
             and seg['last_bar_at'] > fc.proj_end_at):
         fc.status = ST_EXPIRED
-        fc.status_note = f'已过预估结束时间 {fc.proj_end_at:%Y-%m-%d %H:%M}，仍未触达'
+        fc.status_note = f'周期比预估的长：已过预估结束时间 {fc.proj_end_at:%Y-%m-%d %H:%M}，段还在走、仍未触达'
         fc.updated_at = datetime.utcnow()
         return True
     return False
@@ -375,15 +469,75 @@ def list_for_stock(code: str, limit: int = 20, refresh_status: bool = True) -> l
     CycleForecast.ensure_table()
     rows = (CycleForecast.query.filter(CycleForecast.stock_code == code)
             .order_by(CycleForecast.id.desc()).limit(limit).all())
+    hist, df = _load_frames(code) if rows else (pd.DataFrame(), pd.DataFrame())
     if refresh_status and rows:
-        df = _load_15m(code)
         changed = False
         for fc in rows:
-            changed |= refresh(fc, df=df)
-            changed |= review(fc, df=df)
+            changed |= refresh(fc, df=df, hist=hist)
+            changed |= review(fc, df=hist)      # 复盘只认收盘后口径
         if changed:
             db.session.commit()
-    return [r.to_dict() for r in rows]
+    out = [r.to_dict() for r in rows]
+    # 附上该段整段极值（下跌取最低、上涨取最高）：不再跟踪触达的记录
+    # （作废/被替代/段已走完）在「距现价」一栏用它补位，看这一波实际走到哪。
+    seg_cache = {}
+    for fc, d in zip(rows, out):
+        if df.empty or not fc.seg_start_at:
+            continue
+        key = fc.seg_start_at
+        if key not in seg_cache:
+            try:
+                seg_cache[key] = _segment_of(df, key)
+            except Exception as e:
+                logger.warning(f'[forecast] {code} 段 {key} 极值计算失败: {e}')
+                seg_cache[key] = {}
+        seg = seg_cache[key]
+        down = fc.direction == 'down'
+        if seg:
+            d['seg_extreme'] = round(seg['seg_low'] if down else seg['seg_high'], 3)
+            d['seg_extreme_at'] = seg['extreme_at'].strftime('%Y-%m-%d %H:%M:%S') if seg.get('extreme_at') else None
+            d['seg_active'] = bool(seg.get('is_active'))
+            continue
+        # 找不到该段（盘中按实时 1m 切的段，本地 15m 还没有 / 弱段被合并）：
+        # 从段起点（趋势名里的 #YYMMDD-HHMM 优先，否则 seg_start_at）往后取窗口极值。
+        # 下跌段在最低点结束、上涨段在最高点结束，所以窗口极值就是该段的极值。
+        start = _start_from_signal_name(fc.signal_name) or fc.seg_start_at
+        win = df[df['date'] >= pd.Timestamp(start)]
+        if win.empty:
+            continue
+        col = 'low' if down else 'high'
+        vals = win[col].astype(float)
+        idx = vals.idxmin() if down else vals.idxmax()
+        d['seg_extreme'] = round(float(vals.loc[idx]), 3)
+        d['seg_extreme_at'] = win.loc[idx, 'date'].strftime('%Y-%m-%d %H:%M:%S')
+        d['seg_active'] = None          # 段对不上，不确定是否走完
+        d['seg_extreme_approx'] = True
+    # 真实幅度：整段至今的极值 vs 段起点价（与 proj_amp_pct 同口径）。
+    # 注意 reached_price 是「首次触达目标」那一刻的价，写入后不再变（校准要的是这个事实），
+    # 不能拿它当"走到哪了"——段继续往下走时它会一直停在首触价。
+    for fc, d in zip(rows, out):
+        if fc.reviewed_at and fc.actual_extreme is not None:
+            ext, ext_at = fc.actual_extreme, d.get('actual_extreme_at')
+        else:
+            ext, ext_at = d.get('seg_extreme'), d.get('seg_extreme_at')
+        d['real_extreme'] = ext
+        d['real_extreme_at'] = ext_at
+        sp = fc.seg_start_price
+        d['real_amp_pct'] = (round(abs(ext - sp) / sp * 100, 2)
+                             if ext is not None and sp else None)
+    return out
+
+
+def _start_from_signal_name(name):
+    """从 ↓跌#261204-1045 这类趋势名解析段起点时间；解析不了返回 None。"""
+    import re
+    m = re.search(r'#(\d{6})-(\d{4})', name or '')
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1) + m.group(2), '%y%m%d%H%M')
+    except ValueError:
+        return None
 
 
 def backfill_volume(limit: int = 500, force: bool = False) -> dict:
@@ -451,7 +605,7 @@ def list_all(status_group: str = 'open', code: str = None, direction: str = None
         by_code.setdefault(fc.stock_code, []).append(fc)
     last_close, changed = {}, False
     for c, lst in by_code.items():
-        df = _load_15m(c)
+        hist, df = _load_frames(c)
         if df.empty:
             continue
         try:
@@ -460,8 +614,8 @@ def list_all(status_group: str = 'open', code: str = None, direction: str = None
             pass
         if do_refresh:
             for fc in lst:
-                changed |= refresh(fc, df=df)
-                changed |= review(fc, df=df)
+                changed |= refresh(fc, df=df, hist=hist)
+                changed |= review(fc, df=hist)
     if changed:
         db.session.commit()
 
@@ -574,7 +728,7 @@ def refresh_all(limit: int = 500) -> dict:
     CycleForecast.ensure_table()
     rows = (CycleForecast.query
             .filter(db.or_(CycleForecast.status.in_(TRACK_STATUSES),
-                           CycleForecast.reviewed_at.is_(None)))
+                           CycleForecast.reviewed_at.is_(None)))   # 含待复核的误判作废
             .order_by(CycleForecast.id.desc()).limit(limit).all())
     by_code = {}
     for fc in rows:
@@ -582,13 +736,13 @@ def refresh_all(limit: int = 500) -> dict:
 
     stat = {'checked': len(rows), 'status_changed': 0, 'reviewed': 0, 'stocks': len(by_code)}
     for code, lst in by_code.items():
-        df = _load_15m(code)
+        hist, df = _load_frames(code)
         if df.empty:
             continue
         for fc in lst:
-            if refresh(fc, df=df):
+            if refresh(fc, df=df, hist=hist):
                 stat['status_changed'] += 1
-            if review(fc, df=df):
+            if review(fc, df=hist):
                 stat['reviewed'] += 1
     db.session.commit()
     return stat

@@ -22,7 +22,7 @@
       <option value="all">全部</option>
       <option value="pending">仅等待中</option>
       <option value="reached">仅已触达</option>
-      <option value="expired">仅已过期</option>
+      <option value="expired">仅周期未走完（超预估时间）</option>
       <option value="reviewed">仅已复盘</option>
       <option value="converted">仅已转计划</option>
       <option value="invalidated">仅周期走完·未达标</option>
@@ -121,9 +121,9 @@
   .ctl { padding:.32rem .5rem; border:1px solid #e5e7eb; border-radius:.35rem; font-size:.82rem; background:#fff; color:#111827; }
   .btn { padding:.34rem .9rem; border:1px solid #2563eb; border-radius:.4rem; background:#2563eb; color:#fff; font-size:.82rem; cursor:pointer; }
   .fc-table { width:100%; border-collapse:collapse; font-size:.8rem; }
-  .fc-table th { text-align:right; padding:.35rem .5rem; color:#6b7280; font-weight:600; border-bottom:1px solid #eef; white-space:nowrap; }
+  .fc-table th { text-align:left; padding:.35rem .5rem; color:#6b7280; font-weight:600; border-bottom:1px solid #eef; white-space:nowrap; }
   .fc-table th:first-child, .fc-table td:first-child { text-align:left; }
-  .fc-table td { text-align:right; padding:.35rem .5rem; border-bottom:1px solid #f6f7f9; white-space:nowrap; font-family:monospace; }
+  .fc-table td { text-align:left; padding:.35rem .5rem; border-bottom:1px solid #f6f7f9; white-space:nowrap; font-family:monospace; }
   /* 14 列，窄屏靠外层 overflow-x 滚动，别把数字挤折行 */
   .card > div[style*="overflow-x"] > .fc-table { min-width:1280px; }
   .fc-table td:first-child { font-family:inherit; font-weight:600; }
@@ -233,7 +233,7 @@ function renderTable(){
       <td class="grp" style="font-weight:700;color:${dc};">${n2(f.target_price)}</td>
       <td>${n2(f.last_close)}</td>
       <td style="font-family:inherit;">${gap}</td>
-      <td>${f.proj_amp_pct==null?'—':f.proj_amp_pct+'%'}</td>
+      <td>${f.proj_amp_pct==null?'—':(f.direction==='down'?'-':'+')+Number(f.proj_amp_pct).toFixed(2)+'%'}</td>
       <td style="color:#9ca3af;">P${f.amp_p}</td>
       <td class="grp" title="${f.vol_note||'无量能快照'}">${fcVolCell(f)}</td>
       <td class="grp">${f.proj_len_bars==null?'—':f.proj_len_bars+'根'}</td>
