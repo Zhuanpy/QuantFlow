@@ -32,7 +32,10 @@ from App.codes.parsers.MacdParser import (
     up, down, upInt, downInt,
 )
 
-# 弱段合并阈值：净涨幅（|段末close − 段起close| / 段起close）小于此值的"已收口"段，
+# 弱段合并阈值：净涨幅（|段末close − 段前close| / 段前close）小于此值的"已收口"段，
+# 段前close = 段起点**前一根**的收盘价（2026-12-22 起；此前用段首根自己的收盘价，
+# 首根大阳/大阴的涨跌会被漏算，例 002281 12-15 13:45 首根 +5.4%，整段净涨 4.75%
+# 却被算成 −0.66% 而误并）。
 # 视为大趋势中的噪声（如下跌途中的失败反弹），并入前一段。口径=净终值振幅。
 # 仅对"已收口"段生效（最后一段还在进行中，无法判定，永不合并）——
 # 这样盘中/实时看到的是当下真实趋势，收盘/回算后才把太弱的段吸收掉。
@@ -59,7 +62,7 @@ def _merge_weak_segments(flips, close, thresh: float = MIN_NET_AMPLITUDE):
         for j in range(len(flips) - 1):
             s = flips[j][0]
             e = flips[j + 1][0] - 1
-            sp = close[s]
+            sp = close[s - 1] if s > 0 else close[s]   # 基准=段前一根收盘，含首根涨跌
             if sp and sp == sp and abs(close[e] - sp) / abs(sp) < thresh:
                 del flips[j]
                 # 删除后把相邻同方向 flip 折叠（保留最早的）

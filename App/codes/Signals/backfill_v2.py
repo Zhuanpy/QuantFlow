@@ -58,6 +58,14 @@ def _process_one(parquet_path: Path, dry_run: bool = False) -> dict:
         # compute_v2_signals_pipeline 会自己重算 MACD（确保和 v2 用的 MA30 一致）
         df = compute_v2_signals_pipeline(df, n=7)
 
+        # 先清掉旧的起止价/振幅：s_StartEndIndex 只写 flip 行再 ffill，不清旧值的话，
+        # 段边界变化后非 flip 行会残留旧段的 StartPrice/EndPrice（振幅跟着错）。
+        col_order = list(df.columns)
+        df = df.drop(columns=[c for c in (
+            StartPrice, EndPrice, StartPriceIndex, EndPriceIndex, 'EndDaily1mVolMax5',
+            CycleAmplitudeMax, 'CycleAmplitudePerBar', CycleLengthMax, 'CycleLengthPerBar',
+        ) if c in df.columns])
+
         # ---- 重算 cycle stats（需要 Signal/SignalChoice 已就位，date 在列里）----
         # s_StartEndIndex / s_CycleAmplitude / s_CycleLength 都假定 date 为列
         try:
@@ -74,6 +82,10 @@ def _process_one(parquet_path: Path, dry_run: bool = False) -> dict:
                 df = StatisticsMACD.s_CycleLength(df)
             else:
                 raise
+
+        # 列顺序保持与原文件一致（新增列排在后面）
+        df = df[[c for c in col_order if c in df.columns]
+                + [c for c in df.columns if c not in col_order]]
 
         # 统计 v2
         if SignalChoice in df.columns:
