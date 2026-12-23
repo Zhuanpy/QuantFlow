@@ -260,6 +260,13 @@ def register_blueprints(app):
     except ImportError as e:
         print(f"警告: 无法导入 trade_plan_route 蓝图: {e}")
 
+    # 交易规则（规则 / 买前检查 / 执行记录）
+    try:
+        from App.routes.trade.trade_rules_route import trade_rules_bp
+        app.register_blueprint(trade_rules_bp)
+    except ImportError as e:
+        print(f"警告: 无法导入 trade_rules_route 蓝图: {e}")
+
     # 持仓股票实时 15m 趋势
     try:
         from App.routes.trade.holdings_realtime_route import holdings_realtime_bp

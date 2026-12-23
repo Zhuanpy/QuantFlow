@@ -86,6 +86,7 @@ NAV_SECTIONS = [
             {'title': '计划', 'links': [
                 {'endpoint': 'stock_pool.stock_pool_page', 'label': '股票池管理', 'pin': 3},
                 {'endpoint': 'stock_detail_bp.forecasts_page', 'label': '📐 我的预估', 'pin': 4},
+                {'endpoint': 'trade_rules.rules_page', 'label': '📏 交易规则'},
                 {'endpoint': 'trade_plan.trade_page', 'label': '交易管理'},
             ]},
             {'title': '执行', 'links': [

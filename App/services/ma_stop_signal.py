@@ -57,7 +57,7 @@ def compute_state(df: pd.DataFrame) -> dict:
     from App.codes.Signals.MacdSignal import calculate_MACD
 
     out = {'level': 'ok', 'streak': 0, 'streak_start': None, 'bar_time': None,
-           'close': None, 'ma_low': None, 'events': []}
+           'close': None, 'ma_low': None, 'ma12': None, 'events': []}
     if df is None or len(df) <= WARMUP:
         return out
     d = df[['date', 'open', 'high', 'low', 'close']].copy().reset_index(drop=True)
@@ -87,7 +87,7 @@ def compute_state(df: pd.DataFrame) -> dict:
 
     n = len(d) - 1
     out.update(streak=below[n], bar_time=dates[n], close=closes[n],
-               ma_low=round(float(ma_low.iloc[n]), 3), events=events)
+               ma_low=round(float(ma_low.iloc[n]), 3), ma12=float(d['EmaShort'].iloc[n]), events=events)
     if below[n]:
         out['streak_start'] = dates[n - below[n] + 1]
     if cur is not None:
@@ -104,6 +104,11 @@ def _open_lots(code: str) -> list:
             .filter(TradeRecord.stock_code == code,
                     TradeRecord.status.in_(('executed', 'partial')))
             .order_by(TradeRecord.order_time.asc(), TradeRecord.id.asc()).all())
+    return fifo_lots(recs)
+
+
+def fifo_lots(recs) -> list:
+    """按时间升序的成交记录 → 剩余买入批次。没有对应买入的卖出（记录开始前的老仓）直接忽略。"""
     lots = []
     for r in recs:
         q, side = int(r.quantity or 0), (r.trade_type or '').lower()
@@ -187,6 +192,30 @@ def _intraday_lag(live: pd.DataFrame, now: pd.Timestamp) -> bool:
     return live['date'].iloc[-1] < now - pd.Timedelta(minutes=30)
 
 
+def _target_state(code, lots, live, price, plan):
+    """(目标价, 首次到达时间)。优先用买前检查锁定的目标；没有则用盘中页保存的止盈价（只看现价）。"""
+    if not lots:
+        return None, None
+    try:
+        from App.models.trade.trade_rule import TradeRuleCheck
+        from App.services.trade_rules_service import ticket_for
+        tks = TradeRuleCheck.query.filter_by(stock_code=code).order_by(TradeRuleCheck.created_at).all()
+        hits = [(ticket_for(tks, l['time']), l['time']) for l in lots if l['time']]
+        tk, since = next(((t, b) for t, b in hits if t), (None, None))      # 最早那批的检查单，加仓不改目标
+    except Exception as e:
+        from App.exts import db
+        db.session.rollback()              # 规则表还没建
+        logger.debug(f'[ma_stop] {code} 读检查单失败: {e}')
+        tk = None
+    if tk:
+        # 买入所在的那根 K 线可能含买入前的高点，从下一根算起
+        bar_end = pd.Timestamp(since).ceil('15min')
+        hit = live[(live['date'] > bar_end) & (live['high'] >= tk.target_price)]
+        return tk.target_price, (hit['date'].iloc[0] if len(hit) else None)
+    tp = float(plan.take_profit_price) if plan and plan.take_profit_price is not None else None
+    return tp, (live['date'].iloc[-1] if tp and price >= tp else None)
+
+
 def evaluate(code: str, now=None) -> dict:
     """单只股票的止损状态（含持仓批次、价格止损）。需要 app_context。"""
     from App.services.cycle_forecast_service import _hist_is_fresh
@@ -212,6 +241,8 @@ def evaluate(code: str, now=None) -> dict:
     plan = TradePlan.query.filter_by(plan_id=f'MANUAL-{code}').first()
     stop_price = float(plan.stop_loss_price) if plan and plan.stop_loss_price is not None else None
 
+    target, target_at = _target_state(code, lots, live, price, plan)
+
     return {
         'code': code, 'ok': True, **st, 'level_text': LEVEL_TEXT[st['level']],
         'price': price, 'fresh': hist_ok and not lag,
@@ -220,6 +251,7 @@ def evaluate(code: str, now=None) -> dict:
         'bad_buys': [l for l in lots if _in_stop(st['events'], l['time'])],
         'stop_price': stop_price,
         'price_stop_hit': bool(qty > 0 and stop_price is not None and price <= stop_price),
+        'target_price': target, 'target_hit_at': target_at,
         'rule': {'warn': WARN_BARS, 'stop': STOP_BARS, 'confirm': CONFIRM_BARS},
     }
 
@@ -273,6 +305,9 @@ def alerts_of(r: dict, name: str = None, today=None) -> list:
     if r['price_stop_hit']:
         out.append((f'{code}|price|{r["stop_price"]}|{today}',
                     f"【价格止损】{who} 现价 {r['price']:.2f} 已到止损价 {r['stop_price']:.2f}{pnl}{lock}"))
+    if r.get('target_hit_at') is not None:
+        out.append((f"{code}|target|{r['target_price']}",
+                    f"【止盈】{who} {r['target_hit_at']:%m-%d %H:%M} 已到目标价 {r['target_price']:.2f}，现价 {r['price']:.2f}{pnl}，按规则全部卖出{lock}"))
     if not r['fresh']:
         # 历史缺交易日（均线不准）或盘中断更：不给结论，但要让人知道没在保护
         out.append((f'{code}|stale|{today}',
@@ -314,7 +349,7 @@ def scan_holdings(app) -> list:
             if not fresh:
                 return []
             from App.services.notifier import push
-            ok, fail = push(f'持仓止损提醒 · {len(fresh)} 条', '\n'.join(t for _, t in fresh))
+            ok, fail = push(f'持仓卖出提醒 · {len(fresh)} 条', '\n'.join(t for _, t in fresh))
             if fail and not ok:
                 logger.warning('[ma_stop] 全部渠道推送失败，下一轮重试')
                 return []

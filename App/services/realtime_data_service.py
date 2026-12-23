@@ -43,50 +43,36 @@ def _intraday_path(period: str, trade_date: date, code: str) -> str:
 # 持仓查询
 # ------------------------------------------------------------------
 def get_current_holdings() -> List[Dict]:
-    """从 trade_records 推算当前持仓（buy 数量 - sell 数量 > 0）
+    """从 trade_records 推算当前持仓
+
+    先进先出对冲：成交记录开始之前就持有的股票，卖出时没有对应买入，不能让它抵掉后来的买入
+    （否则 002850 这类会算成负数，被当成没持仓）。
 
     Returns:
-        List[{kind:'holding', stock_code, stock_name, net_quantity, avg_cost}]，按代码升序
+        List[{kind:'holding', stock_code, stock_name, net_quantity, avg_cost}]，按代码升序；
+        avg_cost 是剩余持仓的买入均价
     """
     try:
         from App.models.trade.trade_records import TradeRecord
-        from sqlalchemy import func, case
+        from App.services.ma_stop_signal import fifo_lots
 
-        rows = (db.session.query(
-                    TradeRecord.stock_code,
-                    TradeRecord.stock_name,
-                    func.sum(case(
-                        (TradeRecord.trade_type == 'buy', TradeRecord.quantity),
-                        (TradeRecord.trade_type == 'sell', -TradeRecord.quantity),
-                        else_=0,
-                    )).label('net_qty'),
-                    func.sum(case(
-                        (TradeRecord.trade_type == 'buy', TradeRecord.price * TradeRecord.quantity),
-                        else_=0,
-                    )).label('total_buy_amt'),
-                    func.sum(case(
-                        (TradeRecord.trade_type == 'buy', TradeRecord.quantity),
-                        else_=0,
-                    )).label('total_buy_qty'),
-                )
-                .filter(TradeRecord.status.in_(['executed', 'partial']))
-                .group_by(TradeRecord.stock_code, TradeRecord.stock_name)
-                .all())
+        by_code = {}
+        for r in (TradeRecord.query.filter(TradeRecord.status.in_(['executed', 'partial']))
+                  .order_by(TradeRecord.order_time, TradeRecord.id).all()):
+            by_code.setdefault(r.stock_code, []).append(r)
 
         out = []
-        for r in rows:
-            net_qty = int(r.net_qty or 0)
-            if net_qty <= 0:
+        for code, recs in by_code.items():
+            lots = fifo_lots(recs)
+            qty = sum(l['quantity'] for l in lots)
+            if qty <= 0:
                 continue
-            buy_amt = float(r.total_buy_amt or 0)
-            buy_qty = int(r.total_buy_qty or 0)
-            avg_cost = (buy_amt / buy_qty) if buy_qty > 0 else None
             out.append({
                 'kind': 'holding',
-                'stock_code': r.stock_code,
-                'stock_name': r.stock_name,
-                'net_quantity': net_qty,
-                'avg_cost': round(avg_cost, 4) if avg_cost is not None else None,
+                'stock_code': code,
+                'stock_name': recs[-1].stock_name,
+                'net_quantity': qty,
+                'avg_cost': round(sum(l['quantity'] * l['price'] for l in lots) / qty, 4),
             })
 
         out.sort(key=lambda x: x['stock_code'])

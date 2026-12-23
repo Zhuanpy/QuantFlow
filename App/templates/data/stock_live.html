@@ -5,6 +5,10 @@
 
   <!-- 视角导航 tabs + period 切换器 -->
   {% set tabs_right %}
+    <a href="/trade/rules{% if stock_code and market != 'US' %}?code={{ stock_code }}{% endif %}" target="_blank" title="打开交易规则页，直接对这只股票做买前检查"
+       style="box-sizing:border-box;height:30px;display:inline-flex;align-items:center;text-decoration:none;padding:0 .75rem;border:1px solid #059669;border-radius:6px;background:#fff;color:#047857;font-size:.82rem;font-weight:500;white-space:nowrap;">
+      📏 交易规则 ↗
+    </a>
     <a id="backToPool" href="/stock_pool/" title="返回股票池"
        style="box-sizing:border-box;height:30px;display:inline-flex;align-items:center;text-decoration:none;padding:0 .75rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#334155;font-size:.82rem;font-weight:500;white-space:nowrap;">
       ← 股票池
@@ -1193,9 +1197,11 @@ function renderMaStop(err) {
     parts.push(s.streak ? `最近 ${s.streak} 根在均线下方` : `最近一根没有完全跌破均线（最低均线 ${s.ma_low}）`);
   }
   if (s.price_stop_hit) { cls = 'stop'; parts.unshift(`<b>现价已到止损价 ${s.stop_price.toFixed(2)}</b>`); if (!active) title = '价格止损：建议卖出'; }
+  if (s.target_hit_at) { cls = 'stop'; parts.unshift(`<b>${t(s.target_hit_at)} 已到目标价 ${s.target_price.toFixed(2)}</b>`); if (!active && !s.price_stop_hit) title = '止盈：全部卖出'; }
   if (s.locked_today) parts.push(`${s.locked_today} 股今天买入，T+1 明天才能卖`);
   if (s.bad_buys.length) parts.push(`${s.bad_buys.reduce((a, b) => a + b.quantity, 0)} 股是在下跌段里买入的（${s.bad_buys.map(b => `${t(b.time)} @ ${b.price}`).join('，')}）`);
   el.className = 'ms-bar ' + cls;
+  if (!IS_US) parts.push(`<a href="/trade/rules?code=${CODE}#check">买前检查</a>`);
   el.innerHTML = `<span class="ms-t">${title}</span>` + parts.map(p => `<span>${p}</span>`).join('')
     + `<span class="ms-rule" title="只看已走完的 15 分钟 K 线。\n预警：连续 ${s.rule.warn} 根的最高价低于 MA12/20/30 中最低的一条\n止损：连续 ${s.rule.stop} 根，下一根开盘卖\n清仓：止损后又确认下跌趋势（连续 ${s.rule.confirm} 根）\n解除：重新确认上涨，中途弹回均线不算">规则 ⓘ 截至 ${t(s.bar_time)}</span>`;
 }
