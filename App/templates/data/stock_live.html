@@ -144,7 +144,8 @@
         <button class="kx-chip" data-ov="MA">MA</button>
         <button class="kx-chip" data-ov="SEG" title="波段背景色块">波段</button>
         <button class="kx-chip" data-ov="STOP" title="均线止损触发点">止损</button>
-        <button class="kx-chip" data-ov="VAL" title="分析报告的合理价 / 安全边际价">估值</button>
+        <button class="kx-chip" data-ov="VAL" title="分析报告的合理区间：上沿 / 合理价 / 下沿">估值</button>
+        <button class="kx-chip" data-ov="MOS" title="显示 / 隐藏安全边际价。显示时价格轴会拉到这条线，K 线会变扁；隐藏即恢复">安全边际</button>
         <button class="kx-chip" data-ov="FC" title="预估路径 / 已保存的预估">预估</button>
       </div>
       <span class="kx-note" id="kSummary15m"></span>
@@ -1041,6 +1042,15 @@ function drawKline() {
   if (!KLINE || typeof Plotly === 'undefined') return;
   const { data, segs, j, x, tradeTraces, tradeShapes } = KLINE;
   let yRange = KLINE.yRange ? KLINE.yRange.slice() : null;
+  // 估值线（主图「估值」「安全边际」两个开关）：显示安全边际价时，价格轴先拉到能看见它，后面各标记的偏移按拉开后的轴算
+  const vs = valLines().length ? valuationSeries(data) : null;
+  if (vs && LV_OV.MOS && yRange) {
+    const buys = vs.buy.filter(v => v != null);
+    if (buys.length) {
+      const lo = Math.min(yRange[0], ...buys), hi = Math.max(yRange[1], ...buys), pad = (hi - lo) * 0.06;
+      yRange = [lo < yRange[0] ? lo - pad : yRange[0], hi > yRange[1] ? hi + pad : yRange[1]];
+    }
+  }
   // 配色与日K查看器一致（KX_UP / KX_DN / KX_C）
   const UP = '#e5383b', DN = '#16a34a', MA_C = ['#f59e0b', '#ec4899', '#8b5cf6'];
   const AX = { gridcolor:'#f1f5f9', linecolor:'#e2e8f0', zeroline:false, tickfont:{size:10, color:'#94a3b8'} };
@@ -1094,9 +1104,7 @@ function drawKline() {
   const stopTrace = LV_OV.STOP ? buildStopMarks(data, x, yRange) : null;
   if (stopTrace && yRange) yRange[1] = Math.max(yRange[1], ...stopTrace.y.map(v => v * 1.01));
 
-  // 分析报告估值线（主图「估值」开关；不参与 yRange，区间外的贴边标注）
-  const vm = LV_OV.VAL ? buildValuationMarks(data, yRange) : null;
-  if (vm) shapes.push(...vm.shapes);
+  const vm = vs ? buildValuationMarks(vs, data, x, yRange) : null;
 
   renderMarkLegend({ segs, live: j.live_bars > 0, tradeTraces, proj: projTraces.length > 0, fcp, fcm, vm, stop: !!stopTrace });
 
@@ -1113,6 +1121,7 @@ function drawKline() {
     {type:'candlestick', x, open:data.map(r=>r.open), close:data.map(r=>r.close),
      high:data.map(r=>r.high), low:data.map(r=>r.low), name:'K线', xaxis:'x', yaxis:'y', ...quiet,
      increasing:{line:{color:UP, width:1}, fillcolor:UP}, decreasing:{line:{color:DN, width:1}, fillcolor:DN}},
+    ...(vm ? vm.traces : []),
     ...maTraces,
     {type:'bar', x, y:data.map(r=>r.volume == null ? null : r.volume / 1e6), name:'量', xaxis:'x', yaxis:'y2',   // 股 → 万手
      marker:{color:volColors, opacity:.75}, ...quiet},
@@ -1125,7 +1134,7 @@ function drawKline() {
     ...(fcp ? fcp.traces : []),
     ...(fcm ? fcm.traces : [])
   ], {
-    margin:{t:40,r:12,l:56,b:18},
+    margin:{t:vm ? 56 : 40,r:12,l:56,b:18},   // 有估值时左上图例多一行
     paper_bgcolor:'#fff', plot_bgcolor:'#fff',
     font:{family:'inherit', size:11, color:'#475569'},
     hovermode:'x',
@@ -1268,29 +1277,71 @@ function renderMarkLegend({ segs, live, tradeTraces, proj, fcp, fcm, vm, stop })
     add(svg(24, '<path d="M4 1V13M12 2V12M20 1V13" stroke="#94a3b8"/><path d="M2 4H6V10H2ZM10 5H14V9H10ZM18 3H22V9H18Z" fill="#cbd5e1" stroke="#94a3b8"/>'),
       '模拟走势（非真实行情）', '末尾的淡灰 K 线：按右侧预估的振幅和长度随机生成，只示意目标价和时间，圆圈是目标价');
   }
-  // 估值线落在图内才有线；在图外时图边缘已有带文字的标签
-  (vm ? vm.shapes : []).forEach(sh => add(line(sh.line.color, '5 3'), sh.line.color === '#15803d' ? '安全边际价' : '合理价', '横向虚线：来自最新一份分析报告'));
+  (vm ? vm.legend : []).forEach(l => add(line(l.color, l.dash ? '5 3' : 'none'), l.name, l.tip));
   el.innerHTML = items.join('');
 }
 
-// ===== 分析报告估值线：最新一份报告的合理价(fair_mid) + 安全边际价(buy_below) =====
-// 不撑开 y 轴（离现价常 15%~40%，撑开后 15m K 线会被压成一条）：
-// 落在可视价格区间内 → 画水平虚线；在区间外 → 贴上/下边缘标「↑/↓ 名称 价格（距现价%）」。
-let VALUATION = null;   // {fair_mid, buy_below, mos_required, as_of_date}
+// ===== 分析报告估值线：合理区间（上沿/中性/下沿）+ 安全边际价，画法与日K查看器一致 =====
+// 每份估值从「依据的那期财报发布日」起生效（没关联财报则从分析日起），直到下一份生效。
+// 价格轴只为安全边际价拉开；其余线在轴外时贴边标「↑/↓ 名称 价格」。
+let VALUATION = null;   // 最新一份：{fair_mid, buy_below, mos_required, as_of_date}
+let VAL_LIST = [];      // 全部估值，按生效日 _from 升序
+const VAL_LINES = [     // 颜色同 daily_viewer.html
+  { key: 'high', name: '估值上沿', color: '#f87171', tag: '#dc2626', dash: true, tip: '红色虚线：分析报告合理区间的上沿' },
+  { key: 'mid',  name: '合理价',   color: '#64748b', tag: '#475569', dash: true, tip: '灰色虚线：分析报告的合理价（中性）' },
+  { key: 'low',  name: '估值下沿', color: '#4ade80', tag: '#22a35a', dash: true, tip: '浅绿虚线：分析报告合理区间的下沿' },
+  { key: 'buy',  name: '安全边际价', color: '#16a34a', tag: '#15803d', dash: false, tip: '绿色实线：合理价打掉要求的安全边际后的买入价上限' },
+];
+
+// 当前开着的估值线：安全边际价归「安全边际」开关，其余归「估值」开关
+function valLines() { return VAL_LINES.filter(l => l.key === 'buy' ? LV_OV.MOS : LV_OV.VAL); }
+
+function setValList(reps, fins) {
+  VAL_LIST = reps.filter(v => v.fair_mid != null || v.buy_below != null).map(v => {
+    const r = v.report_period && fins.find(f => f.period === v.report_period);
+    const d = r && (r.react_date || r.notice_date);
+    return { ...v, _from: d && d < v.as_of_date ? d : v.as_of_date };
+  }).sort((a, b) => a._from.localeCompare(b._from) || a.as_of_date.localeCompare(b.as_of_date));
+}
+
+// 每根 K 线当时生效的估值。报告都写在最后一根 K 线之后时（如美股数据还没更新），整段按最早那份画
+function valuationSeries(data) {
+  if (!VAL_LIST.length || !data.length) return null;
+  const out = { high: [], mid: [], low: [], buy: [], last: null };
+  let k = VAL_LIST[0]._from > String(data[data.length - 1].date).slice(0, 10) ? 0 : -1;
+  data.forEach(r => {
+    const day = String(r.date).slice(0, 10);
+    while (k + 1 < VAL_LIST.length && VAL_LIST[k + 1]._from <= day) k++;
+    const v = k >= 0 ? VAL_LIST[k] : {};
+    out.high.push(v.fair_high ?? null); out.mid.push(v.fair_mid ?? null);
+    out.low.push(v.fair_low ?? null); out.buy.push(v.buy_below ?? null);
+  });
+  out.last = VAL_LIST[k];
+  return out;
+}
 
 async function loadValuation() {
   try {
     const r = await fetch(`${API}/reports`).then(x => x.json());
     const reps = (r.success && r.data && r.data.reports) || [];
     VALUATION = reps.find(v => v.fair_mid != null || v.buy_below != null) || null;   // 已按 as_of_date 倒序
-  } catch (e) { VALUATION = null; }
+    setValList(reps, []);
+  } catch (e) { VALUATION = null; VAL_LIST = []; }
   drawKline();
   renderLiveQuote();
+  // 财报发布日要另取（可能联网同步，较慢）：先按分析日画，拿到后生效日有变化才重画
+  if (IS_US || !VAL_LIST.some(v => v.report_period)) return;
+  try {
+    const f = await fetch(`/api/daily_viewer/stock/${CODE}/financials`).then(x => x.json());
+    const before = VAL_LIST.map(v => v._from).join();
+    setValList(VAL_LIST, f.reports || []);
+    if (VAL_LIST.map(v => v._from).join() !== before) drawKline();
+  } catch (e) { /* 取不到就按分析日 */ }
 }
 
 // ---------- 工具栏：根数 + 主图叠加开关（记在 localStorage，和日K查看器一样记住上次的选择） ----------
 let K_LIMIT = +(localStorage.getItem('lv_klimit') || 500);
-const LV_OV = { MA: true, SEG: true, STOP: true, VAL: true, FC: true };
+const LV_OV = { MA: true, SEG: true, STOP: true, VAL: true, MOS: true, FC: true };
 try { Object.assign(LV_OV, JSON.parse(localStorage.getItem('lv_ov') || '{}')); } catch (e) { /* 坏值忽略 */ }
 function lvBuildToolbar() {
   document.querySelectorAll('#kRangeSeg button').forEach(b => b.classList.toggle('active', +b.dataset.n === K_LIMIT));
@@ -1331,49 +1382,47 @@ function lvUpdateLegend(i) {
     + `<span class="${c}">${chg == null ? '—' : qSign(chg) + '%'}</span>`
     + `<span>量 ${qVol(r.volume)}</span>`
     + (r.signal_name ? `<span>· ${r.signal_name}</span>` : '') + '</div>'
-    + `<div>${ma}<span style="color:#2563eb">DIF ${qF(r.dif, 3)}</span><span style="color:#f59e0b">DEA ${qF(r.dea, 3)}</span><span>MACD ${qF(r.macd, 3)}</span></div>`;
+    + `<div>${ma}<span style="color:#2563eb">DIF ${qF(r.dif, 3)}</span><span style="color:#f59e0b">DEA ${qF(r.dea, 3)}</span><span>MACD ${qF(r.macd, 3)}</span></div>` + valLegend(i);
 }
 
-function buildValuationMarks(data, yRange) {
-  if (!VALUATION || !data.length) return null;
-  let lo, hi;
-  if (yRange) [lo, hi] = yRange;
-  else {
-    lo = Math.min(...data.map(r => r.low).filter(v => v != null));
-    hi = Math.max(...data.map(r => r.high).filter(v => v != null));
-  }
-  if (!isFinite(lo) || !isFinite(hi)) return null;
-  const last = data[data.length - 1].close;
-  const v = VALUATION;
-  const mos = v.mos_required != null ? `，边际 ${Math.round(v.mos_required * 100)}%` : '';
-  const lines = [
-    { y: v.fair_mid, name: '合理价', color: '#475569' },
-    { y: v.buy_below, name: '安全边际价', color: '#15803d', extra: mos },
-  ].filter(l => l.y != null);
-  const shapes = [], annotations = [], pinned = { top: [], bottom: [] };
-  lines.forEach(l => {
-    const pct = last ? (l.y - last) / last * 100 : null;
-    const pctTxt = pct == null ? '' : `（${pct > 0 ? '+' : ''}${pct.toFixed(1)}%${l.extra || ''}）`;
-    const tag = `${l.name} ${l.y.toFixed(2)}${pctTxt}`;
-    const hover = `${l.name}：${l.y.toFixed(2)}<br>报告 ${v.as_of_date || '—'}`;
-    const base = { xref: 'paper', x: 1, xanchor: 'right', showarrow: false, hovertext: hover,
-                   font: { size: 10, color: '#fff' }, bgcolor: l.color, borderpad: 2, opacity: 0.9 };
-    if (l.y >= lo && l.y <= hi) {
-      shapes.push({ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: l.y, y1: l.y,
-                    line: { color: l.color, width: 1.2, dash: 'dash' }, layer: 'above' });
-      annotations.push({ ...base, yref: 'y', y: l.y, yanchor: 'bottom', text: tag });
-    } else {
-      const up = l.y > hi;
-      const a = { ...base, yref: 'y', y: up ? hi : lo, yanchor: up ? 'top' : 'bottom',
-                  text: `${up ? '↑' : '↓'} ${tag}` };
-      annotations.push(a);
-      pinned[up ? 'top' : 'bottom'].push({ a, p: l.y });
-    }
+// 左上图例的估值行：悬停那根当时生效的估值
+function valLegend(i) {
+  const lines = valLines(), vs = lines.length ? valuationSeries(KLINE.data) : null;
+  const h = !vs ? '' : lines.filter(l => vs[l.key][i] != null)
+    .map(l => `<span style="color:${l.tag}">${l.name} ${qF(vs[l.key][i])}</span>`).join('');
+  return h ? `<div><b>估值</b>${h}</div>` : '';
+}
+
+function buildValuationMarks(vs, data, x, yRange) {
+  if (!yRange) return null;
+  const [lo, hi] = yRange, last = data[data.length - 1].close, v = vs.last;
+  const base = { type: 'scatter', mode: 'lines', x, xaxis: 'x', yaxis: 'y', hoverinfo: 'none', showlegend: false, connectgaps: false };
+  const traces = [], legend = [], tags = [];
+  const byKey = k => VAL_LINES.find(l => l.key === k);
+  const trace = (l, extra) => ({ ...base, y: vs[l.key], name: l.name,
+    line: { color: l.color, width: l.dash ? 1 : 1.6, dash: l.dash ? 'dash' : 'solid', shape: 'hv' }, ...extra });
+  // 下沿、上沿必须相邻：上沿用 tonexty 填出合理区间的淡蓝底；波段底色开着时不填，避免两层颜色混在一起
+  if (LV_OV.VAL) traces.push(trace(byKey('low')), trace(byKey('high'), LV_OV.SEG ? {} : { fill: 'tonexty', fillcolor: 'rgba(37,99,235,.07)' }),
+              trace(byKey('mid')));
+  if (LV_OV.MOS) traces.push(trace(byKey('buy')));
+  valLines().forEach(l => {
+    if (vs[l.key].some(p => p != null && p >= lo && p <= hi)) legend.push(l);
+    const p = vs[l.key][data.length - 1];
+    if (p == null) return;
+    const pct = last ? (p - last) / last * 100 : null;
+    const arrow = p > hi ? '↑ ' : p < lo ? '↓ ' : '';
+    tags.push({ p, l, text: `${arrow}${l.name} ${p.toFixed(2)}` + (l.key !== 'buy' || pct == null ? '' : ` 距现价${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`) });
   });
-  // 两条贴同一边时错开：离现价越远的越贴边
-  pinned.top.sort((m, n) => n.p - m.p).forEach((m, i) => { m.a.yshift = -i * 16; });
-  pinned.bottom.sort((m, n) => m.p - n.p).forEach((m, i) => { m.a.yshift = i * 16; });
-  return { shapes, annotations };
+  // 标签贴右侧、压在各自的线上；价格相近时从下往上错开，每个至少隔 GAP 像素
+  const H = 340, GAP = 17, px = p => (Math.min(hi, Math.max(lo, p)) - lo) / (hi - lo) * H;
+  tags.sort((a, b) => a.p - b.p);
+  tags.forEach((t, i) => { t.y0 = px(t.p); t.y = Math.max(t.y0, GAP / 2, i ? tags[i - 1].y + GAP : 0); });
+  for (let i = tags.length - 1, top = H - GAP / 2; i >= 0; i--) { tags[i].y = Math.min(tags[i].y, top); top = tags[i].y - GAP; }
+  const annotations = tags.map(t => ({
+    xref: 'paper', x: 1, xanchor: 'right', yref: 'y', y: Math.min(hi, Math.max(lo, t.p)), yanchor: 'middle', yshift: t.y - t.y0,
+    showarrow: false, text: t.text, hovertext: `${t.l.name}：${t.p.toFixed(2)}<br>报告 ${v.as_of_date || '—'}`,
+    font: { size: 10, color: '#fff', family: 'Microsoft YaHei, sans-serif' }, bgcolor: t.l.tag, borderpad: 2, opacity: 0.9 }));
+  return { traces, annotations, legend };
 }
 
 // 字符串哈希 → 32 位整数（给随机种子用，保证同一标的/同一末根时的预估形态稳定）
