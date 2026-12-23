@@ -1435,6 +1435,20 @@ def api_forecast_delete(fc_id):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+@stock_detail_bp.route('/api/<code>/ma_stop', methods=['GET'])
+def api_ma_stop(code):
+    """均线止损状态 + 历史触发点（固定 15m 口径，规则见 ma_stop_signal）。"""
+    from App.services.ma_stop_signal import evaluate, to_json
+    try:
+        r = evaluate(code)
+    except Exception as e:
+        logger.exception(f'{code} 止损状态计算失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+    if not r.get('ok'):
+        return jsonify({'success': False, 'message': r.get('message')})
+    return jsonify({'success': True, 'data': to_json(r)})
+
+
 @stock_detail_bp.route('/api/<code>/trades', methods=['GET'])
 def api_trades(code):
     """该股票的历史买入/卖出成交记录，用于在 15m K 线上标注。

@@ -121,6 +121,9 @@
     </div>
   </div>
 
+  <!-- 均线止损状态（renderMaStop） -->
+  <div id="maStopBar" class="ms-bar" role="status" style="display:none;"></div>
+
   <!-- 15m K线 -->
   <!-- 工具栏 / 图例 / 右侧报价栏 与日K查看器(daily_viewer)同款；图仍用 Plotly，叠加层不变 -->
   <div class="card lv-kcard" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:1rem;overflow:hidden;">
@@ -136,11 +139,14 @@
         <span class="kx-ind-label">主图</span>
         <button class="kx-chip" data-ov="MA">MA</button>
         <button class="kx-chip" data-ov="SEG" title="波段背景色块">波段</button>
+        <button class="kx-chip" data-ov="STOP" title="均线止损触发点">止损</button>
         <button class="kx-chip" data-ov="VAL" title="分析报告的合理价 / 安全边际价">估值</button>
         <button class="kx-chip" data-ov="FC" title="预估路径 / 已保存的预估">预估</button>
       </div>
       <span class="kx-note" id="kSummary15m"></span>
     </div>
+    <!-- 图标/线条说明：由 renderMarkLegend 按当前实际画出的标记生成 -->
+    <div class="lv-marks" id="lvMarks"></div>
     <div class="kx-body">
       <div class="kx-chart-wrap">
         <div id="kChart15m" style="width:100%;height:860px;">加载中…</div>
@@ -179,6 +185,18 @@
     .kx-chart-wrap { position:relative; min-width:0; border-right:1px solid #eef2f7; }
     .kx-legend { position:absolute; left:64px; right:40px; z-index:5; pointer-events:none; font-size:.72rem; line-height:1.5;
                  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; color:#64748b; }
+    .ms-bar { display:flex; flex-wrap:wrap; align-items:baseline; gap:.3rem .9rem; margin-bottom:.8rem; padding:.6rem .85rem;
+              border:1px solid #e5e7eb; border-left-width:4px; border-radius:8px; background:#fff; font-size:.85rem; line-height:1.55; color:#374151; }
+    .ms-bar .ms-t { font-size:.98rem; font-weight:700; }
+    .ms-bar .ms-rule { color:#6b7280; font-size:.76rem; margin-left:auto; cursor:help; }
+    .ms-bar.ok { border-left-color:#94a3b8; }
+    .ms-bar.warn { border-color:#fcd34d; border-left-color:#d97706; background:#fffbeb; } .ms-bar.warn .ms-t { color:#92400e; }
+    .ms-bar.stop { border-color:#fca5a5; border-left-color:#dc2626; background:#fef2f2; } .ms-bar.stop .ms-t { color:#b91c1c; }
+    .lv-marks { display:flex; flex-wrap:wrap; gap:.25rem 1rem; padding:.4rem .85rem; border-bottom:1px solid #f1f5f9;
+                font-size:.75rem; line-height:1.5; color:#475569; }
+    .lv-marks:empty { display:none; }
+    .lv-marks span { display:inline-flex; align-items:center; gap:.3rem; cursor:help; }
+    .lv-marks svg { flex:none; }
     .kx-legend b { font-weight:700; color:#334155; margin-right:.35rem; }
     .kx-legend span { margin-right:.7rem; }
     .kx-quote { padding:.8rem .9rem 1rem; font-size:.8rem; font-variant-numeric:tabular-nums; }
@@ -258,8 +276,8 @@
     <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;">
       <h2 style="margin:0;font-size:1.125rem;color:#4f46e5;">💾 我的预估
         <span style="font-size:.8rem;color:#9ca3af;font-weight:400;">· 本股 {{ stock_code }}</span></h2>
-      <span id="fcHint" style="color:#9ca3af;font-size:.78rem;">存下当前 P 的<b>价格振幅</b>与<b>周期长度</b>，K线上会画出这条预估路径，并在下判断的那根 K 线上打个 △/▽ 预估点</span>
-      <label style="color:#6b7280;font-size:.76rem;cursor:pointer;white-space:nowrap;" title="只管预估路径线；△/▽ 预估点无论结案与否都一直画在图上">
+      <span id="fcHint" style="color:#9ca3af;font-size:.78rem;">存下当前 P 的<b>价格振幅</b>与<b>周期长度</b>，K线上会画出这条预估路径，并在下判断的那根 K 线上标一个圆圈「涨」/「跌」</span>
+      <label style="color:#6b7280;font-size:.76rem;cursor:pointer;white-space:nowrap;" title="只管预估路径线；圆圈「涨」/「跌」预估点无论结案与否都一直画在图上">
         <input type="checkbox" onchange="toggleClosedForecasts(this)" style="vertical-align:-1px;"> 画已结案的</label>
       <span style="flex:1"></span>
       <input id="fcNote" placeholder="备注（为什么这么预估）" style="flex:1;min-width:180px;max-width:340px;padding:.25rem .5rem;border:1px solid #d1d5db;border-radius:5px;font-size:.8rem;">
@@ -919,6 +937,7 @@ async function saveSlTp() {
 
 // ---------- 15m K线（与 stock_view 同款，URL 自带 mode=live） ----------
 async function load15m() {
+  loadMaStop();   // 与 K 线同步刷新，互不等待
   const j = await fetchJson(withMode(`${API}/15m?limit=${K_LIMIT}`));
   if (!j.success) { document.getElementById('kChart15m').innerText = j.message || '加载失败'; return; }
   if (typeof Plotly === 'undefined') {
@@ -1067,9 +1086,15 @@ function drawKline() {
     }
   }
 
+  // 均线止损触发点（主图「止损」开关）
+  const stopTrace = LV_OV.STOP ? buildStopMarks(data, x, yRange) : null;
+  if (stopTrace && yRange) yRange[1] = Math.max(yRange[1], ...stopTrace.y.map(v => v * 1.01));
+
   // 分析报告估值线（主图「估值」开关；不参与 yRange，区间外的贴边标注）
   const vm = LV_OV.VAL ? buildValuationMarks(data, yRange) : null;
   if (vm) shapes.push(...vm.shapes);
+
+  renderMarkLegend({ segs, live: j.live_bars > 0, tradeTraces, proj: projTraces.length > 0, fcp, fcm, vm, stop: !!stopTrace });
 
   // K 线 / 均线 / 量 / MACD 的数值都显示在左上图例里（lvUpdateLegend），这些 trace 不弹悬浮框；
   // 买卖点、预估这些标注仍保留各自的悬浮说明。
@@ -1091,6 +1116,7 @@ function drawKline() {
     {type:'scatter', mode:'lines', x, y:dif, name:'DIF', xaxis:'x', yaxis:'y3', line:{color:'#2563eb', width:1}, connectgaps:false, ...quiet},
     {type:'scatter', mode:'lines', x, y:dea, name:'DEA', xaxis:'x', yaxis:'y3', line:{color:'#f59e0b', width:1}, connectgaps:false, ...quiet},
     ...tradeTraces,
+    ...(stopTrace ? [stopTrace] : []),
     ...projTraces,
     ...(fcp ? fcp.traces : []),
     ...(fcm ? fcm.traces : [])
@@ -1126,6 +1152,121 @@ function drawKline() {
   lvUpdateLegend(null);
 }
 
+// ===== 均线止损：状态条 + K 线触发点（规则在服务端 ma_stop_signal，这里只展示） =====
+let MA_STOP = null;
+const STOP_C = '#7c3aed';
+async function loadMaStop() {
+  let j;
+  try { j = await fetch(`${API}/ma_stop`).then(r => r.json()); } catch (e) { j = { success: false, message: e.message }; }
+  MA_STOP = j.success ? j.data : null;
+  renderMaStop(j.message);
+  drawKline();
+}
+
+function renderMaStop(err) {
+  const el = document.getElementById('maStopBar');
+  if (!el) return;
+  el.style.display = '';
+  const s = MA_STOP;
+  if (!s) { el.className = 'ms-bar warn'; el.innerHTML = '<span class="ms-t">止损状态读取失败</span>'; el.append(err || ''); return; }
+  const t = v => String(v || '').slice(5, 16);
+  const ev = s.events.length ? s.events[s.events.length - 1] : null;
+  const active = s.level === 'stop' || s.level === 'confirm';
+  const parts = [];
+  let cls = 'ok', title = '';
+  if (!s.fresh) {
+    cls = 'warn'; title = '止损无法判断';
+    parts.push(`15m 数据只到 ${t(s.data_end)}，没有跟上最新行情，请先刷新或补充数据`);
+  } else if (s.holding && active) {
+    cls = 'stop'; title = s.level === 'confirm' ? '清仓：已确认下跌趋势' : '止损：下一根开盘卖出';
+    parts.push(`${t(ev.time)} 触发止损，当时收盘 ${ev.price.toFixed(2)}` + (ev.next_open != null ? `，下一根开盘 <b>${ev.next_open.toFixed(2)}</b>` : ''));
+    if (ev.confirm_time) parts.push(`${t(ev.confirm_time)} 确认下跌`);
+    if (ev.next_open != null) parts.push(`现价 ${s.price.toFixed(2)}，比止损价位 <b>${((s.price / ev.next_open - 1) * 100).toFixed(1)}%</b>`);
+  } else if (s.holding && s.level === 'warn') {
+    cls = 'warn'; title = '止损预警：准备卖出';
+    parts.push(`已连续 ${s.streak} 根全在均线下方，再有 ${s.rule.stop - s.streak} 根就触发止损`);
+  } else if (active) {
+    cls = 'warn'; title = '下跌段内，不建议买入';
+    parts.push(`${t(ev.time)} 起处于止损状态，重新确认上涨后解除`);
+  } else {
+    title = s.holding ? '持有：无止损信号' : '无止损信号';
+    parts.push(s.streak ? `最近 ${s.streak} 根在均线下方` : `最近一根没有完全跌破均线（最低均线 ${s.ma_low}）`);
+  }
+  if (s.price_stop_hit) { cls = 'stop'; parts.unshift(`<b>现价已到止损价 ${s.stop_price.toFixed(2)}</b>`); if (!active) title = '价格止损：建议卖出'; }
+  if (s.locked_today) parts.push(`${s.locked_today} 股今天买入，T+1 明天才能卖`);
+  if (s.bad_buys.length) parts.push(`${s.bad_buys.reduce((a, b) => a + b.quantity, 0)} 股是在下跌段里买入的（${s.bad_buys.map(b => `${t(b.time)} @ ${b.price}`).join('，')}）`);
+  el.className = 'ms-bar ' + cls;
+  el.innerHTML = `<span class="ms-t">${title}</span>` + parts.map(p => `<span>${p}</span>`).join('')
+    + `<span class="ms-rule" title="只看已走完的 15 分钟 K 线。\n预警：连续 ${s.rule.warn} 根的最高价低于 MA12/20/30 中最低的一条\n止损：连续 ${s.rule.stop} 根，下一根开盘卖\n清仓：止损后又确认下跌趋势（连续 ${s.rule.confirm} 根）\n解除：重新确认上涨，中途弹回均线不算">规则 ⓘ 截至 ${t(s.bar_time)}</span>`;
+}
+
+function buildStopMarks(data, x, yRange) {
+  // 触发点是 15m 口径，其他周期的 K 线对不上时间，不画
+  if (!MA_STOP || !data.length || (document.getElementById('periodSelect') || {}).value !== '15m') return null;
+  const idx = new Map(data.map((r, i) => [r.date, i]));
+  const off = (yRange ? yRange[1] - yRange[0] : data[0].high * 0.2) * 0.03;
+  const g = { x: [], y: [], text: [] };
+  MA_STOP.events.forEach(e => {
+    const i = idx.get(e.time);
+    if (i === undefined) return;
+    g.x.push(x[i]); g.y.push(data[i].high + off);
+    g.text.push(`止损触发 ${e.time.slice(5, 16)}<br>收盘 ${e.price.toFixed(2)}` + (e.next_open != null ? `　下一根开盘 ${e.next_open.toFixed(2)}` : '')
+      + (e.confirm_time ? `<br>确认下跌 ${e.confirm_time.slice(5, 16)}` : '') + (e.clear_time ? `<br>解除 ${e.clear_time.slice(5, 16)}` : '<br>尚未解除'));
+  });
+  if (!g.x.length) return null;
+  return { type: 'scatter', mode: 'markers', ...g, name: '止损触发', xaxis: 'x', yaxis: 'y', hoverinfo: 'text',
+           marker: { color: STOP_C, size: 10, symbol: 'x', line: { color: '#fff', width: 1 } } };
+}
+
+// ===== 图上方的「图标 / 线条说明」：只列当前实际画出来的标记，颜色与绘图处一致 =====
+function renderMarkLegend({ segs, live, tradeTraces, proj, fcp, fcm, vm, stop }) {
+  const el = document.getElementById('lvMarks');
+  if (!el) return;
+  const svg = (w, body) => `<svg width="${w}" height="14" viewBox="0 0 ${w} 14" aria-hidden="true">${body}</svg>`;
+  const tri = (up, c) => svg(14, `<path d="${up ? 'M7 2L13 12H1Z' : 'M7 12L13 2H1Z'}" fill="${c}"/>`);
+  const line = (c, dash, vertical) => vertical
+    ? svg(6, `<path d="M3 0V14" stroke="${c}" stroke-width="1.6" stroke-dasharray="${dash}"/>`)
+    : svg(24, `<path d="M0 7H24" stroke="${c}" stroke-width="1.8" stroke-dasharray="${dash}"/>`);
+  const box = c => svg(14, `<rect x="0" y="1" width="14" height="12" fill="${c}"/>`);
+  const items = [];
+  const add = (icon, label, tip) => items.push(`<span title="${tip}">${icon}${label}</span>`);
+
+  if (LV_OV.SEG && segs.length) {
+    add(box('rgba(229,56,59,0.22)') + box('rgba(22,163,74,0.22)'), '涨 / 跌波段', '背景底色：15m 趋势信号判定的上涨段（淡红）/ 下跌段（淡绿）');
+  }
+  if (live) add(line('#ea580c', '4 3', true), '今天开始', '橙色竖虚线：右侧是今天的盘中 K 线');
+  tradeTraces.forEach(t => {
+    const buy = t.marker.symbol === 'triangle-up';
+    add(tri(buy, t.marker.color), buy ? '实际买入' : '实际卖出', '实心三角：真实成交，竖点线对应成交的那根 K 线；悬停看价格和数量');
+  });
+  if (stop) add(svg(14, `<path d="M2 2L12 12M12 2L2 12" stroke="${STOP_C}" stroke-width="2.6"/>`), '止损触发', '紫色叉：连续 3 根 15m K 线全在 MA12/20/30 下方，应在下一根开盘卖出');
+  (fcm ? fcm.traces : []).forEach(t => {
+    const up = t.meta === 'up', c = t.marker.line.color;
+    add(svg(16, `<circle cx="8" cy="7" r="6.2" fill="#fff" stroke="${c}" stroke-width="1.4"/><text x="8" y="10" font-size="8.5" font-weight="700" text-anchor="middle" fill="${c}">${up ? '涨' : '跌'}</text>`),
+      up ? '保存看涨预估' : '保存看跌预估', '圆圈里写「涨」或「跌」：在这根 K 线保存过预估，不是成交；颜色淡表示已结案，悬停看详情');
+  });
+  if (fcp) {
+    const seen = new Map();
+    fcp.list.forEach(f => { if (!seen.has(f.status)) seen.set(f.status, f.status_label || f.status); });
+    seen.forEach((label, st) => {
+      const c = FC_LINE_COLOR[st] || '#4f46e5';
+      add(svg(40, `<rect x="1" y="4" width="6" height="6" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M9 7H30" stroke="${c}" stroke-width="1.8" stroke-dasharray="4 3"/><path d="M35 2L40 7L35 12L30 7Z" fill="${c}"/>`),
+        `预估：段起点→目标（${label}）`, '方块=这一段的起点，菱形=预估目标价和预估结束时间，颜色代表预估状态');
+    });
+    if (fcp.shapes.length) add(line(FC_LINE_COLOR[(fcp.list.find(f => FC_OPEN_STATUS.includes(f.status)) || {}).status] || '#4f46e5', '2 3'), '预估目标价', '横向点线：还在跟踪的预估目标价，颜色同该预估的状态');
+    if (fcp.traces.some(t => t.marker && t.marker.symbol === 'star')) {
+      add(svg(14, '<path d="M7 0.5L9 5H13.8L10 8.2L11.4 13L7 10.2L2.6 13L4 8.2L0.2 5H5Z" fill="#b91c1c"/>'), '触达目标', '红色星：价格到达预估目标的位置');
+    }
+  }
+  if (proj) {
+    add(svg(24, '<path d="M4 1V13M12 2V12M20 1V13" stroke="#94a3b8"/><path d="M2 4H6V10H2ZM10 5H14V9H10ZM18 3H22V9H18Z" fill="#cbd5e1" stroke="#94a3b8"/>'),
+      '模拟走势（非真实行情）', '末尾的淡灰 K 线：按右侧预估的振幅和长度随机生成，只示意目标价和时间，圆圈是目标价');
+  }
+  // 估值线落在图内才有线；在图外时图边缘已有带文字的标签
+  (vm ? vm.shapes : []).forEach(sh => add(line(sh.line.color, '5 3'), sh.line.color === '#15803d' ? '安全边际价' : '合理价', '横向虚线：来自最新一份分析报告'));
+  el.innerHTML = items.join('');
+}
+
 // ===== 分析报告估值线：最新一份报告的合理价(fair_mid) + 安全边际价(buy_below) =====
 // 不撑开 y 轴（离现价常 15%~40%，撑开后 15m K 线会被压成一条）：
 // 落在可视价格区间内 → 画水平虚线；在区间外 → 贴上/下边缘标「↑/↓ 名称 价格（距现价%）」。
@@ -1143,7 +1284,7 @@ async function loadValuation() {
 
 // ---------- 工具栏：根数 + 主图叠加开关（记在 localStorage，和日K查看器一样记住上次的选择） ----------
 let K_LIMIT = +(localStorage.getItem('lv_klimit') || 500);
-const LV_OV = { MA: true, SEG: true, VAL: true, FC: true };
+const LV_OV = { MA: true, SEG: true, STOP: true, VAL: true, FC: true };
 try { Object.assign(LV_OV, JSON.parse(localStorage.getItem('lv_ov') || '{}')); } catch (e) { /* 坏值忽略 */ }
 function lvBuildToolbar() {
   document.querySelectorAll('#kRangeSeg button').forEach(b => b.classList.toggle('active', +b.dataset.n === K_LIMIT));
@@ -1366,14 +1507,15 @@ function buildForecastTraces(data, x) {
     yLo = Math.min(yLo, yEnd); yHi = Math.max(yHi, yEnd);
   });
   if (!traces.length) return null;
-  return { traces, shapes, yLo, yHi };
+  return { traces, shapes, yLo, yHi, list };
 }
 
-// ===== 预估点：把「我在哪一刻下过判断」标到 K 线上（画法同买卖点） =====
+// ===== 预估点：把「我在哪一刻下过判断」标到 K 线上 =====
+// 图标用圆圈+「涨/跌」字，不用三角形 —— 三角形只留给真实买卖点，避免混淆。
 // 与上面的预估路径线分工明确：
 //   路径线只画还在跟踪的（结案的一起画会糊成一片，靠「画已结案的」开关放出来）；
 //   而"某时某刻我下过一个预估"是既成事实，复盘时必须一直看得见，所以这层不受开关控制。
-// 位置沿用买卖点：看涨预估 ▲ 标在 K 线下方、看跌预估 ▼ 标在上方，比买卖点再外一档，
+// 位置沿用买卖点：看涨预估标在 K 线下方、看跌预估标在上方，比买卖点再外一档，
 // 免得同一根 bar 上和成交标注叠在一起；同一根 bar 的多条预估合并成一个点，悬浮里逐条列。
 function buildForecastMarks(data, x, yRange) {
   if (!FORECASTS || !FORECASTS.length || !data || !data.length) return null;
@@ -1430,13 +1572,15 @@ function buildForecastMarks(data, x, yRange) {
   });
 
   const traces = [];
-  const mkTrace = (t, name, color, sym) => ({
-    type: 'scatter', mode: 'markers', x: t.x, y: t.y, name,
-    xaxis: 'x', yaxis: 'y', text: t.txt, hoverinfo: 'text',
-    marker: { color, size: 15, symbol: sym, opacity: t.op, line: { color, width: 2.5 } },
+  const mkTrace = (t, name, color, dir) => ({
+    type: 'scatter', mode: 'markers+text', x: t.x, y: t.y, name, meta: dir,
+    xaxis: 'x', yaxis: 'y', hovertext: t.txt, hoverinfo: 'text',
+    text: t.x.map(() => dir === 'up' ? '涨' : '跌'), textposition: 'middle center',
+    textfont: { size: 11, color: t.op.map(o => o < 1 ? color + '80' : color) },   // 已结案的字也变淡
+    marker: { color: '#fff', size: 19, symbol: 'circle', opacity: t.op, line: { color, width: 1.8 } },
   });
-  if (up.x.length) traces.push(mkTrace(up, '△ 预估(看涨)', UP_C, 'triangle-up-open'));
-  if (dn.x.length) traces.push(mkTrace(dn, '▽ 预估(看跌)', DN_C, 'triangle-down-open'));
+  if (up.x.length) traces.push(mkTrace(up, '预估(看涨)', UP_C, 'up'));
+  if (dn.x.length) traces.push(mkTrace(dn, '预估(看跌)', DN_C, 'down'));
   return { traces, shapes, yLo: yLo - off * 0.4, yHi: yHi + off * 0.4 };
 }
 

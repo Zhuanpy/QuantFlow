@@ -260,6 +260,13 @@ def _run(app, interval_sec: int):
                                         + ', '.join(h['code'] for h in _hits))
                     except Exception:
                         logger.exception('[autofetch] 底部放量扫描异常')
+                    # 持仓均线止损 / 价格止损（新触发才推送）
+                    try:
+                        from App.services.ma_stop_signal import scan_holdings
+                        for _t in scan_holdings(app):
+                            logger.info(f'[autofetch] {_t}')
+                    except Exception:
+                        logger.exception('[autofetch] 持仓止损扫描异常')
                 except Exception as e:
                     with _lock:
                         _state['last_error'] = str(e)

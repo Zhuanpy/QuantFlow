@@ -21,6 +21,11 @@ if __name__ == '__main__':
     # 且本 App 启动时有后台线程，也不适合重载器。需要热重载再显式设
     # FLASK_USE_RELOADER=true（自担崩溃风险）。debug 仍由 DEBUG 控制（错误页/调试器）。
     use_reloader = os.getenv('FLASK_USE_RELOADER', 'false').lower() in ('1', 'true', 'yes')
+    if not use_reloader:
+        # create_app 只在重载器子进程里自启盯盘线程；不走重载器时在这里起，
+        # 否则要等有人打开盯盘页，持仓止损推送才会生效。
+        from App.services.holdings_1m_autofetch import ensure_started
+        ensure_started(app)
     # host/port/debug 由环境变量控制，默认仅本机、关闭 debug
     app.run(
         host=Config.HOST,
