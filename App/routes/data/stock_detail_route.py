@@ -691,6 +691,12 @@ def _append_live_15m(historical_df: pd.DataFrame, code: str, day_ts: pd.Timestam
     live_recomputed = live_recomputed[pre_today.columns]
 
     merged = pd.concat([pre_today, live_recomputed], ignore_index=True)
+    # 上面用 pd.NA 补列会把数值列变成 object；其中 StartPrice 又会被末段修补转回 float，
+    # 之后 s_StartEndIndex 把 object 的 EndPrice 写进它就抛 "Invalid value for dtype 'float64'"。
+    # 历史里是数值的列，拼完统一还原成数值。
+    for c in pre_today.select_dtypes('number').columns:
+        if merged[c].dtype == object:
+            merged[c] = pd.to_numeric(merged[c], errors='coerce')
     try:
         merged = _stitch_live_flip_segment(merged)
     except Exception:
