@@ -60,6 +60,7 @@ NAV_SECTIONS = [
                 {'endpoint': 'stock_stats.page', 'label': '个股统计列表'},
                 {'endpoint': 'stock_trend.page', 'label': '个股打分历史'},
                 {'endpoint': 'compare_bp.compare_page', 'label': '多标的对比分析'},
+                {'endpoint': 'watch_pool.page', 'label': '📚 长期研究观察池'},
             ]},
             {'title': '资讯 / 美股', 'links': [
                 {'endpoint': 'news_hotspots_bp.hotspots_page', 'label': '新闻热点话题'},

@@ -217,6 +217,12 @@ def register_blueprints(app):
         print(f"警告: 无法导入 superinvestor_route 蓝图: {e}")
 
     try:
+        from App.routes.data.watch_pool_route import watch_pool_bp
+        app.register_blueprint(watch_pool_bp)
+    except ImportError as e:
+        print(f"警告: 无法导入 watch_pool_route 蓝图: {e}")
+
+    try:
         from App.routes.data.stock_detail_route import stock_detail_bp
         app.register_blueprint(stock_detail_bp)
     except ImportError as e:
