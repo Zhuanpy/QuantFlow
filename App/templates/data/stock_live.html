@@ -1220,11 +1220,13 @@ function buildStopMarks(data, x, yRange) {
   if (!MA_STOP || !data.length || (document.getElementById('periodSelect') || {}).value !== '15m') return null;
   const idx = new Map(data.map((r, i) => [r.date, i]));
   const off = (yRange ? yRange[1] - yRange[0] : data[0].high * 0.2) * 0.03;
+  const sold = new Set(((KLINE && KLINE.tradeTraces) || []).filter(t => t.marker.symbol === 'triangle-down').flatMap(t => t.x));
   const g = { x: [], y: [], text: [] };
   MA_STOP.events.forEach(e => {
     const i = idx.get(e.time);
     if (i === undefined) return;
-    g.x.push(x[i]); g.y.push(data[i].high + off);
+    // 同一根 K 线上有卖出三角（偏移 0.045）时，× 再抬一档，免得盖住成交标注
+    g.x.push(x[i]); g.y.push(data[i].high + (sold.has(x[i]) ? off * 3 : off));
     g.text.push(`止损触发 ${e.time.slice(5, 16)}<br>收盘 ${e.price.toFixed(2)}` + (e.next_open != null ? `　下一根开盘 ${e.next_open.toFixed(2)}` : '')
       + (e.confirm_time ? `<br>确认下跌 ${e.confirm_time.slice(5, 16)}` : '') + (e.clear_time ? `<br>解除 ${e.clear_time.slice(5, 16)}` : '<br>尚未解除'));
   });
