@@ -262,6 +262,7 @@ def _dt(v):
 
 def create(payload: dict) -> dict:
     """保存一条预估。同一段里已有的 pending 预估会被置为 superseded（保留修改轨迹）。"""
+    from App.utils.empirical_quantile import dump_samples
     CycleForecast.ensure_table()
     code = (payload.get('stock_code') or '').strip()
     seg_start = _dt(payload.get('seg_start_at'))
@@ -301,6 +302,7 @@ def create(payload: dict) -> dict:
         target_price=target,
         amp_fit_mean=_f(payload.get('amp_fit_mean')),
         amp_fit_std=_f(payload.get('amp_fit_std')),
+        amp_samples=dump_samples(payload.get('amp_samples')),
         len_p=_i(payload.get('len_p')),
         len_p_source=(payload.get('len_p_source') or 'manual'),
         proj_len_bars=_i(payload.get('proj_len_bars')),
@@ -308,6 +310,7 @@ def create(payload: dict) -> dict:
         proj_end_at=_dt(payload.get('proj_end_at')),
         len_fit_mean=_f(payload.get('len_fit_mean')),
         len_fit_std=_f(payload.get('len_fit_std')),
+        len_samples=dump_samples(payload.get('len_samples')),
         status=ST_PENDING,
         note=(payload.get('note') or None),
     )

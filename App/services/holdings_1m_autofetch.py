@@ -267,6 +267,13 @@ def _run(app, interval_sec: int):
                             logger.info(f'[autofetch] {_t}')
                     except Exception:
                         logger.exception('[autofetch] 持仓止损扫描异常')
+                    # 触及预估底部（只观察提醒，每段每个价只推一次）
+                    try:
+                        from App.services.bottom_touch_alert import scan as scan_bottom_touch
+                        for _t in scan_bottom_touch(app):
+                            logger.info(f'[autofetch] {_t}')
+                    except Exception:
+                        logger.exception('[autofetch] 触底提醒扫描异常')
                 except Exception as e:
                     with _lock:
                         _state['last_error'] = str(e)

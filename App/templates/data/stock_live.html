@@ -237,7 +237,7 @@
   <div class="card lv-dist" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;">
     <div class="lv-dist-head">
       <b>周期分布</b>
-      <span class="q-muted">正态拟合 + 当前位置 · 越靠右剩余空间越小</span>
+      <span class="q-muted">灰柱是历史样本，预估按它的实际分位算；紫线是正态参考 · 越靠右剩余空间越小</span>
       <span class="lv-tip" title="振幅口径：周期内极值 vs 起点 = |(上涨 high.max / 下跌 low.min − 起点价) / 起点价|（真·周期最大摆动），只统计已完成周期，取最近 60 个。&#10;长度：含今天 in-progress 周期，单位为根。">ⓘ 口径</span>
     </div>
     <div class="lv-dist-grid">
@@ -646,7 +646,7 @@ let LATEST_LIVE_DATE = null;
 let HAS_LIVE_BARS = false;
 let CLASSIFICATION = null;
 
-// 右侧预估面板用：当前趋势态势 + 当前方向的振幅/长度正态拟合 + 用户选的分位
+// 右侧预估面板用：当前趋势态势 + 当前方向的振幅/长度历史样本 + 用户选的分位
 let CURRENT_TREND = null;   // 来自 15m 接口 current_trend（起点价/现价/已走根数/起始时间等）
 let AMP_FIT = null;         // {n,mean,std,min,max}：当前方向「周期振幅(%)」拟合
 let LEN_FIT = null;         // {n,mean,std,min,max}：当前方向「周期长度(根)」拟合
@@ -700,7 +700,8 @@ function renderHoldingPanel(t, latestClose) {
       if (latestClose != null) {
         dist = latestClose > ref.price
           ? `现价距买点还需跌 <b style="color:#15803d;font-family:monospace;">${((latestClose - ref.price)/latestClose*100).toFixed(2)}%</b>`
-          : `<b style="color:#b91c1c;">✅ 现价已进入预估买入区</b>`;
+          : (CUR_DIR < 0 ? `<b style="color:#9a3412;">已跌到预估底部：只观察，等 15m 确认上涨再买</b>`
+                         : `<b style="color:#b91c1c;">✅ 现价已进入预估买入区</b>`);
       }
       block = `
         <div style="border-top:1px dashed #e5e7eb;margin-top:.5rem;padding-top:.5rem;">
@@ -766,7 +767,8 @@ function renderBuyPlanPanel(t, cur) {
   let cmpTxt = '';
   if (val != null && cur != null) {
     cmpTxt = cur <= val
-      ? ' <span style="color:#b91c1c;font-weight:600;">✅ 已到买点</span>'
+      ? (CUR_DIR < 0 ? ' <span style="color:#9a3412;font-weight:600;">已到价，但仍在下跌段：只观察</span>'
+                     : ' <span style="color:#b91c1c;font-weight:600;">✅ 已到买点</span>')
       : ` <span style="color:#9ca3af;font-size:.74rem;">(还需跌 ${((cur - val) / cur * 100).toFixed(2)}%)</span>`;
   }
   const after = (val != null && UP_AMP_MEDIAN != null && DN_AMP_MEDIAN != null)
@@ -1650,7 +1652,7 @@ function buildProjection(data) {
   const pt = projAmpTarget();
   if (!pt || !LEN_FIT || !CURRENT_TREND) return null;
   const elapsed = CURRENT_TREND.bars_in_trend != null ? CURRENT_TREND.bars_in_trend : 0;
-  const projLen = Math.max(1, Math.round(LEN_FIT.mean + invNorm(LEN_PCT / 100) * LEN_FIT.std));
+  const projLen = Math.max(1, Math.round(qAt(LEN_FIT.sorted, LEN_PCT / 100)));
   let N = projLen - elapsed;
   if (N < 1) return null;                 // 已超过预估长度则不画
   N = Math.min(N, 200);                    // 安全上限
@@ -1807,7 +1809,7 @@ async function loadCycles() {
   DN_AMP_MEDIAN = median(ampAll.filter(c => c.direction < 0 && c.completed === true).map(c => c.amplitude_extreme));
   renderTradePanels();  // 中位数到位后刷新计划面板（建议值可算了）
 
-  // ---- 右侧预估面板：当前方向的振幅/长度正态拟合 ----
+  // ---- 右侧预估面板：当前方向的振幅/长度历史样本 ----
   CUR_DIR = curDir > 0 ? 1 : curDir < 0 ? -1 : 0;
   AMP_FIT = CUR_DIR ? computeFit(ampAll.filter(c => Math.sign(c.direction) === CUR_DIR),
                                  c => c.amplitude_extreme != null ? c.amplitude_extreme * 100 : null) : null;
@@ -1822,27 +1824,38 @@ async function loadCycles() {
   loadForecasts();       // 已保存的周期预估（顺带刷新触达/作废状态）
 }
 
-// 与 renderDist 同口径的正态拟合（已完成周期，取最近 60 个）。样本不足返回 null。
+// 与 renderDist 同口径的历史样本（已完成周期，取最近 60 个）。样本不足返回 null。
 function computeFit(subset, valOf) {
   const hist = subset.filter(c => c.completed === true).slice(-60).map(valOf).filter(v => v != null);
   const n = hist.length;
   if (n < 8) return null;
   const mean = hist.reduce((a, b) => a + b, 0) / n;
   const std = Math.sqrt(hist.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
-  return { n, mean, std, min: Math.min(...hist), max: Math.max(...hist) };
+  const sorted = hist.slice().sort((a, b) => a - b);
+  return { n, mean, std, hist, sorted, median: qAt(sorted, 0.5), min: sorted[0], max: sorted[n - 1] };
 }
 
-// 标准正态分位点（Acklam 近似），p∈(0,1) → z
-function invNorm(p) {
-  if (p <= 0) return -38; if (p >= 1) return 38;
-  const a = [-3.969683028665376e+1, 2.209460984245205e+2, -2.759285104469687e+2, 1.383577518672690e+2, -3.066479806614716e+1, 2.506628277459239e+0];
-  const b = [-5.447609879822406e+1, 1.615858368580409e+2, -1.556989798598866e+2, 6.680131188771972e+1, -1.328068155288572e+1];
-  const c = [-7.784894002430293e-3, -3.223964580411365e-1, -2.400758277161838e+0, -2.549732539343734e+0, 4.374664141464968e+0, 2.938163982698783e+0];
-  const d = [7.784695709041462e-3, 3.224671290700398e-1, 2.445134137142996e+0, 3.754408661907416e+0];
-  const pl = 0.02425, ph = 1 - pl; let q, r;
-  if (p < pl) { q = Math.sqrt(-2 * Math.log(p)); return (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1); }
-  if (p <= ph) { q = p - 0.5; r = q*q; return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1); }
-  q = Math.sqrt(-2 * Math.log(1 - p)); return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);
+// 历史样本的实际分位（(n+1)·p 插值，样本不够高时取最大样本、不外推）。
+// 不用正态：振幅右偏，正态会低估大跌。与 App/utils/empirical_quantile.py 同口径，改要一起改。
+function qAt(sorted, p) {
+  const n = sorted.length, h = Math.min(Math.max((n + 1) * p, 1), n), k = Math.floor(h);
+  return sorted[k - 1] + (h - k) * (sorted[Math.min(k, n - 1)] - sorted[k - 1]);
+}
+// 逆运算：数值 → 分位(1~99)
+function pOf(samples, x) {
+  const s = samples.slice().sort((a, b) => a - b), n = s.length;
+  if (x < s[0]) return 1;
+  if (x > s[n - 1]) return 99;
+  const k = s.filter(v => v <= x).length;
+  const h = k + (k < n ? (x - s[k - 1]) / (s[k] - s[k - 1]) : 0);
+  return Math.min(99, Math.max(1, Math.floor(h / (n + 1) * 100 + 0.5)));
+}
+// 真实值的分位：用下预估时的同一种算法。旧记录没存样本，仍按当时的正态算；都没有返回 null
+function fitP(fit, x) {
+  if (!fit) return null;
+  if (fit.hist && fit.hist.length) return pOf(fit.hist, x);
+  if (fit.mean == null || !fit.std) return null;
+  return Math.max(1, Math.min(99, Math.round(normCdf((x - fit.mean) / fit.std) * 100)));
 }
 
 // 15m K 线每个交易日的收盘时点：A 股 16 根；美股（美东）09:45~16:00 共 26 根
@@ -2007,7 +2020,7 @@ function projAmpTarget() {
   const start = ampStartPrice();
   if (start == null) return null;
   const down = CUR_DIR < 0;
-  const projAmp = Math.max(0, AMP_FIT.mean + invNorm(AMP_PCT / 100) * AMP_FIT.std);
+  const projAmp = qAt(AMP_FIT.sorted, AMP_PCT / 100);
   const target = down ? start * (1 - projAmp / 100) : start * (1 + projAmp / 100);
   return { down, start, projAmp, target };
 }
@@ -2052,13 +2065,12 @@ function fcRealCells(f, cur) {
   const ampTd = `<td style="text-align:right;font-family:monospace;font-weight:600;color:${col};"`
     + ` title="${src}${down ? '最低' : '最高'} ${ext}${extAt ? '（' + String(extAt).slice(0, 16) + '）' : ''}；|极值 − 段起点 ${sp}| ÷ 段起点">`
     + `${down ? '-' : '+'}${amp.toFixed(2)}%<div style="font-size:.68rem;color:#9ca3af;font-weight:400;">${where}</div></td>`;
-  // 真实P幅：用下预估时存下的同一条拟合（mean/σ），与预估P幅可直接比
-  const m = f.amp_fit_mean, sd = f.amp_fit_std;
-  if (m == null || !sd) return ampTd + empty;
-  const p = Math.max(1, Math.min(99, Math.round(normCdf((amp - m) / sd) * 100)));
+  // 真实P幅：用下预估时存下的同一批样本，与预估P幅可直接比
+  const p = fitP({ hist: f.amp_samples, mean: f.amp_fit_mean, std: f.amp_fit_std }, amp);
+  if (p == null) return ampTd + empty;
   const over = f.amp_p != null && p >= f.amp_p;
   const pTd = `<td style="text-align:right;font-family:monospace;font-weight:600;color:${over ? '#b91c1c' : '#6b7280'};"`
-    + ` title="真实振幅在拟合分布 N(${m}, ${sd}) 中的分位${f.amp_p != null ? '；预估 P' + f.amp_p + (over ? '，已走过预估' : '，尚未走到预估') : ''}">P${p}</td>`;
+    + ` title="真实振幅在${f.amp_samples ? `下预估时 ${f.amp_samples.length} 段历史样本` : '下预估时的正态拟合（旧算法）'}中的分位${f.amp_p != null ? '；预估 P' + f.amp_p + (over ? '，已走过预估' : '，尚未走到预估') : ''}">P${p}</td>`;
   return ampTd + pTd;
 }
 // 标准正态 CDF（Abramowitz-Stegun 7.1.26 近似 erf，误差 < 1.5e-7）
@@ -2098,7 +2110,7 @@ function collectForecast(){
   if (!pt) return { err: '振幅拟合不可用（样本不足）' };
   let projLen = null, remaining = null, endAt = null;
   if (LEN_FIT) {
-    projLen = Math.max(1, Math.round(LEN_FIT.mean + invNorm(LEN_PCT/100) * LEN_FIT.std));
+    projLen = Math.max(1, Math.round(qAt(LEN_FIT.sorted, LEN_PCT / 100)));
     remaining = Math.max(0, projLen - (t.bars_in_trend || 0));
     const d = addTradingBars(LATEST_LIVE_DATE, remaining);
     endAt = d ? _fmtDT(d) : null;
@@ -2117,6 +2129,8 @@ function collectForecast(){
     proj_amp_pct: fcNum(pt.projAmp),
     target_price: fcNum(pt.target),
     amp_fit_mean: fcNum(AMP_FIT && AMP_FIT.mean), amp_fit_std: fcNum(AMP_FIT && AMP_FIT.std),
+    amp_samples: AMP_FIT ? AMP_FIT.hist.map(v => fcNum(v)) : null,
+    len_samples: LEN_FIT ? LEN_FIT.hist : null,
     len_p: LEN_PCT, len_p_source: LEN_P_SRC,
     proj_len_bars: projLen, remaining_bars: remaining,
     proj_end_at: endAt ? endAt.replace('T',' ') : null,
@@ -2217,7 +2231,7 @@ async function loadForecasts(){
         <th style="text-align:right;" title="预估的整段价格振幅">预估振幅</th>
         <th style="text-align:right;" title="下预估时选的振幅分位">预估P幅</th>
         <th style="text-align:right;" title="该段至今真实走到的最低(下跌)/最高(上涨)价相对段起点的振幅，含盘中现价；小字为极值价与时间">真实振幅</th>
-        <th style="text-align:right;" title="真实振幅落在下预估时那条振幅分布（同一 mean/σ 正态拟合）的哪个分位，可直接与预估P幅对比">真实P幅</th>
+        <th style="text-align:right;" title="真实振幅落在下预估时那批历史样本的哪个分位（12-25 前的旧预估按正态算），可直接与预估P幅对比">真实P幅</th>
         <th style="text-align:right;" class="grp" title="下预估时的量能快照：个股RVOL / 板块RVOL；★=命中底部放量三条件">个股/板块</th>
         <th style="text-align:right;" class="grp" title="预估的整段周期长度(15m根数)">长度</th>
         <th style="text-align:left;">预估结束</th>
@@ -2274,7 +2288,7 @@ async function loadForecasts(){
 
 // ===== 行内编辑 =====
 // 可改：目标价 / 预估结束时间 / 备注。
-// 不可改分位 P —— 目标价是由 P 经正态拟合算出来的，只改 P 不重算目标价，这条记录
+// 不可改分位 P —— 目标价是由 P 按历史样本分位算出来的，只改 P 不重算目标价，这条记录
 // 就自相矛盾（P 写 80、目标价却来自 P65），校准统计会被这种脏样本带偏。
 // 想换 P：回盘中页拖滑块重新保存，同段旧记录自动置 superseded，轨迹照样留着。
 // 只有这些状态能改目标价/结束时间；备注任何状态都能改
@@ -2423,7 +2437,7 @@ function renderTrendForecast() {
   let target = null, start = null, projAmp = null, ampP = null, fit = null;
   if (fc) {
     target = fc.target_price; start = fc.seg_start_price; projAmp = fc.proj_amp_pct; ampP = fc.amp_p;
-    if (fc.amp_fit_mean != null && fc.amp_fit_std) fit = { mean: fc.amp_fit_mean, std: fc.amp_fit_std };
+    fit = { hist: fc.amp_samples, mean: fc.amp_fit_mean, std: fc.amp_fit_std };
   } else if (AMP_FIT) {
     const pt = projAmpTarget();
     if (pt) { target = pt.target; start = pt.start; projAmp = pt.projAmp; ampP = AMP_PCT; fit = AMP_FIT; }
@@ -2448,8 +2462,8 @@ function renderTrendForecast() {
     let realAmp = null, realP = '';
     if (start) realAmp = Math.abs(real - start) / start * 100;
     if (realAmp != null && fit) {
-      const p = Math.max(1, Math.min(99, Math.round(normCdf((realAmp - fit.mean) / fit.std) * 100)));
-      realP = `P${p} · `;
+      const p = fitP(fit, realAmp);
+      if (p != null) realP = `P${p} · `;
     }
     const bounce = now != null && real ? (down ? (now - real) / real * 100 : (real - now) / real * 100) : null;
     ampLine += `<div style="margin-top:.25rem;">${down ? '真实底部' : '真实顶部'} <b style="color:${col};${mono}font-size:1.05rem;">${Number(real).toFixed(2)}</b>`
@@ -2465,7 +2479,7 @@ function renderTrendForecast() {
   if (fc && fc.proj_len_bars != null) {
     projLen = fc.proj_len_bars; lenP = fc.len_p; endAt = fc.proj_end_at;
   } else if (LEN_FIT) {
-    projLen = Math.max(1, Math.round(LEN_FIT.mean + invNorm(LEN_PCT / 100) * LEN_FIT.std)); lenP = LEN_PCT;
+    projLen = Math.max(1, Math.round(qAt(LEN_FIT.sorted, LEN_PCT / 100))); lenP = LEN_PCT;
   }
   if (projLen != null) {
     const remaining = Math.max(0, projLen - elapsed);
@@ -2511,7 +2525,7 @@ function renderEstimateAmp() {
   }
   est.innerHTML =
       `P${AMP_PCT} → 预估整段振幅 <b style="font-family:monospace;color:#4f46e5;">${projAmp.toFixed(2)}%</b>`
-    + `　<span style="color:#9ca3af;font-size:.78rem;">(均值 ${AMP_FIT.mean.toFixed(2)}% / σ ${AMP_FIT.std.toFixed(2)})</span><br>`
+    + `　<span style="color:#9ca3af;font-size:.78rem;">(近 ${AMP_FIT.n} 段实际分位 · 中位 ${AMP_FIT.median.toFixed(2)}% / 最大 ${AMP_FIT.max.toFixed(2)}%)</span><br>`
     + `预估目标价 <b style="font-family:monospace;font-size:1.05rem;color:${down?'#15803d':'#b91c1c'};">${target != null ? '¥'+target.toFixed(2) : '—'}</b><br>`
     + moveTxt;
 }
@@ -2529,14 +2543,13 @@ function renderEstimateLen() {
       `已走 <b style="font-family:monospace;color:#374151;">${elapsed}</b> 根`
     + `　<span style="font-family:monospace;" title="起始 → 末根">${(t.started_at || '—').slice(5, 16)} → ${LATEST_LIVE_DATE ? LATEST_LIVE_DATE.slice(5, 16) : '—'}</span>`;
 
-  let projLen = LEN_FIT.mean + invNorm(LEN_PCT / 100) * LEN_FIT.std;
-  projLen = Math.max(1, Math.round(projLen));
+  const projLen = Math.max(1, Math.round(qAt(LEN_FIT.sorted, LEN_PCT / 100)));
   const remaining = Math.max(0, projLen - elapsed);
   const endDate = addTradingBars(LATEST_LIVE_DATE, remaining);
   const tradingDays = (remaining / 16).toFixed(1);
   est.innerHTML =
       `P${LEN_PCT} → 预估整段长度 <b style="font-family:monospace;color:#4f46e5;">${projLen}</b> 根`
-    + `　<span style="color:#9ca3af;font-size:.78rem;">(均值 ${LEN_FIT.mean.toFixed(0)} / σ ${LEN_FIT.std.toFixed(0)})</span><br>`
+    + `　<span style="color:#9ca3af;font-size:.78rem;">(近 ${LEN_FIT.n} 段实际分位 · 中位 ${LEN_FIT.median.toFixed(0)} / 最大 ${LEN_FIT.max.toFixed(0)})</span><br>`
     + (remaining > 0
         ? `预估还剩 <b style="font-family:monospace;">${remaining}</b> 根（约 ${tradingDays} 交易日）<br>`
           + `预估结束 <b style="font-family:monospace;font-size:1.05rem;color:#4f46e5;">${_fmtDT(endDate)}</b>`

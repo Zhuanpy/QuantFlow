@@ -270,14 +270,14 @@ def to_json(r: dict, max_events: int = 200) -> dict:
 
 
 # ---------------- 扫描 + 推送 ----------------
-def _sent_path() -> Path:
+def _sent_path(name: str = 'ma_stop_sent.json') -> Path:
     from config import Config
-    return Path(Config.get_project_root()) / 'data' / 'realtime' / 'ma_stop_sent.json'
+    return Path(Config.get_project_root()) / 'data' / 'realtime' / name
 
 
-def _load_sent() -> dict:
+def _load_sent(name: str = 'ma_stop_sent.json') -> dict:
     try:
-        return json.loads(_sent_path().read_text(encoding='utf-8'))
+        return json.loads(_sent_path(name).read_text(encoding='utf-8'))
     except FileNotFoundError:
         return {}
     except Exception as e:
@@ -285,8 +285,8 @@ def _load_sent() -> dict:
         return {}
 
 
-def _save_sent(sent: dict):
-    p = _sent_path()
+def _save_sent(sent: dict, name: str = 'ma_stop_sent.json'):
+    p = _sent_path(name)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix('.tmp')
     tmp.write_text(json.dumps(sent, ensure_ascii=False), encoding='utf-8')
