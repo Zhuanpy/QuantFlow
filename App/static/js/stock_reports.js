@@ -114,6 +114,35 @@
           type: 'scatter', mode: 'lines', fill: 'toself', fillcolor: rgba(c, .1),
           line: { width: 0 }, hoverinfo: 'skip',
         });
+        // 区间上下沿：细实线，可悬停（色带本身不响应悬停）
+        [['上沿', r.fair_high], ['下沿', r.fair_low]].forEach(([k, y]) => traces.push({
+          x: [s, e], y: [y, y], type: 'scatter', mode: 'lines',
+          line: { color: rgba(c, .55), width: 1 },
+          hovertemplate: `${r.as_of_date} 报告<br>合理区间${k} ${num(y)}（${num(r.fair_low)} ~ ${num(r.fair_high)}）<extra></extra>`,
+        }));
+      }
+      // 安全边际价（买入价上限）：绿色点线，与日K查看器同色
+      if (r.buy_below != null) {
+        const mos = r.mos_required != null ? `（要求边际 ${Math.round(r.mos_required * 100)}%）` : '';
+        traces.push({
+          x: [s, e], y: [r.buy_below, r.buy_below], type: 'scatter', mode: 'lines',
+          line: { color: '#15803d', width: 2, dash: 'dot' },
+          hovertemplate: `${r.as_of_date} 报告<br>安全边际价 ${num(r.buy_below)}${mos}<extra></extra>`,
+        });
+      }
+      // 最新一份：右端标出数值 + 距现价，一眼看到现在离各价位多远
+      if (i === 0) {
+        const last = prices[prices.length - 1].close;
+        const d = y => (last ? `（${y >= last ? '+' : ''}${((y - last) / last * 100).toFixed(1)}%）` : '');
+        [['合理上沿', r.fair_high, rgba(c, .85)], ['中性价', r.fair_mid, c], ['合理下沿', r.fair_low, rgba(c, .85)],
+         ['安全边际价', r.buy_below, '#15803d']].forEach(([k, y, col]) => {
+          if (y == null) return;
+          annotations.push({
+            x: e, y, xanchor: 'left', yanchor: 'middle', showarrow: false,
+            text: `${k} ${num(y)}${d(y)}`, font: { size: 10, color: '#fff' },
+            bgcolor: col, borderpad: 2, opacity: .92,
+          });
+        });
       }
       if (r.fair_mid != null) {
         traces.push({
@@ -139,7 +168,7 @@
       }
     });
     Plotly.newPlot(el, traces, {
-      margin: { l: 50, r: 16, t: 34, b: 36 }, showlegend: false, hovermode: 'closest',
+      margin: { l: 50, r: 170, t: 34, b: 36 }, showlegend: false, hovermode: 'closest',
       xaxis: { type: 'date', gridcolor: '#f3f4f6', linecolor: '#e5e7eb' },
       yaxis: { title: { text: '元', font: { size: 11, color: '#6b7280' } },
                gridcolor: '#f3f4f6', zeroline: false },

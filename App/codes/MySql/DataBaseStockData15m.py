@@ -63,8 +63,13 @@ class StockData15m:
 
     @staticmethod
     def load_15m(stock_code: str) -> pd.DataFrame:
-        """加载股票15分钟数据"""
+        """加载股票15分钟数据（美股代码读 data/us/15m，由美股数据维护页生成，美东时间）"""
         try:
+            from App.utils.market import us_symbol
+            _us = us_symbol(stock_code)
+            if _us:
+                from App.services.us_15m_service import read_15m
+                return read_15m(_us)
             df = _read_local_15m(stock_code)
             if df.empty:
                 logger.warning(f"15m 本地文件不存在: {stock_code}")

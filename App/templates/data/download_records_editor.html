@@ -45,6 +45,7 @@
                         <input type="checkbox" id="selectAll" onchange="toggleSelectAll()">
                     </th>
                     <th>股票代码</th>
+                    <th>股票名称</th>
                     <th>状态</th>
                     <th>进度</th>
                     <th>结束日期</th>
@@ -56,7 +57,7 @@
             </thead>
             <tbody id="recordsBody">
                 <tr>
-                    <td colspan="9" class="loading-cell">加载中...</td>
+                    <td colspan="10" class="loading-cell">加载中...</td>
                 </tr>
             </tbody>
         </table>
@@ -597,14 +598,14 @@ function loadRecords(page) {
     if (search) url.searchParams.append('search', search);
     if (status) url.searchParams.append('status', status);
 
-    document.getElementById('recordsBody').innerHTML = '<tr><td colspan="9" class="loading-cell">加载中...</td></tr>';
+    document.getElementById('recordsBody').innerHTML = '<tr><td colspan="10" class="loading-cell">加载中...</td></tr>';
 
     fetch(url)
         .then(res => res.json())
         .then(data => {
             if (data.error) {
                 document.getElementById('recordsBody').innerHTML =
-                    `<tr><td colspan="9" class="loading-cell">加载失败: ${data.error}</td></tr>`;
+                    `<tr><td colspan="10" class="loading-cell">加载失败: ${data.error}</td></tr>`;
                 return;
             }
 
@@ -615,7 +616,7 @@ function loadRecords(page) {
         })
         .catch(err => {
             document.getElementById('recordsBody').innerHTML =
-                `<tr><td colspan="9" class="loading-cell">加载失败: ${err.message}</td></tr>`;
+                `<tr><td colspan="10" class="loading-cell">加载失败: ${err.message}</td></tr>`;
         });
 }
 
@@ -624,7 +625,7 @@ function updateTable(records) {
     const tbody = document.getElementById('recordsBody');
 
     if (records.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="9" class="loading-cell">暂无数据</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="10" class="loading-cell">暂无数据</td></tr>';
         return;
     }
 
@@ -634,6 +635,7 @@ function updateTable(records) {
                 <input type="checkbox" class="row-checkbox" value="${record.id}" onchange="toggleRowSelection(${record.id})">
             </td>
             <td><strong>${record.stock_code}</strong></td>
+            <td>${record.stock_name && record.stock_name !== '-' ? record.stock_name : '<span style="color:#9ca3af">-</span>'}</td>
             <td><span class="status-badge status-${record.download_status}">${getStatusText(record.download_status)}</span></td>
             <td>${record.download_progress ? record.download_progress.toFixed(1) + '%' : '0%'}</td>
             <td>${record.end_date || '-'}</td>

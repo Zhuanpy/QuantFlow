@@ -335,6 +335,7 @@ def _fit_direction(cycles: list, direction: int, value_getter, current_cycle: Op
     hist = [v for v in (value_getter(c) for c in recent) if v is not None]
     n = len(hist)
     out['n'] = n
+    out['hist'] = hist            # 预估目标用：取实际分位，不走正态
     if n < MIN_FIT:
         # 仍把 current 算上（如果有），方便筛选"无历史样本但当前周期已开始"的标的
         if current_cycle and current_cycle['direction'] == direction:
@@ -387,13 +388,6 @@ def _tf_direction(df15: pd.DataFrame, period: str, as_of_ts) -> int:
         return 0
 
 
-def _invnorm(p: float) -> float:
-    """标准正态分位（P/100 → z）。用标准库 NormalDist，避免引 scipy。"""
-    from statistics import NormalDist
-    p = min(0.999, max(0.001, float(p)))
-    return NormalDist().inv_cdf(p)
-
-
 def _add_trading_bars(start_ts, bars: int):
     """从某 15m 收盘时点按交易时段(跳午休/周末，不计节假日)顺推 N 根，返回 datetime。
     与 stock_live.html 的 addTradingBars 同口径。"""
@@ -433,16 +427,17 @@ def _compute_forecast(df, current_direction, current_cycle,
     p_len = MTF_P_LEN[base][confirm]
     fc.update(fc_confirm=confirm, fc_amp_p=p_amp, fc_len_p=p_len)
 
-    # 振幅投影：proj = mean + z(P)·std（fraction），目标价 = 起点×(1±proj)
+    from App.utils.empirical_quantile import quantile_at
+    # 振幅投影：proj = 历史样本的实际 P 分位（fraction），目标价 = 起点×(1±proj)
     start = current_cycle.get('start_price')
     if amp_stats.get('mean') is not None and amp_stats.get('std') is not None and start:
-        proj = max(0.0, amp_stats['mean'] + _invnorm(p_amp / 100) * amp_stats['std'])
+        proj = quantile_at(amp_stats['hist'], p_amp / 100)
         fc['fc_proj_amp_pct'] = round(proj * 100, 2)
         fc['fc_proj_target_price'] = round(start * (1 + proj if base > 0 else 1 - proj), 4)
 
-    # 长度投影：proj 根数 = mean + z(P)·std；结束时间 = 从最新根顺推剩余根数
+    # 长度投影：proj 根数 = 历史样本的实际 P 分位；结束时间 = 从最新根顺推剩余根数
     if len_stats.get('mean') is not None and len_stats.get('std') is not None:
-        proj_len = max(1, int(round(len_stats['mean'] + _invnorm(p_len / 100) * len_stats['std'])))
+        proj_len = max(1, int(round(quantile_at(len_stats['hist'], p_len / 100))))
         fc['fc_proj_len_bars'] = proj_len
         elapsed = current_cycle.get('cycle_length_max') or 0
         remaining = max(0, proj_len - int(elapsed))

@@ -1012,9 +1012,9 @@ function renderTable(stocks) {
                 <span style="color:#6b7280;font-size:.72rem;margin-left:.25rem;">${h.healthy_count}/${h.total_models}</span>`;
     };
 
-    // 交易中标签：个股链接指向盘中交易界面 /stock/live；其它标签仍看 15m 趋势
-    const isTrading = currentPoolType === 'trading';
-    const stockHref = (code) => isTrading ? `/stock/live?code=${code}` : `/stock/?code=${code}&period=15m`;
+    // 交易中 / 关注中标签：个股链接指向盘中交易界面 /stock/live；其它标签仍看 15m 趋势
+    const isTrading = ['trading', 'watching'].includes(currentPoolType);
+    const stockHref = (code) => isTrading ? `/stock/live?code=${code}&period=15m` : `/stock/?code=${code}&period=15m`;
     const stockTitle = isTrading ? '进入盘中交易界面' : '查看 15 分钟趋势';
 
     stocks.forEach(s => {

@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="tr-wrap">
+  <div class="qf-head">
+    <div class="qf-head-main">
+      <h1 class="qf-head-title">交易规则</h1>
+      <div class="qf-head-sub">买之前先过检查，卖出只看规则。没通过就不买。</div>
+    </div>
+  </div>
+
+  <!-- 买前检查 -->
+  <section class="tr-sec" id="check">
+    <h2>买前检查</h2>
+    <form id="ckForm" class="tr-form">
+      <label>股票<input id="ckCode" placeholder="代码或名称" autocomplete="off" required></label>
+      <label>止损价<input id="ckStop" type="number" step="0.01" min="0" placeholder="默认用最低均线"></label>
+      <label>计划股数<input id="ckQty" type="number" step="1" min="0" placeholder="先查能买多少"></label>
+      <button class="tr-btn" type="submit">检查</button>
+    </form>
+    <div id="ckOut" aria-live="polite"></div>
+    <details class="tr-set" id="setBox">
+      <summary>资金和参数 <span id="setBrief"></span></summary>
+      <form id="setForm" class="tr-form">
+        <label>账户总资金（元）<input name="capital" type="number" step="any" min="1" required></label>
+        <label>单笔最多亏（%）<input name="risk_pct" type="number" step="any" required></label>
+        <label>空间至少是止损的（倍）<input name="min_rr" type="number" step="any" required></label>
+        <label>最多高出 MA12（%）<input name="max_ext_pct" type="number" step="any" required></label>
+        <label>止损距离至少按（%）算<input name="min_risk_dist_pct" type="number" step="any" required></label>
+        <button class="tr-btn" type="submit">保存</button>
+      </form>
+      <p class="tr-dim">当天买的不能当天卖，隔夜可能跳空，所以止损再近，算股数时也至少按这个距离算。</p>
+    </details>
+    <div id="tickets"></div>
+  </section>
+
+  <!-- 规则 -->
+  <section class="tr-sec" id="rules">
+    <h2>我的规则和感悟</h2>
+    <div class="tr-cols" id="ruleCols"></div>
+    <form id="addForm" class="tr-form tr-add">
+      <label>写到<select id="addCat"><option value="insight">感悟</option><option value="buy">买入规则</option><option value="sell">卖出规则</option></select></label>
+      <label class="grow">内容<input id="addTitle" maxlength="200" placeholder="例如：开盘 15 分钟内不买" required></label>
+      <label class="grow">说明（可不填）<input id="addDetail" placeholder="为什么这么定、怎么执行"></label>
+      <button class="tr-btn" type="submit">添加</button>
+    </form>
+    <p class="tr-dim">标「自动」的由系统检查，改文字不会改变检查标准，卖出的几条一直生效；自己写的买入规则，买前检查时要逐条勾选；感悟只展示。</p>
+  </section>
+
+  <!-- 执行记录 -->
+  <section class="tr-sec" id="audit">
+    <div class="tr-row"><h2>执行记录</h2>
+      <div class="tr-seg" id="scopeSeg"><button data-v="all" class="on">全部历史</button><button data-v="since">规则生效后</button></div>
+      <label class="tr-only"><input type="checkbox" id="onlyBad" checked> 只看违规</label>
+    </div>
+    <div id="auSum" class="tr-dim">正在对照行情…</div>
+    <div class="tr-scroll"><table class="tr-table" id="auTable"></table></div>
+  </section>
+</div>
+
+<style>
+  .tr-wrap { max-width:1180px; margin:18px auto; padding:0 16px; color:#1f2937; }
+  .tr-sec { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .tr-sec h2 { font-size:1.1rem; margin:0 0 12px; }
+  .tr-form { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+  .tr-form label { display:flex; flex-direction:column; gap:4px; font-size:.8rem; color:#4b5563; }
+  .tr-form label.grow { flex:1 1 220px; }
+  .tr-form input, .tr-form select { padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font:inherit; font-size:.9rem; min-width:130px; background:#fff; color:#1f2937; }
+  .tr-btn { padding:8px 16px; border:1px solid #059669; background:#059669; color:#fff; border-radius:7px; font:inherit; font-size:.9rem; cursor:pointer; }
+  .tr-btn:disabled { background:#e5e7eb; border-color:#e5e7eb; color:#6b7280; cursor:not-allowed; }
+  .tr-link { border:0; background:none; padding:0; color:#2563eb; font:inherit; font-size:.78rem; cursor:pointer; }
+  .tr-dim { color:#6b7280; font-size:.82rem; }
+  .tr-verdict { margin:14px 0 6px; font-size:1.05rem; font-weight:700; }
+  .tr-verdict.no { color:#b91c1c; } .tr-verdict.yes { color:#047857; }
+  .tr-list { list-style:none; margin:0 0 12px; padding:0; }
+  .tr-list li { display:flex; gap:10px; padding:8px 0; border-top:1px solid #f1f5f9; font-size:.9rem; align-items:baseline; }
+  .tr-list .st { flex:0 0 4em; font-weight:600; } .st.no { color:#b91c1c; } .st.yes { color:#047857; }
+  .tr-list b { font-weight:600; } .tr-list .m { color:#4b5563; }
+  .tr-set { margin-top:14px; border-top:1px solid #f1f5f9; padding-top:10px; }
+  .tr-set summary { cursor:pointer; font-size:.88rem; margin-bottom:10px; }
+  .tr-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:22px; margin-bottom:16px; }
+  .tr-cols h3 { font-size:.95rem; margin:0 0 6px; }
+  .tr-rule { padding:9px 0; border-top:1px solid #f1f5f9; font-size:.9rem; }
+  .tr-rule.off .t { color:#9ca3af; text-decoration:line-through; }
+  .tr-rule .t { font-weight:600; overflow-wrap:anywhere; } .tr-rule .d { color:#4b5563; font-size:.82rem; overflow-wrap:anywhere; }
+  .tr-rule .a { display:flex; gap:12px; margin-top:3px; }
+  .tr-tag { font-size:.72rem; color:#047857; border:1px solid #a7f3d0; border-radius:4px; padding:0 5px; font-weight:400; }
+  .tr-row { display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-bottom:10px; } .tr-row h2 { margin:0; }
+  .tr-seg { display:inline-flex; border:1px solid #cbd5e1; border-radius:7px; overflow:hidden; }
+  .tr-seg button { border:0; background:#fff; padding:5px 12px; font:inherit; font-size:.82rem; cursor:pointer; color:#4b5563; }
+  .tr-seg button.on { background:#059669; color:#fff; }
+  .tr-only { font-size:.82rem; color:#4b5563; }
+  .tr-scroll { overflow-x:auto; }
+  .tr-table { width:100%; border-collapse:collapse; font-size:.84rem; font-variant-numeric:tabular-nums; margin-top:10px; }
+  .tr-table th, .tr-table td { padding:7px 10px; border-bottom:1px solid #f1f5f9; text-align:left; white-space:nowrap; }
+  .tr-table th { color:#6b7280; font-weight:600; } .tr-table .r { text-align:right; }
+  .tr-table td.w { white-space:normal; min-width:230px; }
+  .up { color:#dc2626; } .dn { color:#16a34a; } .v { color:#b91c1c; }
+</style>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const money = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('zh-CN');
+  const cls = v => v > 0 ? 'up' : v < 0 ? 'dn' : '';
+  async function api(path, method, body) {
+    let j;
+    try {
+      const r = await fetch('/api/trade/rules' + path, { method: method || 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+      j = await r.json();
+    } catch (e) { j = { success: false, message: '请求失败：' + e.message }; }
+    return j;
+  }
+
+  // ---------- 规则 ----------
+  let RULES = [], editing = null;
+  function renderRules() {
+    const cats = [['buy', '买入（全部满足才买）'], ['sell', '卖出（满足任一条就卖）'], ['insight', '感悟']];
+    $('ruleCols').innerHTML = cats.map(([k, name]) => `<div><h3>${name}</h3>` + (RULES.filter(r => r.category === k).map(r => editing === r.id
+      ? `<form class="tr-rule tr-form" data-edit="${r.id}"><label class="grow">内容<input name="title" maxlength="200" value="${esc(r.title)}" required></label>
+           <label class="grow">说明<input name="detail" value="${esc(r.detail)}"></label>
+           <button class="tr-btn" type="submit">保存</button><button class="tr-link" type="button" data-act="cancel">取消</button></form>`
+      : `<div class="tr-rule ${r.enabled ? '' : 'off'}" data-id="${r.id}"><div class="t">${esc(r.title)} ${r.check_key ? '<span class="tr-tag">自动</span>' : ''}</div>
+           ${r.detail ? `<div class="d">${esc(r.detail)}</div>` : ''}${r.source ? `<div class="d">来自：${esc(r.source)}</div>` : ''}
+           <div class="a"><button class="tr-link" data-act="edit">编辑</button>${r.check_key && r.category === 'sell' ? '' : `<button class="tr-link" data-act="toggle">${r.enabled ? '停用' : '启用'}</button>`}
+           ${r.check_key ? '' : '<button class="tr-link" data-act="del">删除</button>'}</div></div>`).join('') || '<div class="tr-dim">还没有</div>') + '</div>').join('');
+  }
+  function renderSettings(s) {
+    [...$('setForm').elements].forEach(e => { if (e.name) e.value = s[e.name] ?? ''; });
+    $('setBrief').textContent = s.capital ? `总资金 ${Number(s.capital).toLocaleString('zh-CN')} 元，单笔最多亏 ${Math.round(s.capital * s.risk_pct / 100).toLocaleString('zh-CN')} 元` : '还没填总资金，算不出能买多少股';
+    if (!s.capital) $('setBox').open = true;
+  }
+  function renderTickets(ts) {
+    $('tickets').innerHTML = ts.length ? `<div class="tr-scroll"><table class="tr-table"><tr><th>锁定的计划</th><th>时间</th><th class="r">当时价</th><th class="r">止损价</th><th class="r">目标价</th><th class="r">股数</th><th>有效期</th></tr>`
+      + ts.map(t => `<tr><td>${esc(t.stock_name)} ${esc(t.stock_code)}</td><td>${t.created_at}</td><td class="r">${t.price.toFixed(2)}</td><td class="r">${t.stop_price.toFixed(2)}</td><td class="r">${t.target_price.toFixed(2)}</td><td class="r">${t.quantity}</td><td>${t.valid ? '3 天内可买' : '已过期，要买需重新检查'}</td></tr>`).join('') + '</table></div>' : '';
+  }
+  async function loadRules() {
+    const j = await api('');
+    if (!j.success) { $('ruleCols').textContent = j.message; return; }
+    RULES = j.data.rules; renderRules(); renderSettings(j.data.settings); renderTickets(j.data.tickets);
+  }
+  $('ruleCols').addEventListener('click', async e => {
+    const act = e.target.dataset.act; if (!act) return;
+    if (act === 'cancel') { editing = null; return renderRules(); }
+    const id = +e.target.closest('[data-id]').dataset.id, r = RULES.find(x => x.id === id);
+    if (act === 'edit') { editing = id; return renderRules(); }
+    if (act === 'del' && !confirm(`删除「${r.title}」？`)) return;
+    const j = act === 'del' ? await api('/' + id, 'DELETE') : await api('/' + id, 'PATCH', { enabled: !r.enabled });
+    if (!j.success) alert(j.message);
+    loadRules();
+  });
+  $('ruleCols').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target, j = await api('/' + f.dataset.edit, 'PATCH', { title: f.elements.title.value, detail: f.elements.detail.value });
+    if (!j.success) return alert(j.message);
+    editing = null; loadRules();
+  });
+  $('addForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const j = await api('', 'POST', { category: $('addCat').value, title: $('addTitle').value, detail: $('addDetail').value });
+    if (!j.success) return alert(j.message);
+    $('addTitle').value = $('addDetail').value = ''; loadRules();
+  });
+  $('setForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const b = {}; [...e.target.elements].forEach(x => { if (x.name) b[x.name] = x.value; });
+    const j = await api('/settings', 'PATCH', b);
+    if (!j.success) return alert(j.message);
+    renderSettings(j.data); if ($('ckCode').value) runCheck();
+  });
+
+  // ---------- 买前检查 ----------
+  let confirmed = new Set(), seq = 0, checked = null;
+  const input = () => ({ code: $('ckCode').value.trim(), stop: $('ckStop').value, quantity: $('ckQty').value, confirmed: [...confirmed] });
+  async function runCheck() {
+    const my = ++seq, inp = input();
+    if (!inp.code) return;
+    $('ckOut').innerHTML = '<p class="tr-dim">检查中…</p>';
+    const j = await api('/check', 'POST', inp);
+    if (my !== seq) return;
+    if (!j.success) { $('ckOut').innerHTML = `<p class="tr-verdict no">${esc(j.message)}</p>`; return; }
+    const d = j.data, bad = d.items.filter(i => !i.ok).length; checked = inp;
+    $('ckOut').innerHTML = `<p class="tr-verdict ${d.passed ? 'yes' : 'no'}">${d.passed ? '全部通过，可以锁定计划' : bad ? `不能买：${bad} 条没通过` : '还缺目标价或股数'}</p>
+      <p class="tr-dim">${esc(d.name)} ${esc(d.code)}，现价 ${d.price.toFixed(2)}（${d.data_end}），止损价 ${d.stop ? d.stop.toFixed(2) : '无'}，目标价 ${d.target ? d.target.toFixed(2) : '无'}${d.max_quantity ? `，最多买 ${d.max_quantity} 股` : ''}　<a href="/stock/live?code=${encodeURIComponent(d.code)}&period=15m">打开盘中页</a></p>
+      <ul class="tr-list">` + d.items.map(i => `<li><span class="st ${i.ok ? 'yes' : 'no'}">${i.ok ? '通过' : '不通过'}</span><span><b>${esc(i.title)}</b>　` + (i.auto ? `<span class="m">${esc(i.message)}</span>`
+        : `<label class="m"><input type="checkbox" data-rule="${i.rule_id}" ${i.ok ? 'checked' : ''}> 我确认做到了</label>`) + '</span></li>').join('') + `</ul>
+      <button class="tr-btn" id="lockBtn" ${d.passed ? '' : 'disabled'}>锁定计划</button> <span class="tr-dim">锁定后止损价、目标价、股数不能改，3 天内买入有效</span>`;
+  }
+  $('ckForm').addEventListener('submit', e => { e.preventDefault(); runCheck(); });
+  $('ckCode').addEventListener('input', () => { confirmed = new Set(); $('ckStop').value = $('ckQty').value = ''; });
+  $('ckForm').addEventListener('input', () => { seq++; $('ckOut').innerHTML = ''; });   // 改了输入，旧结果作废
+  $('ckOut').addEventListener('change', e => {
+    const id = +e.target.dataset.rule; if (!id) return;
+    e.target.checked ? confirmed.add(id) : confirmed.delete(id); runCheck();
+  });
+  $('ckOut').addEventListener('click', async e => {
+    if (e.target.id !== 'lockBtn') return;
+    e.target.disabled = true;
+    const j = await api('/lock', 'POST', checked);
+    if (!j.success) { alert(j.message); return runCheck(); }
+    $('ckOut').innerHTML = `<p class="tr-verdict yes">已锁定：${esc(j.data.stock_name)} 最多买 ${j.data.quantity} 股，跌到 ${j.data.stop_price.toFixed(2)} 止损，涨到 ${j.data.target_price.toFixed(2)} 止盈</p>`;
+    loadRules();
+  });
+
+  // ---------- 执行记录 ----------
+  let AUDIT = null, scope = 'all';
+  function renderAudit() {
+    const s = AUDIT.summary;
+    if (!s.total) { $('auSum').textContent = `${AUDIT.start_date} 规则生效后还没有买入。`; $('auTable').innerHTML = ''; return; }
+    $('auSum').innerHTML = `可对照的买入 ${s.judged} 笔：守规则 <b>${s.good}</b> 笔，盈亏 <b class="${cls(s.good_pnl)}">${money(s.good_pnl)}</b> 元；违规 <b>${s.bad}</b> 笔，盈亏 <b class="${cls(s.bad_pnl)}">${money(s.bad_pnl)}</b> 元。`
+      + (s.total > s.judged ? `另有 ${s.total - s.judged} 笔缺行情，不评判。` : '') + '未计手续费，未卖出的按最新价算。'
+      + (s.kinds.length ? '<br>' + s.kinds.map(k => `${esc(k.name)} ${k.count} 笔${k.extra ? `，比按规则卖${k.extra < 0 ? '多亏' : '多赚'} ${Math.abs(Math.round(k.extra)).toLocaleString('zh-CN')} 元` : ''}`).join('；') + '。同一笔可能违反多条。' : '');
+    const rows = AUDIT.rows.filter(r => !$('onlyBad').checked || r.violations.length);
+    $('auTable').innerHTML = '<tr><th>股票</th><th>买入</th><th class="r">买价</th><th class="r">股数</th><th>卖出</th><th class="r">卖价</th><th class="r">盈亏</th><th>对照结果</th></tr>'
+      + rows.map(r => `<tr><td><a href="/stock/live?code=${encodeURIComponent(r.code)}&period=15m">${esc(r.name)}</a></td><td>${r.time}</td><td class="r">${r.price.toFixed(2)}</td><td class="r">${r.quantity}</td>
+        <td>${r.left ? (r.sell_time ? `部分卖出，剩 ${r.left} 股` : '持有中') : r.sell_time}</td><td class="r">${r.sell_price ? r.sell_price.toFixed(2) : ''}</td><td class="r ${cls(r.pnl)}">${money(r.pnl)}</td>
+        <td class="w">${r.violations.length ? `<span class="v">${r.violations.map(esc).join('、')}</span>` : r.checkable ? '守规则' : '<span class="tr-dim">缺行情，不评判</span>'}${r.due ? `<br><span class="tr-dim">${esc(r.due.why)}应在 ${r.due.time.slice(5)} 按 ${r.due.price.toFixed(2)} 左右卖</span>` : ''}</td></tr>`).join('');
+  }
+  async function loadAudit() {
+    const want = scope;
+    $('auSum').textContent = '正在对照行情…'; $('auTable').innerHTML = '';
+    const j = await api('/audit?scope=' + want);
+    if (want !== scope) return;
+    if (!j.success) { $('auSum').textContent = j.message; return; }
+    AUDIT = j.data; renderAudit();
+  }
+  $('scopeSeg').addEventListener('click', e => {
+    if (!e.target.dataset.v || e.target.dataset.v === scope) return;
+    scope = e.target.dataset.v; [...$('scopeSeg').children].forEach(b => b.classList.toggle('on', b === e.target)); loadAudit();
+  });
+  $('onlyBad').addEventListener('change', () => AUDIT && renderAudit());
+
+  const q = new URLSearchParams(location.search).get('code');
+  loadRules().then(() => { if (q) { $('ckCode').value = q; runCheck(); } loadAudit(); });
+})();
+</script>
+{% endblock %}

@@ -102,11 +102,37 @@ def _valid_page_code(raw: str) -> str:
     return s if _PAGE_CODE_RE.match(s) else ''
 
 
+def _us_symbol_of(raw: str):
+    """美股代码 → symbol（规则见 App.utils.market.us_symbol）；不是美股返回 None。"""
+    from App.utils.market import us_symbol
+    return us_symbol(raw)
+
+
+def _us_notice(raw: str, page_label: str):
+    """输入的是美股代码 → 渲染「此页暂不支持美股」提示页（3 秒后跳美股档案页）。
+    这些页面的数据、交易时段、日历目前都是 A 股口径（美股接入是二期）。不是美股返回 None。"""
+    sym = _us_symbol_of(raw)
+    if not sym:
+        return None
+    info = None
+    try:
+        from App.models.data.UsStock import UsStock
+        UsStock.ensure_table()
+        row = UsStock.query.filter_by(symbol=sym).first()
+        info = row.to_dict() if row else None
+    except Exception:
+        db.session.rollback()
+    return render_template('data/us_not_supported.html', symbol=sym, info=info, page_label=page_label)
+
+
 @stock_detail_bp.route('/')
 @stock_detail_bp.route('/<code>')
 def stock_detail_page(code: str = None):
     if not code:
         code = (request.args.get('code') or '').strip()
+    notice = _us_notice(code, '收盘后')
+    if notice:
+        return notice
     code = _resolve_stock_code(code)
     return render_template('data/stock_view.html', stock_code=code,
                            view_mode='after_close', period=_read_period_arg())
@@ -114,15 +140,25 @@ def stock_detail_page(code: str = None):
 
 @stock_detail_bp.route('/live')
 def stock_live_page():
-    code = _resolve_stock_code((request.args.get('code') or '').strip())
-    return render_template('data/stock_live.html', stock_code=code,
+    raw = (request.args.get('code') or '').strip()
+    us = _us_symbol_of(raw)
+    if us:
+        # 美股：读 data/us/15m（美股数据维护页生成），全部美东时间；没有盘中实时拼接
+        return render_template('data/stock_live.html', stock_code=us, market='US',
+                               period=_read_period_arg())
+    code = _resolve_stock_code(raw)
+    return render_template('data/stock_live.html', stock_code=code, market='CN',
                            period=_read_period_arg())
 
 
 @stock_detail_bp.route('/reports')
 def stock_reports_page():
     """「📑 分析报告」视角：该股全部估值报告（Claude 分析后入库，见 scripts/Others/save_stock_report.py）。"""
-    code = _resolve_stock_code((request.args.get('code') or '').strip())
+    raw = (request.args.get('code') or '').strip()
+    notice = _us_notice(raw, '分析报告')
+    if notice:
+        return notice
+    code = _resolve_stock_code(raw)
     name = None
     if code:
         try:
@@ -137,7 +173,11 @@ def stock_reports_page():
 
 @stock_detail_bp.route('/replay')
 def stock_replay_page():
-    code = _resolve_stock_code((request.args.get('code') or '').strip())
+    raw = (request.args.get('code') or '').strip()
+    notice = _us_notice(raw, '历史回放')
+    if notice:
+        return notice
+    code = _resolve_stock_code(raw)
     return render_template('data/stock_view.html', stock_code=code,
                            view_mode='replay', period=_read_period_arg())
 
@@ -220,12 +260,15 @@ def _query_trade_info(code: str, latest_close):
     info = {
         'holding': False,
         'quantity': 0,
-        'avg_cost': None,
+        'avg_cost': None,             # 剩余批次的买入均价（FIFO，不含费）
+        'diluted_cost': None,         # 摊薄成本价（含费，与券商账户一致）
+        'total_cost': None,           # 摊薄总成本；浮盈 = 市值 − total_cost
         'unrealized_pnl': None,
         'unrealized_return_rate': None,
         'trade_mode': None,           # 'simulate' / 'real' / None
         'active_plan': None,          # 最近一条 active/pending 的 TradePlan 概要
         'status_label': '未持仓',
+        'buy_target': None,           # 空仓时的买入目标价（MANUAL plan.target_price）
         'status_color': 'dim',        # dim / green / blue / orange
     }
     try:
@@ -240,6 +283,7 @@ def _query_trade_info(code: str, latest_close):
     pos = Position.query.filter_by(stock_code=code).first()
     qty = int(pos.total_quantity) if pos and pos.total_quantity else 0
     avg_cost = float(pos.avg_cost) if pos and pos.avg_cost else None
+    diluted = None
     holding_mode = None        # 当前持仓的交易模式（来自未平仓 buy 批次）
 
     # 2) Position 为空 → 按 FIFO 走 TradeRecord 算"当前未平仓批次"
@@ -276,12 +320,14 @@ def _query_trade_info(code: str, latest_close):
         if qty > 0:
             cost_sum = sum(l[0] * l[1] for l in lots)
             avg_cost = round(cost_sum / qty, 4)
+            from App.services.holding_cost import diluted_position
+            diluted = diluted_position(recs)
             # 当前持仓的 mode：用最新未平仓 lot（用户最近一次买入的模式）
             holding_mode = lots[-1][2]
 
     # 3) 取最近一个 TradePlan 拿状态/计划价
     plan = (TradePlan.query
-            .filter_by(stock_code=code)
+            .filter(TradePlan.stock_code == code, ~TradePlan.plan_id.like('MANUAL-%'))
             .order_by(TradePlan.id.desc())
             .first())
 
@@ -307,6 +353,10 @@ def _query_trade_info(code: str, latest_close):
     buy_amount = (avg_cost * qty) if (avg_cost and qty > 0) else 0.0
     buy_fee = _estimate_trade_fee(buy_amount, 'buy')
     info['buy_fee'] = buy_fee
+    if qty > 0 and avg_cost:
+        # 只有 Position 表、没有逐笔成交时退回「均价 + 估算买入费」
+        info['total_cost'] = diluted['total_cost'] if diluted else round(buy_amount + buy_fee, 2)
+        info['diluted_cost'] = round(info['total_cost'] / qty, 4)
 
     if plan:
         info['active_plan'] = {
@@ -335,22 +385,23 @@ def _query_trade_info(code: str, latest_close):
             info['active_plan']['stop_loss_price'] = float(manual.stop_loss_price)
         if manual.take_profit_price is not None:
             info['active_plan']['take_profit_price'] = float(manual.take_profit_price)
+        # 空仓时的「买入目标价」（MANUAL plan 的 target_price）
+        info['buy_target'] = float(manual.target_price) if manual.target_price is not None else None
 
-    # 4) 浮盈/浮亏（持仓 + 有均价 + 有最新价时）：买入费计入成本
-    #    浮盈 = 市值 − (买入金额 + 买入费)；收益率 = 浮盈 / (买入金额 + 买入费)
+    # 4) 浮盈/浮亏（持仓 + 有均价 + 有最新价时）：摊薄成本口径，与券商账户一致
+    #    浮盈 = 市值 − 摊薄总成本；收益率 = 浮盈 / 摊薄总成本（成本已收回到 ≤0 时无意义，留空）
     if qty > 0 and avg_cost and latest_close:
-        cost_with_fee = avg_cost * qty + buy_fee
-        pnl = float(latest_close) * qty - cost_with_fee
-        rate = pnl / cost_with_fee if cost_with_fee else 0.0
+        pnl = float(latest_close) * qty - info['total_cost']
         info['unrealized_pnl'] = round(pnl, 2)
-        info['unrealized_return_rate'] = round(rate, 4)
+        if info['total_cost'] > 0:
+            info['unrealized_return_rate'] = round(pnl / info['total_cost'], 4)
 
     # 5) status_label & color：综合持仓 / plan.status
     if qty > 0:
         info['holding'] = True
         info['status_label'] = '持仓中'
         info['status_color'] = 'green'
-    elif plan and plan.status in ('planning', 'pending'):
+    elif (plan and plan.status in ('planning', 'pending')) or info.get('buy_target') is not None:
         info['status_label'] = '计划中'
         info['status_color'] = 'blue'
     elif plan and plan.status == 'completed':
@@ -456,6 +507,9 @@ def _resolve_stock_name(code, info):
 @stock_detail_bp.route('/api/<code>/overview', methods=['GET'])
 def api_overview(code):
     """股票基础信息 + 最新价 + 基金持仓数 + 所属板块 + 市值"""
+    us = _us_symbol_of(code)
+    if us:
+        return jsonify({'success': True, 'data': _us_overview(us)})
     # 用 find_stock 而不是 first()：处理同代码歧义（例如 000001 = 平安银行 vs 上证指数）
     info = StockInfo.find_stock(code)
     classification = StockClassification.query.filter_by(code=code).first()
@@ -486,6 +540,59 @@ def api_overview(code):
             'cap_source': cap_source,
             'trade_info': trade_info,
         }
+    })
+
+
+def _us_overview(sym: str) -> dict:
+    """美股的 overview：名称取维护清单 us_stock，最新价取 15m 末根（美东）。"""
+    name, kind = sym, None
+    try:
+        from App.models.data.UsStock import UsStock
+        UsStock.ensure_table()
+        row = UsStock.query.filter_by(symbol=sym).first()
+        if row:
+            name, kind = (row.name or sym), row.kind
+    except Exception:
+        db.session.rollback()
+    df = StockData15m.load_15m(sym)
+    last = df.iloc[-1] if len(df) else None
+    latest_close = float(last['close']) if last is not None else None
+    return {
+        'code': sym, 'name': name, 'market': 'US', 'kind': kind,
+        'classification': '美股' + ('指数' if kind == 'index' else ''),
+        'es_code': None, 'market_code': 'US.' + sym,
+        'latest_close': latest_close,
+        'latest_date': pd.Timestamp(last['date']).date().isoformat() if last is not None else None,
+        'fund_holdings_count': None, 'fund_holdings_ratio': None,
+        'boards': [], 'total_cap': None, 'circ_cap': None, 'cap_source': None,
+        'trade_info': _query_trade_info(sym, latest_close),
+    }
+
+
+@stock_detail_bp.route('/api/<code>/us_quote', methods=['GET'])
+def api_us_quote(code):
+    """美股报价栏：由本地 1m 聚合的日K算（与日K查看器 quote 接口同字段，没有的留空）。美东日期。"""
+    sym = _us_symbol_of(code)
+    if not sym:
+        return jsonify({'error': '不是美股代码'})
+    from App.services.us_profile_service import load_daily
+    d = load_daily(sym)
+    if d.empty:
+        return jsonify({'error': '本地没有该股 1m 数据（到「美股数据维护」页更新）'})
+    last = d.iloc[-1]
+    prev_close = float(d.iloc[-2]['close']) if len(d) > 1 else None
+    y = d[pd.to_datetime(d['day']) > pd.Timestamp(last['day']) - pd.Timedelta(days=365)]
+    c = float(last['close'])
+    return jsonify({
+        'date': last['day'].isoformat(), 'open': float(last['open']), 'high': float(last['high']),
+        'low': float(last['low']), 'close': c, 'prev_close': prev_close,
+        'change': (c - prev_close) if prev_close else None,
+        'change_pct': (c / prev_close - 1) * 100 if prev_close else None,
+        'amplitude': (float(last['high']) - float(last['low'])) / prev_close * 100 if prev_close else None,
+        'volume': float(last['volume']), 'money': None, 'avg_price': None,
+        'vol_ratio': None, 'turnover': None, 'limit_up': None, 'limit_down': None,
+        'high_52w': float(y['high'].max()), 'low_52w': float(y['low'].min()),
+        'fund': None, 'market': 'US',
     })
 
 
@@ -592,7 +699,72 @@ def _append_live_15m(historical_df: pd.DataFrame, code: str, day_ts: pd.Timestam
     live_recomputed = live_recomputed[pre_today.columns]
 
     merged = pd.concat([pre_today, live_recomputed], ignore_index=True)
+    # 上面用 pd.NA 补列会把数值列变成 object；其中 StartPrice 又会被末段修补转回 float，
+    # 之后 s_StartEndIndex 把 object 的 EndPrice 写进它就抛 "Invalid value for dtype 'float64'"。
+    # 历史里是数值的列，拼完统一还原成数值。
+    for c in pre_today.select_dtypes('number').columns:
+        if merged[c].dtype == object:
+            merged[c] = pd.to_numeric(merged[c], errors='coerce')
+    try:
+        merged = _stitch_live_flip_segment(merged)
+    except Exception:
+        logger.exception(f'{code} live 末段起点修补失败，保留原拼接结果')
     return merged, len(live_recomputed)
+
+
+def _stitch_live_flip_segment(df: pd.DataFrame) -> pd.DataFrame:
+    """修补 live 拼接后的「最后一段」，让它与收盘后口径一致。
+
+    问题：warmup 重算发现翻转、且翻转起点落在**今天之前**（如 12-11 13:15 起涨）时，
+    上面只改了今天的行；历史里 13:15~15:00 那几根仍是旧段标签 → 段在今天第一根处断开，
+    当前趋势的起点被截成当天 09:45。live 行又不带 StartPrice，起点价只能走兜底，
+    存下来的预估（seg_start_at / seg_start_price / 目标价）整条都是错的。
+
+    规则：
+      - 最后一段 = 末根 SignalStartIndex 起到末尾的全部 bar，统一改成末根的标签；
+      - 该段 StartPrice 缺失或是改标出来的新段时，按离线口径补：
+        StartPrice = 前一段（反向段）的极值（上涨段取前段最低、下跌段取前段最高），
+        与 StatisticsMacd.s_StartEndIndex 的 EndPrice.shift(1) 同义。
+    同向延续的情形（历史行本就同标签、StartPrice 齐全）不做任何改动。
+    """
+    if df.empty or 'SignalStartIndex' not in df.columns:
+        return df
+    key = pd.to_datetime(df['SignalStartIndex'], errors='coerce')
+    ns = key.iloc[-1]
+    if pd.isna(ns):
+        return df
+    dates = pd.to_datetime(df['date'], errors='coerce')
+    in_tail = dates >= ns
+    relabel = in_tail & (key != ns)
+    last = df.iloc[-1]
+    if relabel.any():
+        df.loc[relabel, 'SignalStartIndex'] = last['SignalStartIndex']
+        for c in ('Signal', 'SignalId'):
+            if c in df.columns:
+                df.loc[relabel, c] = last[c]
+
+    if 'StartPrice' not in df.columns:
+        return df
+    sp_now = pd.to_numeric(df.loc[in_tail, 'StartPrice'], errors='coerce').dropna()
+    if len(sp_now) and not relabel.any():
+        return df                                   # 同向延续：离线起点价齐全，不动
+    before = df[dates < ns]
+    if before.empty:
+        return df
+    bkey = key[dates < ns]
+    prev_seg = before[bkey == bkey.iloc[-1]]        # 紧挨着的前一段（反向段）
+    up = pd.to_numeric(pd.Series([last.get('Signal')]), errors='coerce').iloc[0] > 0
+    col = 'low' if up else 'high'
+    vals = pd.to_numeric(prev_seg[col], errors='coerce')
+    if vals.dropna().empty:
+        return df
+    i_ext = vals.idxmin() if up else vals.idxmax()
+    df['StartPrice'] = pd.to_numeric(df['StartPrice'], errors='coerce')
+    df.loc[in_tail, 'StartPrice'] = float(vals.loc[i_ext])
+    if 'StartPriceIndex' in df.columns:
+        df['StartPriceIndex'] = df['StartPriceIndex'].astype(object)
+        df.loc[in_tail, 'StartPriceIndex'] = df.loc[i_ext, 'date']
+    return df
 
 
 def _signal_name(direction, signal_start_ts):
@@ -707,7 +879,7 @@ def api_15m(code):
 
     # live 模式：拼接当日 1m → 15m，重算尾部信号（始终先在 15m 上做 live merge）
     live_bars = 0
-    if mode == 'live' and as_of_ts is None:
+    if mode == 'live' and as_of_ts is None and not _us_symbol_of(code):   # 美股无盘中实时源
         today = pd.Timestamp.now().normalize()
         df, live_bars = _append_live_15m(df, code, today)
 
@@ -996,7 +1168,9 @@ def api_1m_refresh(code):
 def api_set_sl_tp(code):
     """保存某股票的止损/止盈到独立的 MANUAL-<code> TradePlan。
 
-    body(JSON): {stop_loss_price, take_profit_price}  —— 任一可为空/null
+    body(JSON): {stop_loss_price, take_profit_price, buy_target} —— 只改 body 里出现的键，
+    值为空/null 即清空。buy_target = 空仓时的买入目标价（存 target_price）；
+    持仓才有止损/止盈。
     用 MANUAL-<code> 作 plan_id，独立于成交导入推断的 INFER-<code>（后者每次导入会被
     wipe 重建），所以手动设的止损止盈不会丢。entry_price 取当前持仓成本/最新价（非空约束）。
     """
@@ -1015,8 +1189,6 @@ def api_set_sl_tp(code):
         except (TypeError, ValueError):
             return None
 
-    sl = _f(body.get('stop_loss_price'))
-    tp = _f(body.get('take_profit_price'))
 
     # entry_price 非空：优先持仓成本，否则最新日线收盘，再否则 0
     latest_daily = (StockDaily.query
@@ -1035,13 +1207,18 @@ def api_set_sl_tp(code):
         plan = TradePlan(
             plan_id=plan_id, stock_code=code, stock_name=name,
             trade_mode=TradePlan.MODE_REAL, direction=TradePlan.DIRECTION_LONG,
-            status=TradePlan.STATUS_ACTIVE, entry_price=entry,
+            status=TradePlan.STATUS_ACTIVE if trade_info.get('holding') else TradePlan.STATUS_PLANNING,
+            entry_price=entry,
         )
         db.session.add(plan)
     plan.stock_name = name
     plan.entry_price = entry
-    plan.stop_loss_price = sl
-    plan.take_profit_price = tp
+    if 'stop_loss_price' in body:
+        plan.stop_loss_price = _f(body.get('stop_loss_price'))
+    if 'take_profit_price' in body:
+        plan.take_profit_price = _f(body.get('take_profit_price'))
+    if 'buy_target' in body:
+        plan.target_price = _f(body.get('buy_target'))
     try:
         db.session.commit()
     except Exception as e:
@@ -1052,8 +1229,9 @@ def api_set_sl_tp(code):
     return jsonify({'success': True, 'data': {
         'plan_id': plan_id,
         'entry_price': float(entry) if entry is not None else None,
-        'stop_loss_price': sl,
-        'take_profit_price': tp,
+        'stop_loss_price': float(plan.stop_loss_price) if plan.stop_loss_price is not None else None,
+        'take_profit_price': float(plan.take_profit_price) if plan.take_profit_price is not None else None,
+        'buy_target': float(plan.target_price) if plan.target_price is not None else None,
     }})
 
 
@@ -1069,8 +1247,11 @@ def api_forecast_create(code):
     body = request.get_json(silent=True) or {}
     body['stock_code'] = code
     if not body.get('stock_name'):
-        info = StockInfo.find_stock(code)
-        body['stock_name'] = info.name if info else code
+        if _us_symbol_of(code):
+            body['stock_name'] = _us_overview(_us_symbol_of(code))['name']
+        else:
+            info = StockInfo.find_stock(code)
+            body['stock_name'] = info.name if info else code
     try:
         return jsonify({'success': True, 'data': create(body)})
     except ValueError as e:
@@ -1262,6 +1443,20 @@ def api_forecast_delete(fc_id):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+@stock_detail_bp.route('/api/<code>/ma_stop', methods=['GET'])
+def api_ma_stop(code):
+    """均线止损状态 + 历史触发点（固定 15m 口径，规则见 ma_stop_signal）。"""
+    from App.services.ma_stop_signal import evaluate, to_json
+    try:
+        r = evaluate(code)
+    except Exception as e:
+        logger.exception(f'{code} 止损状态计算失败')
+        return jsonify({'success': False, 'message': str(e)}), 500
+    if not r.get('ok'):
+        return jsonify({'success': False, 'message': r.get('message')})
+    return jsonify({'success': True, 'data': to_json(r)})
+
+
 @stock_detail_bp.route('/api/<code>/trades', methods=['GET'])
 def api_trades(code):
     """该股票的历史买入/卖出成交记录，用于在 15m K 线上标注。
@@ -1375,7 +1570,7 @@ def api_15m_rows(code):
         return jsonify({'success': False, 'message': f'未找到 {code} 的 15m 数据'}), 404
     df['date'] = pd.to_datetime(df['date'])
 
-    if mode == 'live' and as_of_ts is None:
+    if mode == 'live' and as_of_ts is None and not _us_symbol_of(code):
         today = pd.Timestamp.now().normalize()
         df, _ = _append_live_15m(df, code, today)
 
@@ -1480,7 +1675,7 @@ def api_cycles(code):
 
     # live 模式：先在 15m 层做 live merge（拼上今天的 1m），再走后面的 period 处理
     live_merged = False
-    if mode == 'live' and as_of_ts is None:
+    if mode == 'live' and as_of_ts is None and not _us_symbol_of(code):
         today = pd.Timestamp.now().normalize()
         df, _live_bars = _append_live_15m(df, code, today)
         live_merged = True
@@ -1561,7 +1756,8 @@ def api_cycles(code):
         for k, (a, b) in enumerate(seg_bounds):
             if df['date'].iloc[b] > as_of_ts:
                 inprogress_idx.add(k)
-    elif live_merged and seg_bounds:
+    elif (live_merged or (mode == 'live' and _us_symbol_of(code))) and seg_bounds:
+        # 美股盘中页没有实时拼接，但最后一段同样还没走完
         inprogress_idx.add(len(seg_bounds) - 1)
 
     cycles = []

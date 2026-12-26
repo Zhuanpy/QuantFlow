@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% block content %}
+{# 长期研究观察池（只读）。数据由 scripts/Others/import_watch_pool.py 从 Excel 整份导入。 #}
+<div class="wp">
+    <div class="qf-head">
+        <div class="qf-head-main">
+            <h1 class="qf-head-title">📚 长期研究观察池</h1>
+            <div class="qf-head-sub" id="sub">加载中…</div>
+        </div>
+    </div>
+
+    <div class="page-tabs" id="tabs"></div>
+
+    <div id="poolView">
+        <div class="bar">
+            <div class="seg" id="mkt"></div>
+            <select id="fPriority" aria-label="研究优先级"></select>
+            <select id="fList" aria-label="名单分类"></select>
+            <select id="fVerdict" aria-label="估值结论"></select>
+            <select id="fIndustry" aria-label="行业/板块"></select>
+            <input id="q" type="search" placeholder="搜索公司 / 代码 / 备注" aria-label="搜索">
+            <button class="link" id="reset" type="button">清除筛选</button>
+            <span class="count" id="count"></span>
+        </div>
+        <div class="tw"><table><thead id="ph"></thead><tbody id="pb"></tbody></table></div>
+        <div class="hint">价格、合理价值均为当地货币（美元 / 港元 / 人民币）；现价是「最近更新日期」当天的快照，不是实时行情。点表头排序，左右滚动看全部字段。</div>
+    </div>
+    <div id="sheetView" hidden></div>
+</div>
+
+<style>
+.wp { max-width: 1800px; margin: 0 auto; padding: 1rem 1.25rem; }
+.wp [hidden] { display: none !important; }
+.wp .page-tabs { flex-wrap: wrap; margin-bottom: .9rem; }
+.wp .tab-btn { white-space: nowrap; }
+.wp .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .7rem; }
+.wp .bar select, .wp .bar input { height: 2.1rem; padding: 0 .55rem; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font: inherit; font-size: .84rem; color: #1e293b; }
+.wp .bar input { width: 200px; }
+.wp .seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #fff; }
+.wp .seg button { height: 2rem; padding: 0 .8rem; border: 0; background: none; font: inherit; font-size: .84rem; color: #475569; cursor: pointer; }
+.wp .seg button + button { border-left: 1px solid #e2e8f0; }
+.wp .seg button.on { background: #312e81; color: #fff; }
+.wp .link { border: 0; background: none; color: #2563eb; font: inherit; font-size: .82rem; cursor: pointer; }
+.wp .count { margin-left: auto; font-size: .82rem; color: #64748b; }
+.wp .tw { overflow: auto; max-height: calc(100vh - 150px); background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; }
+.wp table { border-collapse: separate; border-spacing: 0; font-size: .82rem; width: 100%; }
+.wp th, .wp td { padding: .5rem .65rem; border-bottom: 1px solid #eef2f7; text-align: left; vertical-align: top; white-space: nowrap; }
+.wp th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #475569; font-size: .76rem; font-weight: 600; border-bottom-color: #cbd5e1; }
+.wp th button { all: unset; cursor: pointer; }
+.wp th button:hover, .wp th button:focus-visible { color: #312e81; text-decoration: underline; }
+.wp .n { text-align: right; font-variant-numeric: tabular-nums; }
+.wp td.t { white-space: normal; min-width: 210px; max-width: 300px; line-height: 1.5; color: #334155; }
+.wp #sheetView td.t { min-width: 320px; max-width: 520px; }
+.wp td.w { white-space: normal; min-width: 120px; line-height: 1.5; }
+.wp tbody tr:hover td { background: #f8fafc; }
+.wp .fix { position: sticky; left: 0; z-index: 1; background: #fff; border-right: 1px solid #e2e8f0; min-width: 150px; white-space: normal; }
+.wp th.fix { z-index: 3; background: #f8fafc; }
+.wp .co { font-weight: 700; color: #0f172a; }
+.wp a.co { color: #1d4ed8; text-decoration: none; }
+.wp a.co:hover { text-decoration: underline; }
+.wp .tag { display: inline-block; padding: .05rem .5rem; border-radius: 999px; font-size: .76rem; background: #f1f5f9; color: #475569; }
+.wp .tag.a { background: #e0e7ff; color: #3730a3; }
+.wp .tag.b { background: #dcfce7; color: #166534; }
+.wp .tag.c { background: #fef3c7; color: #92400e; }
+.wp .tag.d { background: #fee2e2; color: #b91c1c; }
+.wp .nil { color: #cbd5e1; }
+.wp .hint, .wp .intro { font-size: .8rem; color: #64748b; line-height: 1.7; margin-top: .6rem; }
+.wp .intro { margin: 0 0 .7rem; }
+.wp .empty { padding: 2rem; text-align: center; color: #64748b; }
+@media (max-width: 700px) { .wp { padding: .75rem; } .wp .fix { min-width: 110px; } .wp .count { margin-left: 0; } }
+</style>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NIL = '<span class="nil">—</span>';
+const isNum = v => typeof v === 'number';
+const price = v => v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const pct = v => (v * 100).toFixed(1) + '%';
+const plain = v => String(+v.toFixed(2));
+const TAG = {
+    '核心研究': 'a', '重点跟踪': 'b', '降低优先级': 'd', '优先15家': 'a', '您指定保留': 'c',
+    '进入买入区': 'b', '接近买入区': 'c', '偏贵': 'd', '高估': 'd', '旧笔记，须先重估': 'c',
+    '新增': 'b', '移出': 'd',
+};
+const tag = v => `<span class="tag ${TAG[v] || ''}">${esc(v)}</span>`;
+
+// 28 个字段，与 Excel 主表一致（公司列提前并固定在左侧）。kind: s 文本 / t 长文本 / w 可换行 / g 标签 / n 数字 / p 价格 / c 百分比
+const COLS = [
+    ['company', '公司', 'co'], ['market', '市场', 's'], ['stock_code', '股票代码', 's'], ['industry', '行业/板块', 's'],
+    ['total_score', '总分(100)', 'n'], ['rank_all', '总排名', 'n'], ['rank_market', '市场内排名', 'n'], ['priority', '研究优先级', 'g'],
+    ['fair_value', '合理价值/股', 'p'], ['price', '现价', 'p'], ['mos', '安全边际', 'c'],
+    ['buy_high', '买入价上限', 'p'], ['buy_low', '买入价下限', 'p'], ['verdict', '估值结论', 'g'],
+    ['pe_ttm', 'PE(TTM)', 'n'], ['from_high', '距52周高点', 'c'],
+    ['moat', '核心护城河/竞争优势', 't'], ['growth_watch', '长期增长观察点', 't'], ['risks', '主要研究风险/待验证事项', 't'],
+    ['score_moat', '护城河(25)', 'n'], ['score_culture', '企业文化(20)', 'n'], ['score_growth', '未来增长(20)', 'n'],
+    ['score_finance', '财务质量(20)', 'n'], ['score_brand', '品牌价值(15)', 'n'],
+    ['research_status', '研究状态', 's'], ['price_date', '最近更新日期', 's'], ['notes', '个人研究备注', 't'], ['list_type', '名单分类', 'g'],
+];
+const NUMERIC = new Set(['n', 'p', 'c']);
+let DATA = {rows: [], sheets: []}, market = '', sort = null;   // sort = {key, dir}；null = Excel 原顺序
+
+function cell(r, [key, , kind]) {
+    const v = r[key];
+    if (kind === 'co') return `<td class="fix">${r.live_code
+        ? `<a class="co" href="/stock/live?code=${encodeURIComponent(r.live_code)}" title="打开个股页">${esc(v)}</a>` : `<span class="co">${esc(v)}</span>`}</td>`;
+    const cls = NUMERIC.has(kind) ? 'n' : (kind === 't' ? 't' : '');
+    let h = NIL;
+    if (v !== null && v !== '') {
+        if (kind === 'g') h = tag(v);
+        else if (kind === 'p') h = price(v);
+        else if (kind === 'c') h = pct(v);
+        else h = esc(v);
+    }
+    return `<td class="${cls}">${h}</td>`;
+}
+
+const FILTERS = [['fPriority', 'priority', '全部优先级'], ['fList', 'list_type', '全部名单'],
+                 ['fVerdict', 'verdict', '全部估值结论'], ['fIndustry', 'industry', '全部行业']];
+
+function visible() {
+    const q = $('q').value.trim().toLowerCase();
+    let rows = DATA.rows.filter(r => (!market || r.market === market)
+        && FILTERS.every(([id, k]) => !$(id).value || (r[k] ?? '未估值') === $(id).value)
+        && (!q || [r.company, r.stock_code, r.notes].some(v => (v || '').toLowerCase().includes(q))));
+    if (sort) {
+        const num = NUMERIC.has(COLS.find(c => c[0] === sort.key)[2]);
+        const val = r => { const v = r[sort.key]; if (v === null || v === '') return null;
+                           if (!num) return v; const n = Number(v); return Number.isNaN(n) ? null : n; };
+        rows = [...rows].sort((a, b) => {
+            const x = val(a), y = val(b);
+            if (x === null || y === null) return (x === null) - (y === null);   // 空值始终在最后
+            return sort.dir * (num ? x - y : String(x).localeCompare(String(y), 'zh'));
+        });
+    }
+    return rows;
+}
+
+function render() {
+    $('ph').innerHTML = '<tr>' + COLS.map(([k, label, kind]) => {
+        const on = sort && sort.key === k;
+        return `<th class="${kind === 'co' ? 'fix' : ''} ${NUMERIC.has(kind) ? 'n' : ''}" ${on ? `aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>`
+             + `<button type="button" data-k="${k}">${label}${on ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
+    }).join('') + '</tr>';
+    const rows = visible();
+    $('pb').innerHTML = rows.map(r => '<tr>' + COLS.map(c => cell(r, c)).join('') + '</tr>').join('')
+        || `<tr><td colspan="${COLS.length}" class="empty">没有符合条件的公司</td></tr>`;
+    $('count').textContent = `${rows.length} / ${DATA.rows.length} 家`;
+    const n = m => DATA.rows.filter(r => !m || r.market === m).length;
+    $('mkt').innerHTML = ['', ...new Set(DATA.rows.map(r => r.market))].map(m =>
+        `<button type="button" data-m="${esc(m)}" class="${m === market ? 'on' : ''}">${esc(m || '全部')} ${n(m)}</button>`).join('');
+}
+
+// 附表：按表头名决定格式，其余原样
+const PCT_H = /折扣|安全边际|距买入价/, PRICE_H = /价|价值/;
+function sheetCell(v, h, numeric) {
+    if (v === null) return `<td>${NIL}</td>`;
+    if (isNum(v)) return `<td class="${numeric ? 'n' : ''}">${numeric && PCT_H.test(h) ? pct(v) : numeric && PRICE_H.test(h) && !/PE/.test(h) ? price(v) : plain(v)}</td>`;
+    if (h === '变动' || h === '结论') return `<td>${tag(v)}</td>`;
+    return `<td class="${v.length > 24 ? 't' : 'w'}">${esc(v)}</td>`;
+}
+function renderSheet(s) {
+    const [head, ...body] = s.rows;
+    const core = (head || []).includes('代码');            // 估值表：列是同质数值
+    const kv = s.rows.length && head.length === 2;         // 「使用说明」：两列键值，没有表头
+    const fix = head ? head.indexOf('公司') : -1;
+    const cells = r => r.map((v, i) => core && i === fix ? `<td class="fix"><span class="co">${esc(v)}</span></td>`
+                                                         : sheetCell(v, String(head[i] ?? ''), core)).join('');
+    const numCol = i => core && body.some(r => isNum(r[i]));
+    $('sheetView').innerHTML = s.intro.map(t => `<p class="intro">${esc(t)}</p>`).join('')
+        + (!s.rows.length ? '<div class="empty">这张表没有内容</div>' : '<div class="tw"><table>'
+        + (kv ? '' : '<thead><tr>' + head.map((h, i) => `<th class="${core && i === fix ? 'fix' : ''} ${numCol(i) ? 'n' : ''}">${esc(h)}</th>`).join('') + '</tr></thead>')
+        + '<tbody>' + (kv ? s.rows.map(r => `<tr><td><b>${esc(r[0])}</b></td><td style="white-space:normal">${esc(r[1])}</td></tr>`)
+                          : body.map(r => `<tr>${cells(r)}</tr>`)).join('') + '</tbody></table></div>');
+}
+
+function show(i) {
+    [...$('tabs').children].forEach((b, j) => b.classList.toggle('active', i === j));
+    $('poolView').hidden = i !== 0;
+    $('sheetView').hidden = i === 0;
+    if (i) renderSheet(DATA.sheets[i]);
+}
+
+function resetFilters() { market = ''; sort = null; $('q').value = ''; FILTERS.forEach(([id]) => { $(id).value = ''; }); render(); }
+
+$('ph').onclick = e => {
+    const k = e.target.dataset.k; if (!k) return;
+    const first = NUMERIC.has(COLS.find(c => c[0] === k)[2]) && !k.startsWith('rank') ? -1 : 1;   // 数值先看大的，排名先看小的
+    sort = !sort || sort.key !== k ? {key: k, dir: first} : sort.dir === first ? {key: k, dir: -first} : null;
+    render();
+};
+$('mkt').onclick = e => { const b = e.target.closest('button'); if (b) { market = b.dataset.m; render(); } };
+$('tabs').onclick = e => { const b = e.target.closest('button'); if (b) show([...$('tabs').children].indexOf(b)); };
+$('q').oninput = render;
+$('reset').onclick = resetFilters;
+FILTERS.forEach(([id]) => { $(id).onchange = render; });
+
+(async () => {
+    try {
+        const d = await (await fetch('/api/watch_pool')).json();
+        if (!d.success) throw new Error(d.message);
+        DATA = d;
+        if (!d.rows.length) {
+            $('sub').textContent = '还没有数据';
+            $('poolView').innerHTML = '<div class="empty">先导入 Excel：<code>python scripts/Others/import_watch_pool.py &lt;文件&gt;</code></div>';
+            return;
+        }
+        const dates = d.rows.map(r => r.price_date).filter(Boolean).sort();
+        $('sub').textContent = `共 ${d.rows.length} 家 · 现价截至 ${[...new Set([dates[0], dates.at(-1)])].join(' ~ ')} · 来源 ${d.meta.source_file}（${d.meta.imported_at} 导入）· 研究用途，不是买入建议`;
+        $('tabs').innerHTML = d.sheets.map(s => `<button type="button" class="tab-btn">${esc(s.name)}</button>`).join('');
+        FILTERS.forEach(([id, k, all]) => {
+            const c = new Map(); d.rows.forEach(r => { const v = r[k] ?? '未估值'; c.set(v, (c.get(v) || 0) + 1); });
+            $(id).innerHTML = `<option value="">${all}</option>` + [...c].map(([v, n]) => `<option value="${esc(v)}">${esc(v)}（${n}）</option>`).join('');
+        });
+        render(); show(0);
+    } catch (e) { $('sub').textContent = '加载失败：' + e.message; }
+})();
+})();
+</script>
+{% endblock %}

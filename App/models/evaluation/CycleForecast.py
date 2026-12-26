@@ -43,7 +43,7 @@ STATUSES = (ST_PENDING, ST_REACHED, ST_EXPIRED, ST_INVALIDATED,
 LIVE_STATUSES = (ST_PENDING, ST_REACHED)
 
 STATUS_LABEL = {
-    ST_PENDING: '等待中', ST_REACHED: '已触达', ST_EXPIRED: '已过期',
+    ST_PENDING: '等待中', ST_REACHED: '已触达', ST_EXPIRED: '周期未走完',   # 过了预估结束时间但段还在走（说明见 status_note）
     ST_INVALIDATED: '周期走完·未达标', ST_SUPERSEDED: '被覆盖',
     ST_CONVERTED: '已转计划', ST_CANCELLED: '手工作废',
 }
@@ -66,10 +66,18 @@ SETTLED_LABEL = {
 }
 
 
-def _norm_cdf_p(x, mean, std):
-    """实际值落在拟合正态分布的哪个分位（1-99）。
+def _actual_p(x, samples_text, mean, std):
+    """实际值的分位。必须用下预估时的同一种算法反算，否则和预估 P 没法比：
+    2026-12-25 起按历史样本的实际分位；之前的记录没存样本，仍按正态。"""
+    from App.utils.empirical_quantile import load_samples, percentile_of
+    samples = load_samples(samples_text)
+    return percentile_of(samples, x) if samples else _norm_cdf_p(x, mean, std)
 
-    这是下预估时那步的**逆运算** —— 前端按 `proj = mean + invNorm(P/100)*std`
+
+def _norm_cdf_p(x, mean, std):
+    """实际值落在拟合正态分布的哪个分位（1-99）。只用于没存样本的旧记录。
+
+    这是旧口径下预估时那步的**逆运算** —— 当时按 `proj = mean + invNorm(P/100)*std`
     从 P 算出目标，这里就从实际值反算 P。它比 amp_err_pct（绝对百分点差）更有用：
     不同股票振幅量级不同，pt 差没法横向汇总，分位可以。
     「预估 P65 → 实际 P82」直接就是调 MTF_P_TABLE 的证据。
@@ -129,6 +137,7 @@ class CycleForecast(db.Model):
     target_price = db.Column(db.Float, nullable=False, comment='预估目标价（核心）')
     amp_fit_mean = db.Column(db.Float, comment='振幅分布拟合均值%')
     amp_fit_std = db.Column(db.Float, comment='振幅分布拟合σ')
+    amp_samples = db.Column(db.Text, comment='下预估时的历史振幅样本%(JSON)；空=旧记录，按正态算分位')
 
     # —— 周期预估 ——
     len_p = db.Column(db.Integer, comment='长度分位 P (1-99)')
@@ -138,6 +147,7 @@ class CycleForecast(db.Model):
     proj_end_at = db.Column(db.DateTime, comment='预估结束时间')
     len_fit_mean = db.Column(db.Float, comment='长度分布拟合均值(根)')
     len_fit_std = db.Column(db.Float, comment='长度分布拟合σ')
+    len_samples = db.Column(db.Text, comment='下预估时的历史长度样本(JSON)；空=旧记录')
 
     # —— 量能快照（下预估那一刻，见 services/forecast_volume_context.py）——
     # 只采集不判定：「底部放量→反弹概率增加」还是未验证的假设，先记录，
@@ -186,6 +196,8 @@ class CycleForecast(db.Model):
         'board_rvol': 'DOUBLE NULL COMMENT "板块相对量"',
         'bottom_vol_hit': 'TINYINT(1) NULL COMMENT "是否命中底部放量三条件"',
         'vol_note': 'VARCHAR(200) NULL COMMENT "量能说明"',
+        'amp_samples': 'TEXT NULL COMMENT "下预估时的历史振幅样本%(JSON)"',
+        'len_samples': 'TEXT NULL COMMENT "下预估时的历史长度样本(JSON)"',
     }
 
     @classmethod
@@ -226,11 +238,11 @@ class CycleForecast(db.Model):
 
     @property
     def amp_p_actual(self):
-        return _norm_cdf_p(self.actual_amp_pct, self.amp_fit_mean, self.amp_fit_std)
+        return _actual_p(self.actual_amp_pct, self.amp_samples, self.amp_fit_mean, self.amp_fit_std)
 
     @property
     def len_p_actual(self):
-        return _norm_cdf_p(self.actual_len_bars, self.len_fit_mean, self.len_fit_std)
+        return _actual_p(self.actual_len_bars, self.len_samples, self.len_fit_mean, self.len_fit_std)
 
     def settle_verdict(self):
         """段走完后的一句话结论，给行内对比块收尾用。"""
@@ -242,6 +254,7 @@ class CycleForecast(db.Model):
         return '；'.join(parts) if parts else None
 
     def to_dict(self):
+        from App.utils.empirical_quantile import load_samples
         def _dt(v):
             return v.strftime('%Y-%m-%d %H:%M:%S') if v else None
         closed = self.seg_closed
@@ -263,6 +276,7 @@ class CycleForecast(db.Model):
             'amp_p': self.amp_p, 'amp_p_source': self.amp_p_source,
             'proj_amp_pct': self.proj_amp_pct, 'target_price': self.target_price,
             'amp_fit_mean': self.amp_fit_mean, 'amp_fit_std': self.amp_fit_std,
+            'amp_samples': load_samples(self.amp_samples),
             'len_p': self.len_p, 'len_p_source': self.len_p_source,
             'proj_len_bars': self.proj_len_bars, 'remaining_bars': self.remaining_bars,
             'proj_end_at': _dt(self.proj_end_at),

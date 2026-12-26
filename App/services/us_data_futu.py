@@ -10,7 +10,8 @@
   * time_key 是每根 K 线的**结束**时间：全天是 09:31~16:00 共 390 根，
     不是 09:30~15:59。按开始时间做右开区间过滤会把收盘那根切掉，每天静默少 1 根。
   * 半日市（request_trading_days 标 MORNING）是 09:31~13:00 共 210 根。
-  * 历史K线额度按「股票」计，与区间长短/请求次数无关；窗口内重复拉同一只不重复扣。
+  * 历史K线额度按「股票」计，与区间长短/请求次数/K线周期无关；**最近 7 天内**重复拉同一只不重复扣，
+    当日消耗的额度 7 天后自动释放（富途官网 get-history-kl-quota「接口限制」，2026-12 核实）。
     因此策略是**一次拉满**，而不是分批拉。
   * request_trading_days 不消耗额度。
   * 不分页会在 max_count 处静默截断，必须用 page_req_key 翻到底。
@@ -71,15 +72,22 @@ def normalize(sym: str) -> str:
     s = (sym or '').strip().upper().replace(' ', '')
     if not s:
         return ''
+    if s.startswith('.'):                 # 指数 .SPX -> US..SPX
+        return f'US.{s}'
     if '.' in s:
         mkt, code = s.split('.', 1)
-        return f'US.{code}' if mkt in ('US', 'USA') else s
+        if mkt in ('US', 'USA'):
+            return f'US.{code}'
+        if mkt in ('HK', 'SH', 'SZ'):
+            return s
+        return f'US.{s}'                   # BRK.B 这类带点的美股代码
     return f'US.{s}'
 
 
 def to_symbol(code: str) -> str:
-    """US.AAPL -> AAPL（落盘文件名）。"""
-    return code.split('.')[-1]
+    """US.AAPL -> AAPL（落盘文件名）。只去掉市场前缀：
+    US.BRK.B -> BRK.B、指数 US..SPX -> .SPX（按最后一个点切会变成 B / SPX）。"""
+    return code.split('.', 1)[1] if code.upper().startswith('US.') else code
 
 
 def us_quarters_dir() -> Path:
@@ -99,6 +107,16 @@ class _Quote:
             from futu import OpenQuoteContext
         except ImportError:
             raise RuntimeError('futu-api 未安装：pip install futu-api')
+        # 先探端口：OpenD 没开时 OpenQuoteContext 不抛错，而是每 8 秒无限重连，
+        # 请求会一直挂着（实测导入页补名称卡死数分钟）。连不上就立刻报人话。
+        import socket
+        try:
+            with socket.create_connection((OPEND_HOST, OPEND_PORT), timeout=1.5):
+                pass
+        except OSError:
+            raise RuntimeError(
+                f'FutuOpenD 未运行（{OPEND_HOST}:{OPEND_PORT} 连不上）。'
+                f'请先启动 FutuOpenD 并登录牛牛号。')
         try:
             self.ctx = OpenQuoteContext(host=OPEND_HOST, port=OPEND_PORT)
         except Exception as e:
@@ -190,7 +208,7 @@ def check_local(codes, calendar_days=None) -> list:
             item = {
                 'code': code, 'symbol': sym,
                 'has_data': bool(len(local)),
-                'in_quota': code in in_quota,      # 已在额度窗口内 → 重拉免费
+                'in_quota': code in in_quota,      # 最近 7 天内拉过 → 重拉免费
                 'bars': int(len(local)),
                 'start': None, 'end': None, 'days': 0,
                 'missing_days': [], 'short_days': [], 'ok': False,

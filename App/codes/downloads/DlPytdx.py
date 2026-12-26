@@ -76,8 +76,69 @@ def tdx_is_dead() -> bool:
     return time.time() < _tdx_dead_until[0]
 
 
+def probe_servers_parallel(addrs, check, time_out=5, want=1):
+    """并发连 addrs（[(ip, port), ...]），用 check(api)->bool 验证能取数，返回至多 want 条
+    [(api, 'ip:port'), ...]（先验证通过的先入选，再按 addrs 优先级排序）；多余的连接会断开。
+
+    以前逐台串行试：每台 connect+探针 1.5~5s，十台全挂要 30s+；并发后最坏约一个 time_out。
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    def _one(ip_port):
+        ip, port = ip_port
+        addr = f'{ip}:{port}'
+        api = TdxHq_API(raise_exception=False)
+        try:
+            if api.connect(ip, port, time_out=time_out):
+                if check(api):
+                    return api, addr
+                logging.warning(f"TDX {addr} 连得上但取不到数据，跳过")
+        except Exception as e:
+            logging.debug(f"连接 {addr} 失败: {e}")
+        try:
+            api.disconnect()
+        except Exception:
+            pass
+        return None, addr
+
+    def _drop(fut):   # 凑够之后才完成的连接：直接断开
+        try:
+            a, _ = fut.result()
+            if a is not None:
+                a.disconnect()
+        except Exception:
+            pass
+
+    addrs = list(addrs)
+    if not addrs:
+        return []
+    ex = ThreadPoolExecutor(max_workers=len(addrs))
+    futs = [ex.submit(_one, x) for x in addrs]
+    good = []
+    try:
+        # 凑够 want 条立刻返回，不等连不上的服务器把 time_out 耗完
+        for f in as_completed(futs):
+            a, ad = f.result()
+            if a is not None:
+                good.append((a, ad))
+                if len(good) >= want:
+                    break
+    finally:
+        for f in futs:
+            if not f.done():
+                f.add_done_callback(_drop)
+        ex.shutdown(wait=False)
+    order = {f'{ip}:{port}': i for i, (ip, port) in enumerate(addrs)}
+    return sorted(good, key=lambda g: order[g[1]])
+
+
+# 同一时刻只让一个调用方去探服务器：页面同时触发「补充数据」+ live 刷新时，
+# 以前两边各自把十台服务器扫一遍，熔断也是各自扫完才生效。
+_connect_lock = __import__('threading').Lock()
+
+
 def connect_tdx(exclude=(), time_out=5):
-    """按 AVAILABLE_SERVERS 顺序连一台「连得上且取得到数据」的服务器。
+    """连一台「连得上且取得到数据」的服务器（并发探测，按 AVAILABLE_SERVERS 优先级取）。
 
     exclude: 跳过这些 'ip:port'。返回 (api, 'ip:port')；都不行返回 (None, None)。
     熔断期内（见 _TDX_DEAD_TTL）直接返回 (None, None)，调用方会走新浪等兜底源。
@@ -85,31 +146,21 @@ def connect_tdx(exclude=(), time_out=5):
     if tdx_is_dead():
         logging.debug('TDX 熔断中，跳过连接')
         return None, None
-    for ip, port in AVAILABLE_SERVERS:
-        addr = f'{ip}:{port}'
-        if addr in exclude:
-            continue
-        api = TdxHq_API()
-        try:
-            if not api.connect(ip, port, time_out=time_out):
-                continue
-        except Exception as e:
-            logging.debug(f"连接 {addr} 失败: {e}")
-            continue
-        if tdx_has_data(api):
+    with _connect_lock:
+        if tdx_is_dead():   # 等锁期间别人刚判了全挂
+            return None, None
+        cands = [(ip, port) for ip, port in AVAILABLE_SERVERS if f'{ip}:{port}' not in exclude]
+        got = probe_servers_parallel(cands, tdx_has_data, time_out=time_out, want=1)
+        if got:
+            api, addr = got[0]
             logging.info(f"✓ TDX 已连接 {addr}（取数验证通过）")
             return api, addr
-        logging.warning(f"TDX {addr} 连得上但取不到数据，跳过")
-        try:
-            api.disconnect()
-        except Exception:
-            pass
-    if not exclude:   # 只在「全量试过」时熔断；带 exclude 的是单只换服务器重试，不代表整体失效
-        _tdx_dead_until[0] = time.time() + _TDX_DEAD_TTL
-        logging.error(f"❌ 没有可用的 TDX 服务器（全部连不上或取不到数据），{_TDX_DEAD_TTL:.0f}s 内跳过 TDX")
-    else:
-        logging.error("❌ 没有可用的 TDX 服务器（全部连不上或取不到数据）")
-    return None, None
+        if not exclude:   # 只在「全量试过」时熔断；带 exclude 的是单只换服务器重试，不代表整体失效
+            _tdx_dead_until[0] = time.time() + _TDX_DEAD_TTL
+            logging.error(f"❌ 没有可用的 TDX 服务器（全部连不上或取不到数据），{_TDX_DEAD_TTL:.0f}s 内跳过 TDX")
+        else:
+            logging.error("❌ 没有可用的 TDX 服务器（全部连不上或取不到数据）")
+        return None, None
 
 
 class PytdxDownloader:

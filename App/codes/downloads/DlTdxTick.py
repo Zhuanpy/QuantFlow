@@ -152,13 +152,19 @@ class TickPool:
         self._q: queue.Queue = queue.Queue()
         self._addrs = set()
         self._lock = threading.Lock()
-        for _ in range(size):
-            api, addr = _connect_one(probe_day, exclude=self._addrs)
-            if api is None:
-                api, addr = _connect_one(probe_day)     # 不够分就复用同一台
+        # 并发探全部服务器取前 size 台（以前串行连 3 条要 ~17s）；不够分再复用同一台
+        from App.codes.downloads.DlPytdx import probe_servers_parallel
+        d = int(probe_day.strftime('%Y%m%d'))
+        got = probe_servers_parallel(
+            AVAILABLE_SERVERS, lambda a: bool(a.get_history_transaction_data(0, '000001', 0, 1, d)),
+            want=size)
+        for api, addr in got:
+            self._addrs.add(addr)
+            self._q.put((api, addr))
+        while got and self._q.qsize() < size:
+            api, addr = _connect_one(probe_day)
             if api is None:
                 break
-            self._addrs.add(addr)
             self._q.put((api, addr))
         self.size = self._q.qsize()
         self.ok = self.size > 0

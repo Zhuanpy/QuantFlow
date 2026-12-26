@@ -28,6 +28,10 @@
         <div class="button-group">
             <button id="startBtn" class="btn btn-primary download-only">开始下载</button>
             <button id="stopBtn" class="btn btn-danger download-only" disabled>暂停下载</button>
+            <button id="poolFixBtn" class="btn download-only" onclick="poolFixStale()"
+                    style="background:#7c3aed;color:#fff;"
+                    title="一键修复股票池里落后于最新交易日的数据：&#10;① 个股走数据修复链（本地 zip → TDX 分笔聚合 1m → 新浪兜底 → 重生成 15m），能补回几十天的缺口；&#10;② 个股修完后自动跑一次盘后下载补板块（日K 按缺口自动扩大回溯；板块 1m 东财最多给 5 天）。&#10;中途可停止。">🛠 一键修复落后</button>
+            <button id="poolFixStop" class="btn btn-danger download-only" onclick="poolFixStop()" style="display:none;">停止修复</button>
             <button id="setDateBtn" class="btn btn-warning download-only">设置下载日期</button>
             <button id="resampleBtn" class="btn btn-success download-only">重新采样</button>
             <button id="openFolderBtn" class="btn btn-info">打开文件夹</button>
@@ -40,6 +44,9 @@
         </div>
         <span id="basicsStatus" style="margin-left:1rem;font-size:.82rem;color:#374151;"></span>
     </div>
+    <!-- 股票池落后情况 + 一键修复进度（盘后下载页专用）：放在标题栏外单独一行，不挤占标题栏的横向空间 -->
+    <div id="poolStaleBar" class="download-only"
+         style="display:none;margin:-.4rem 0 1rem;padding:.4rem .9rem;border-radius:8px;font-size:.82rem;line-height:1.6;"></div>
 
     <!-- 主要内容区域：双栏布局 -->
     <div class="main-content">
@@ -2684,6 +2691,145 @@ window.addEventListener('beforeunload', function() {
     console.log('[DEBUG] 页面即将卸载，清理所有定时器...');
     clearAllPolling();
 });
+
+// ===================== 一键修复落后（盘后下载页：股票池 + 板块） =====================
+// 个股：复用数据修复链（/api/repair_codes，zip → TDX 分笔 → 新浪 → 重生成 15m），能补几十天缺口；
+// 板块：不进修复链，个股修完后触发一次常规盘后下载（只重排落后的记录，日K 按缺口自动扩大回溯）。
+let _poolFixRunning = false;
+async function poolStaleSummary() {
+    const j = await fetch('{{ url_for("download_data_bp.api_pool_stale_summary") }}').then(r => r.json());
+    if (!j.success) throw new Error(j.message || '获取落后清单失败');
+    return j;
+}
+function _poolStaleBar(html, tone) {
+    const el = document.getElementById('poolStaleBar');
+    if (!el) return;
+    const c = { warn: ['#fff7ed', '#fed7aa', '#9a3412'], ok: ['#f0fdf4', '#bbf7d0', '#166534'],
+                run: ['#f5f3ff', '#ddd6fe', '#5b21b6'], err: ['#fef2f2', '#fecaca', '#991b1b'] }[tone || 'warn'];
+    el.style.display = html ? '' : 'none';
+    el.style.background = c[0]; el.style.border = `1px solid ${c[1]}`; el.style.color = c[2];
+    el.innerHTML = html || '';
+}
+async function refreshPoolStaleBar() {
+    if (PAGE_MODE !== 'download' || _poolFixRunning) return;
+    try {
+        const s = await poolStaleSummary();
+        const n = s.stocks.length, b = s.boards.length;
+        if (!n && !b) { _poolStaleBar(`✓ 股票池与板块均已到最新交易日 ${s.latest_trading_date}`, 'ok'); return; }
+        const parts = [];
+        if (n) parts.push(`个股 <b>${n}</b> 只（最早停在 <b>${s.oldest_stock_end}</b>）`);
+        if (b) parts.push(`板块 <b>${b}</b> 个（最早停在 <b>${s.oldest_board_end}</b>）`);
+        _poolStaleBar(`⚠ 落后于最新交易日 ${s.latest_trading_date}：${parts.join('，')} · 点右上「🛠 一键修复落后」补齐`, 'warn');
+    } catch (e) { /* 统计失败不打扰 */ }
+}
+function _poolFixButtons(running, handedToDownload) {
+    _poolFixRunning = running;
+    document.getElementById('poolFixBtn').disabled = running;
+    document.getElementById('poolFixStop').style.display = running ? '' : 'none';
+    // 交给盘后下载后「开始下载」保持禁用，由下载流程自己的轮询负责恢复
+    if (running || !handedToDownload) document.getElementById('startBtn').disabled = running;
+}
+async function poolFixStale() {
+    if (_poolFixRunning) return;
+    let s;
+    try { s = await poolStaleSummary(); } catch (e) { alert(e.message); return; }
+    const stocks = s.stocks, boards = s.boards;
+    if (!stocks.length && !boards.length) { alert(`股票池与板块均已到最新交易日 ${s.latest_trading_date}，无需修复`); return; }
+    if (!confirm(`将修复落后于 ${s.latest_trading_date} 的数据：\n`
+        + (stocks.length ? `① 个股 ${stocks.length} 只（最早停在 ${s.oldest_stock_end}）：走数据修复链，每批 20 只\n` : '')
+        + (boards.length ? `${stocks.length ? '②' : '①'} 板块 ${boards.length} 个（最早停在 ${s.oldest_board_end}）：随后跑一次盘后下载补齐\n`
+                           + `   注意：板块日K能补全，板块 1m 东财最多只给最近 5 天，更早的 1m 补不回来\n` : '')
+        + `中途可点「停止修复」。开始？`)) return;
+
+    _poolFixButtons(true);
+    let handed = false;
+    const CHUNK = 20;
+    let done = 0, ok = 0, fail = 0;
+    const t0 = Date.now();
+    try {
+        if (stocks.length) {
+            try {
+                await fetch('/api/repair_mark_pending', { method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                          body: JSON.stringify({ codes: stocks }) });
+            } catch (e) { /* 入队标记失败不影响修复 */ }
+            for (let i = 0; i < stocks.length && _poolFixRunning; i += CHUNK) {
+                const chunk = stocks.slice(i, i + CHUNK);
+                const j = await fetch('/api/repair_codes', { method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                             body: JSON.stringify({ codes: chunk }) }).then(r => r.json());
+                if (!j.success) { _poolStaleBar('个股修复启动失败：' + (j.message || '') + '（可能另一个修复任务正在运行）', 'err'); return; }
+                const r = await _poolFixWait(done, stocks.length, t0);
+                done += chunk.length; ok += r.ok; fail += r.fail;
+                loadAllRecords(currentAllPage); updateStatistics();
+            }
+            if (!_poolFixRunning) {
+                _poolStaleBar(`⏹ 已停止：个股已处理 ${done}/${stocks.length} 只（成功 ${ok}，失败 ${fail}）；板块未开始。再点「一键修复落后」会只修剩下仍落后的`, 'warn');
+                return;
+            }
+        }
+        // ② 板块：常规盘后下载只重排 end_date < 最新交易日 的记录 —— 此时剩下的基本就是板块（+个股修复没补齐的）
+        if (boards.length) {
+            _poolStaleBar(`个股修复完成（成功 ${ok}，失败 ${fail}）。正在启动盘后下载补 ${boards.length} 个板块…`, 'run');
+            const j = await fetch('{{ url_for("download_data_bp.start_download") }}', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ days: 5, force: false })
+            }).then(r => r.json());
+            if (j.success === false) { _poolStaleBar('板块下载启动失败：' + (j.message || ''), 'err'); return; }
+            addLog(`一键修复：个股修复完成（成功 ${ok}，失败 ${fail}），已启动盘后下载补板块`, 'info');
+            document.getElementById('stopBtn').disabled = false;
+            updateStatus(); updateStatistics(); updateDownloadDetails(); loadAllRecords(currentAllPage);
+            startHighFrequencyPolling();
+            handed = true;
+            _poolStaleBar(`个股修复完成（成功 ${ok}，失败 ${fail}）；板块已交给盘后下载（进度见下方日志/队列），完成后本条会刷新`, 'run');
+            _poolFixWaitDownload();
+        } else {
+            _poolFixRunning = false;
+            await refreshPoolStaleBar();
+        }
+    } catch (e) {
+        _poolStaleBar('一键修复出错：' + e.message, 'err');
+    } finally {
+        _poolFixButtons(false, handed);
+    }
+}
+// 轮询一批个股修复直到后台任务结束；返回本批成功/失败数
+function _poolFixWait(doneBefore, total, t0) {
+    return new Promise(resolve => {
+        let last = { ok: 0, fail: 0 };
+        const t = setInterval(async () => {
+            if (!_poolFixRunning) { clearInterval(t); resolve(last); return; }
+            const j = await fetch('/board_data/api/repair_status').then(r => r.json()).catch(() => null);
+            if (!j || !j.success) return;
+            const s = j.data;
+            last = { ok: s.ok || 0, fail: s.fail || 0 };
+            if (s.running) {
+                const overall = doneBefore + (s.done || 0);
+                let eta = '';
+                if (overall > 0 && overall < total) {
+                    const remain = Math.round((Date.now() - t0) / 1000 / overall * (total - overall));
+                    eta = `，预计剩余约 ${Math.floor(remain / 60)} 分 ${remain % 60} 秒`;
+                }
+                _poolStaleBar(`🛠 个股修复中… ${overall}/${total}（${Math.round(overall / total * 100)}%）`
+                    + `｜本批 ${s.done}/${s.total}，成功 ${s.ok} 失败 ${s.fail}｜当前 ${s.cur || '—'}${eta}`, 'run');
+            } else { clearInterval(t); resolve(last); }
+        }, 2000);
+    });
+}
+// 板块交给盘后下载后，等它跑完再刷新落后提示
+function _poolFixWaitDownload() {
+    const t = setInterval(async () => {
+        const st = await fetch('{{ url_for("download_data_bp.get_pipeline_status") }}').then(r => r.json()).catch(() => null);
+        if (!st) return;
+        const running = /进行中|初始化/.test(st.status || '');
+        if (!running) { clearInterval(t); refreshPoolStaleBar(); }
+    }, 5000);
+}
+// 停止：停客户端循环 + 叫停服务端修复任务（当前这只处理完即停）
+function poolFixStop() {
+    _poolFixRunning = false;
+    _poolStaleBar('⏹ 正在停止…（当前这只处理完即停）', 'warn');
+    fetch('/board_data/api/repair_stop', { method: 'POST' }).catch(() => {});
+}
+if (PAGE_MODE === 'download') refreshPoolStaleBar();
 
 document.getElementById('startBtn').onclick = function() {
     // 清空之前的数据

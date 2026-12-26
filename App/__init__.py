@@ -217,6 +217,12 @@ def register_blueprints(app):
         print(f"警告: 无法导入 superinvestor_route 蓝图: {e}")
 
     try:
+        from App.routes.data.watch_pool_route import watch_pool_bp
+        app.register_blueprint(watch_pool_bp)
+    except ImportError as e:
+        print(f"警告: 无法导入 watch_pool_route 蓝图: {e}")
+
+    try:
         from App.routes.data.stock_detail_route import stock_detail_bp
         app.register_blueprint(stock_detail_bp)
     except ImportError as e:
@@ -259,6 +265,13 @@ def register_blueprints(app):
         app.register_blueprint(trade_plan_bp)
     except ImportError as e:
         print(f"警告: 无法导入 trade_plan_route 蓝图: {e}")
+
+    # 交易规则（规则 / 买前检查 / 执行记录）
+    try:
+        from App.routes.trade.trade_rules_route import trade_rules_bp
+        app.register_blueprint(trade_rules_bp)
+    except ImportError as e:
+        print(f"警告: 无法导入 trade_rules_route 蓝图: {e}")
 
     # 持仓股票实时 15m 趋势
     try:

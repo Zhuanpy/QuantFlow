@@ -58,7 +58,22 @@ def resample_15m(df_15m: pd.DataFrame, period: str) -> pd.DataFrame:
     df = df_15m.copy()
     df['date'] = pd.to_datetime(df['date'])
 
-    if period == 'daily':
+    hm_all = df['date'].dt.strftime('%H:%M')
+    is_us = bool(((hm_all == '16:00') | (hm_all == '12:00') | (hm_all == '15:30')).any())
+    if is_us:
+        # 美股（美东）：09:30 连续到 16:00（半日市到 13:00），无午休。15m 标签是结束时间，
+        # 按「开盘后分钟数」向上取整到目标周期；60m → 10:30/11:30/…/15:30/16:00（最后一根半小时）。
+        day0 = df['date'].dt.normalize()
+        if period == 'daily':
+            df['_grp'] = day0 + pd.Timedelta(hours=16)
+        else:
+            step = 60 if period == '60m' else 30
+            mins = ((df['date'] - day0).dt.total_seconds() // 60 - 570).clip(lower=1)
+            # 封顶到当天实际收盘（全天 390 = 16:00，半日市 210 = 13:00），最后一根可不足 step
+            day_close = mins.groupby(day0).transform('max')
+            bucket = (((mins - 1) // step + 1) * step).clip(upper=day_close)
+            df['_grp'] = day0 + pd.to_timedelta(570 + bucket, unit='m')
+    elif period == 'daily':
         # 每天合并成一根，标签为 15:00（当日收盘）
         df['_grp'] = df['date'].dt.normalize() + pd.Timedelta(hours=15)
     else:

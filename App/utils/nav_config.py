@@ -19,7 +19,8 @@ NAV_SECTIONS = [
             {'title': None, 'links': [
                 {'endpoint': 'dl_bp.dl', 'label': '股票数据下载'},
                 {'endpoint': 'dl_funds_awkward_bp.download_funds_awake_index', 'label': '基金数据下载'},
-                {'endpoint': 'us_data.us_data_page', 'label': '美股 1m 数据下载'},
+                {'endpoint': 'us_data.us_stocks_page', 'label': '美股股票管理'},
+                {'endpoint': 'us_data.us_data_page', 'label': '美股数据维护'},
                 {'endpoint': 'data_bp.record_stock_minute', 'label': '股票分钟数据记录'},
                 {'endpoint': 'task_status.task_status_page', 'label': '每日任务状态看板'},
             ]},
@@ -59,6 +60,7 @@ NAV_SECTIONS = [
                 {'endpoint': 'stock_stats.page', 'label': '个股统计列表'},
                 {'endpoint': 'stock_trend.page', 'label': '个股打分历史'},
                 {'endpoint': 'compare_bp.compare_page', 'label': '多标的对比分析'},
+                {'endpoint': 'watch_pool.page', 'label': '📚 长期研究观察池'},
             ]},
             {'title': '资讯 / 美股', 'links': [
                 {'endpoint': 'news_hotspots_bp.hotspots_page', 'label': '新闻热点话题'},
@@ -85,6 +87,7 @@ NAV_SECTIONS = [
             {'title': '计划', 'links': [
                 {'endpoint': 'stock_pool.stock_pool_page', 'label': '股票池管理', 'pin': 3},
                 {'endpoint': 'stock_detail_bp.forecasts_page', 'label': '📐 我的预估', 'pin': 4},
+                {'endpoint': 'trade_rules.rules_page', 'label': '📏 交易规则'},
                 {'endpoint': 'trade_plan.trade_page', 'label': '交易管理'},
             ]},
             {'title': '执行', 'links': [

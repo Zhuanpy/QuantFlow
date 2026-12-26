@@ -11,8 +11,8 @@
 {% endif %}
 <div style="display:flex;gap:.25rem;margin-bottom:.85rem;border-bottom:2px solid #e5e7eb;align-items:flex-end;">
   {%- set _tabs = [
-    ('after_close', '/stock/'         ~ _qs, '📊 收盘后',   '完整 widget',           '#2563eb', '#eff6ff'),
     ('live',       '/stock/live'      ~ _qs, '⚡ 盘中',     '聚焦交易决策',           '#ea580c', '#fff7ed'),
+    ('after_close', '/stock/'         ~ _qs, '📊 收盘后',   '完整 widget',           '#2563eb', '#eff6ff'),
     ('replay',     '/stock/replay'    ~ _qs, '⏱ 历史回放', '时光机视角',             '#4f46e5', '#eef2ff'),
     ('reports',    '/stock/reports'   ~ _qs, '📑 分析报告', 'Claude 估值',           '#0f766e', '#f0fdfa')
   ] -%}
@@ -25,11 +25,18 @@
       <span style="font-size:.72rem;color:{{ '#9ca3af' if not active else fg }};opacity:{{ '1' if active else '.75' }};">{{ sub }}</span>
     </a>
   {%- endfor -%}
-  {%- if stock_code and stock_code|string|length == 6 and (stock_code|string).isdigit() %}
+  {#- 右侧按钮组：日K链接 + 调用方经 tabs_right 塞进来的控件（如周期选择），同一行居中对齐 -#}
+  {%- set _has_daily = stock_code and stock_code|string|length == 6 and (stock_code|string).isdigit() %}
+  {%- if _has_daily or tabs_right %}
+  <div style="margin-left:auto;align-self:center;margin-bottom:.3rem;display:flex;align-items:center;gap:.5rem;">
+    {%- if _has_daily %}
     <a href="/daily_viewer?stock={{ stock_code }}" target="_blank" rel="noopener"
        title="在日线查看器打开 {{ stock_code }}（日K / 财报 / 估值带）"
-       style="margin-left:auto;align-self:center;margin-bottom:.3rem;text-decoration:none;padding:.3rem .75rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#334155;font-size:.82rem;font-weight:500;white-space:nowrap;">
+       style="box-sizing:border-box;height:30px;display:inline-flex;align-items:center;text-decoration:none;padding:0 .75rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#334155;font-size:.82rem;font-weight:500;white-space:nowrap;">
       📈 日K数据 ↗
     </a>
+    {%- endif %}
+    {{ tabs_right or '' }}
+  </div>
   {%- endif %}
 </div>

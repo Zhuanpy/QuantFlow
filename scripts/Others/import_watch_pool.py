@@ -1,0 +1,36 @@
+"""把《股票分析_N家_日期.xlsx》整份导入观察池，页面 /watch_pool 查看。
+
+用法：
+    python scripts/Others/import_watch_pool.py "C:/.../股票分析_96家_20261226.xlsx"
+    python scripts/Others/import_watch_pool.py <文件> --dry-run     只检查，不写库
+
+每次导入都会全量替换旧数据；文件格式不对会直接报错，旧数据不动。
+"""
+import argparse
+import os
+import sys
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+
+def main():
+    ap = argparse.ArgumentParser(description='观察池 Excel 导入')
+    ap.add_argument('file')
+    ap.add_argument('--dry-run', action='store_true', help='只检查，不写库')
+    args = ap.parse_args()
+
+    from App import create_app
+    app = create_app()
+    with app.app_context():
+        from App.services.watch_pool_service import import_workbook, parse_workbook
+        if args.dry_run:
+            pool, sheets = parse_workbook(args.file)
+            print(f'检查通过：{len(pool)} 家；工作表 {"、".join(s["name"] for s in sheets)}')
+            return
+        r = import_workbook(args.file)
+        print(f'已导入 {r["count"]} 家；工作表 {"、".join(r["sheets"])}')
+        print(f'相比上次：新增 {len(r["added"])} {r["added"][:10]}，移出 {len(r["removed"])} {r["removed"][:10]}')
+
+
+if __name__ == '__main__':
+    main()
