@@ -260,7 +260,9 @@ def _query_trade_info(code: str, latest_close):
     info = {
         'holding': False,
         'quantity': 0,
-        'avg_cost': None,
+        'avg_cost': None,             # 剩余批次的买入均价（FIFO，不含费）
+        'diluted_cost': None,         # 摊薄成本价（含费，与券商账户一致）
+        'total_cost': None,           # 摊薄总成本；浮盈 = 市值 − total_cost
         'unrealized_pnl': None,
         'unrealized_return_rate': None,
         'trade_mode': None,           # 'simulate' / 'real' / None
@@ -281,6 +283,7 @@ def _query_trade_info(code: str, latest_close):
     pos = Position.query.filter_by(stock_code=code).first()
     qty = int(pos.total_quantity) if pos and pos.total_quantity else 0
     avg_cost = float(pos.avg_cost) if pos and pos.avg_cost else None
+    diluted = None
     holding_mode = None        # 当前持仓的交易模式（来自未平仓 buy 批次）
 
     # 2) Position 为空 → 按 FIFO 走 TradeRecord 算"当前未平仓批次"
@@ -317,6 +320,8 @@ def _query_trade_info(code: str, latest_close):
         if qty > 0:
             cost_sum = sum(l[0] * l[1] for l in lots)
             avg_cost = round(cost_sum / qty, 4)
+            from App.services.holding_cost import diluted_position
+            diluted = diluted_position(recs)
             # 当前持仓的 mode：用最新未平仓 lot（用户最近一次买入的模式）
             holding_mode = lots[-1][2]
 
@@ -348,6 +353,10 @@ def _query_trade_info(code: str, latest_close):
     buy_amount = (avg_cost * qty) if (avg_cost and qty > 0) else 0.0
     buy_fee = _estimate_trade_fee(buy_amount, 'buy')
     info['buy_fee'] = buy_fee
+    if qty > 0 and avg_cost:
+        # 只有 Position 表、没有逐笔成交时退回「均价 + 估算买入费」
+        info['total_cost'] = diluted['total_cost'] if diluted else round(buy_amount + buy_fee, 2)
+        info['diluted_cost'] = round(info['total_cost'] / qty, 4)
 
     if plan:
         info['active_plan'] = {
@@ -379,14 +388,13 @@ def _query_trade_info(code: str, latest_close):
         # 空仓时的「买入目标价」（MANUAL plan 的 target_price）
         info['buy_target'] = float(manual.target_price) if manual.target_price is not None else None
 
-    # 4) 浮盈/浮亏（持仓 + 有均价 + 有最新价时）：买入费计入成本
-    #    浮盈 = 市值 − (买入金额 + 买入费)；收益率 = 浮盈 / (买入金额 + 买入费)
+    # 4) 浮盈/浮亏（持仓 + 有均价 + 有最新价时）：摊薄成本口径，与券商账户一致
+    #    浮盈 = 市值 − 摊薄总成本；收益率 = 浮盈 / 摊薄总成本（成本已收回到 ≤0 时无意义，留空）
     if qty > 0 and avg_cost and latest_close:
-        cost_with_fee = avg_cost * qty + buy_fee
-        pnl = float(latest_close) * qty - cost_with_fee
-        rate = pnl / cost_with_fee if cost_with_fee else 0.0
+        pnl = float(latest_close) * qty - info['total_cost']
         info['unrealized_pnl'] = round(pnl, 2)
-        info['unrealized_return_rate'] = round(rate, 4)
+        if info['total_cost'] > 0:
+            info['unrealized_return_rate'] = round(pnl / info['total_cost'], 4)
 
     # 5) status_label & color：综合持仓 / plan.status
     if qty > 0:

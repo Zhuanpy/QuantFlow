@@ -768,7 +768,7 @@ function renderTradeInfo(t) {
       <span style="color:#6b7280;font-size:.78rem;">持仓:</span>
       <span><b style="font-family:monospace;">${t.quantity}</b> 股</span>
       <span style="color:#9ca3af;">|</span>
-      <span title="按 FIFO 从未平仓买入批次算的真实成本">均价 <b style="font-family:monospace;">${t.avg_cost != null ? t.avg_cost.toFixed(2) : '—'}</b></span>
+      <span title="摊薄成本，含费用，与券商账户一致；本批买入价 ${t.avg_cost != null ? t.avg_cost.toFixed(2) : '—'}">成本价 <b style="font-family:monospace;">${t.diluted_cost != null ? t.diluted_cost.toFixed(2) : '—'}</b></span>
       ${pnlSpan ? '<span style="color:#9ca3af;">|</span>' : ''}
       ${pnlSpan}
       ${plan}`;

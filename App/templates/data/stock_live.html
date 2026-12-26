@@ -714,14 +714,12 @@ function renderHoldingPanel(t, latestClose) {
     return;
   }
   // 浮盈用当前价(现价)实时重算，保证和"现价"一致；不再用服务端按日线收盘算的旧值
-  // 口径：买入费计入成本 —— 浮盈 = 市值 − (买入金额 + 买入费)，与真实账户对齐
-  const avg = t.avg_cost;
-  const buyFee = t.buy_fee || 0;
+  // 口径：摊薄成本（本轮买入实付 − 卖出实收），与券商账户的成本价 / 持仓盈亏一致
+  const avg = t.avg_cost, cost = t.diluted_cost;
   let pnl = null, rate = null;
-  if (t.quantity && avg && latestClose != null) {
-    const costWithFee = avg * t.quantity + buyFee;
-    pnl = latestClose * t.quantity - costWithFee;
-    rate = costWithFee ? pnl / costWithFee : null;
+  if (t.quantity && t.total_cost != null && latestClose != null) {
+    pnl = latestClose * t.quantity - t.total_cost;
+    rate = t.total_cost > 0 ? pnl / t.total_cost : null;
   }
   const pnlCol = pnl == null ? '#6b7280' : pnl > 0 ? '#b91c1c' : pnl < 0 ? '#15803d' : '#6b7280';
   const sign = pnl != null && pnl > 0 ? '+' : '';
@@ -729,9 +727,10 @@ function renderHoldingPanel(t, latestClose) {
   el.innerHTML = `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem .75rem;font-size:.86rem;">
       <div><span style="color:#6b7280;">数量</span><br><b style="font-family:monospace;">${t.quantity}</b> 股</div>
-      <div><span style="color:#6b7280;">均价</span><br><b style="font-family:monospace;">${avg != null ? avg.toFixed(2) : '—'}</b></div>
+      <div><span style="color:#6b7280;" title="摊薄成本 =（本轮买入实付 − 卖出实收）÷ 剩余股数，含费用，与券商账户一致">成本价</span><br><b style="font-family:monospace;">${cost != null ? cost.toFixed(2) : '—'}</b>
+        ${avg != null ? `<br><span style="color:#9ca3af;font-size:.7rem;" title="剩余股份的买入均价（先进先出，不含费），止损/止盈建议以它为基准">本批买入价 ${avg.toFixed(2)}</span>` : ''}</div>
       <div><span style="color:#6b7280;">现价 ${live ? '<span style="color:#ea580c;font-size:.7rem;">·盘中</span>' : '<span style="color:#9ca3af;font-size:.7rem;">·日线收盘</span>'}</span><br><b style="font-family:monospace;">${latestClose != null ? latestClose.toFixed(2) : '—'}</b></div>
-      <div><span style="color:#6b7280;" title="浮盈 = 市值 − (买入金额 + 买入费)，买入费已计入成本">浮盈 ${buyFee ? `<span style="color:#9ca3af;font-size:.68rem;">含买入费 ${buyFee.toFixed(2)}</span>` : ''}</span><br>
+      <div><span style="color:#6b7280;" title="持仓盈亏 = 市值 − 摊薄总成本，本轮已卖出部分的盈亏和费用都算在内">持仓盈亏</span><br>
         <b style="color:${pnlCol};font-family:monospace;">${pnl != null ? sign + pnl.toFixed(2) : '—'}</b>
         ${rate != null ? ` <span style="color:${pnlCol};font-size:.78rem;">(${sign}${(rate*100).toFixed(2)}%)</span>` : ''}
       </div>

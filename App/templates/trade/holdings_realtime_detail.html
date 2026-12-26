@@ -121,8 +121,8 @@ async function loadPositionInfo() {
             kindEl.innerHTML = '<span class="badge-holding">● 持仓中</span>';
             _show('sbQtyWrap'); _show('sbCostWrap');
             _setText('sbQty',  (me.net_quantity || 0).toLocaleString());
-            _setText('sbCost', me.avg_cost != null ? me.avg_cost.toFixed(4) : '-');
-            refPrices.avg_cost = me.avg_cost;
+            _setText('sbCost', me.diluted_cost != null ? me.diluted_cost.toFixed(4) : '-');
+            refPrices.avg_cost = me.diluted_cost;
         } else if (me.kind === 'watching') {
             kindEl.innerHTML = '<span class="badge-watching">◇ 等待入场</span>';
             _show('sbTargetWrap'); _show('sbSlWrap'); _show('sbTpWrap');

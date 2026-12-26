@@ -49,11 +49,12 @@ def get_current_holdings() -> List[Dict]:
     （否则 002850 这类会算成负数，被当成没持仓）。
 
     Returns:
-        List[{kind:'holding', stock_code, stock_name, net_quantity, avg_cost}]，按代码升序；
-        avg_cost 是剩余持仓的买入均价
+        List[{kind:'holding', stock_code, stock_name, net_quantity, avg_cost, diluted_cost}]，按代码升序；
+        avg_cost 是剩余持仓的买入均价，diluted_cost 是与券商一致的摊薄成本价
     """
     try:
         from App.models.trade.trade_records import TradeRecord
+        from App.services.holding_cost import diluted_position
         from App.services.ma_stop_signal import fifo_lots
 
         by_code = {}
@@ -73,6 +74,7 @@ def get_current_holdings() -> List[Dict]:
                 'stock_name': recs[-1].stock_name,
                 'net_quantity': qty,
                 'avg_cost': round(sum(l['quantity'] * l['price'] for l in lots) / qty, 4),
+                'diluted_cost': diluted_position(recs)['cost_price'],
             })
 
         out.sort(key=lambda x: x['stock_code'])

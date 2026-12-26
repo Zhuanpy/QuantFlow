@@ -147,7 +147,7 @@ function rowHtml(it) {
         ? `<span class="hr-badge holding">持仓</span>`
         : `<span class="hr-badge watching">关注</span>`;
     const qty   = isHold ? fmtInt(it.net_quantity) : fmtInt(it.target_quantity);
-    const cost  = isHold ? fmtNum(it.avg_cost) : `<span class="hr-muted">-</span>`;
+    const cost  = isHold ? fmtNum(it.diluted_cost) : `<span class="hr-muted">-</span>`;
     const tgt   = isHold ? `<span class="hr-muted">-</span>` : fmtNum(it.target_entry_price);
     const sl    = fmtNum(it.stop_loss_price);
     const tp    = fmtNum(it.take_profit_price);
