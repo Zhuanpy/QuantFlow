@@ -102,6 +102,7 @@ def import_workbook(path) -> dict:
     """用新 Excel 替换旧的 Excel 数据（同一事务，失败则保留旧数据）。
 
     手动添加的保留（新 Excel 里已有同一只则以 Excel 为准）；删除过的仍保持删除。
+    页面上更新过的现价如果比 Excel 里的日期新，保留新的，不会被旧价盖回去。
     """
     pool, sheets = parse_workbook(path)
     ensure_tables()
@@ -117,7 +118,15 @@ def import_workbook(path) -> dict:
     replaced = [r for r in manual if _codes(r.stock_code) & in_excel]
     kept = [r for r in manual if r not in replaced]
     replaced_names = [r.company for r in replaced if not r.deleted_at]
-    still_deleted = []
+    still_deleted, price_kept = [], []
+    prices = {r.stock_code: {k: getattr(r, k) for k in ('price', 'price_date', 'price_note', 'pe_ttm', 'from_high')}
+              for r in rows if r.price and r.price_date}
+    for r in pool:
+        p = prices.get(r['stock_code'])
+        if p and r['price_date'] and p['price_date'] > r['price_date']:
+            r.update(p, pe_ttm=p['pe_ttm'] if r['pe_ttm'] else None)     # Excel 特意留空的 PE 仍留空
+            revalue(r)
+            price_kept.append(r['company'])
     try:
         for r in rows:
             if r.source == 'excel' or r in replaced:
@@ -144,7 +153,8 @@ def import_workbook(path) -> dict:
     return {'count': len(pool), 'sheets': [s['name'] for s in sheets],
             'added': sorted(new - old), 'removed': sorted(old - new),
             'manual_kept': [r.company for r in kept if not r.deleted_at],
-            'manual_replaced': replaced_names, 'still_deleted': still_deleted}
+            'manual_replaced': replaced_names, 'still_deleted': still_deleted,
+            'price_kept': price_kept}
 
 
 # ---------------------------------------------------------------- 手动添加 / 删除 / 恢复
@@ -226,12 +236,25 @@ def _derive(r: dict):
     t = r['total_score'] = sum(scores) if None not in scores else None
     r['priority'] = ('待评估' if t is None else '核心研究' if t >= 85 else '重点跟踪' if t >= 75
                      else '普通观察' if t >= 65 else '降低优先级')
-    fair, price, buy = r['fair_value'], r['price'], r['buy_high']
-    r['mos'] = 1 - price / fair if fair and price else None
-    r['verdict'] = None
-    if fair and price and buy:
-        r['verdict'] = ('进入买入区' if price <= buy else '接近买入区' if price <= buy * 1.1
-                        else '合理，等待' if price <= fair * 1.05 else '偏贵')
+    r['mos'], r['verdict'] = valuation(r['fair_value'], r['price'], r['buy_high'])
+
+
+def valuation(fair, price, buy, high=None):
+    """→ (安全边际, 估值结论)。high = 乐观价值，只有核心估值附表用，超过即「高估」。"""
+    mos = 1 - price / fair if fair and price else None
+    if not (fair and price and buy):
+        return mos, None
+    return mos, ('进入买入区' if price <= buy else '接近买入区' if price <= buy * 1.1
+                 else '合理，等待' if price <= fair * 1.05
+                 else '偏贵' if high is None or price <= high else '高估')
+
+
+def revalue(r: dict):
+    """现价变了以后重算；「旧笔记，须先重估」这类人工写的结论保留。"""
+    mos, verdict = valuation(r['fair_value'], r['price'], r['buy_high'])
+    r['mos'] = mos
+    if r['verdict'] in (None, '进入买入区', '接近买入区', '合理，等待', '偏贵'):
+        r['verdict'] = verdict
 
 
 def add_manual(data: dict) -> dict:
@@ -319,6 +342,25 @@ def _live_code(row, us_active):
     return None
 
 
+def _sync_sheet(sheet: dict, price: dict) -> dict:
+    """「核心14家估值」附表里由现价算出来的列，跟着主表的现价走（公式同 Excel）。"""
+    head = sheet['rows'][0] if sheet['rows'] else []
+    need = ('代码', '现价', '现价对应PE', '合理价值(中性)', '乐观价值', '买入价上限', '安全边际', '距买入价上限', '结论')
+    if not all(h in head for h in need):
+        return sheet
+    code, px, pe, fair, high, buy, mos, dist, verdict = (head.index(h) for h in need)
+    for r in sheet['rows'][1:]:
+        new, old = price.get(r[code]), r[px]
+        if not new or not old or new == old:
+            continue
+        r[px] = new
+        if r[pe]:
+            r[pe] *= new / old
+        r[mos], r[verdict] = valuation(r[fair], new, r[buy], r[high])
+        r[dist] = r[buy] / new - 1 if r[buy] else None
+    return sheet
+
+
 def load_page() -> dict:
     ensure_tables()
     from App.models.data.UsStock import UsStock
@@ -326,10 +368,11 @@ def load_page() -> dict:
     us_active = {s for (s,) in db.session.query(UsStock.symbol).filter(UsStock.is_active.is_(True)).all()}
     rows = [dict(r.to_dict(), live_code=_live_code(r, us_active))
             for r in WatchPool.query.order_by(WatchPool.seq, WatchPool.id).all()]
+    price = {r['stock_code']: r['price'] for r in rows}
     deleted = [r for r in rows if r['deleted_at']]
     rows = [r for r in rows if not r['deleted_at']]
     _rank(rows)
     sheets = WatchPoolSheet.query.order_by(WatchPoolSheet.seq).all()
     meta = {'source_file': sheets[0].source_file,
             'imported_at': sheets[0].imported_at.strftime('%Y-%m-%d %H:%M')} if sheets else None
-    return {'rows': rows, 'deleted': deleted, 'meta': meta, 'sheets': [s.to_dict() for s in sheets]}
+    return {'rows': rows, 'deleted': deleted, 'meta': meta, 'sheets': [_sync_sheet(s.to_dict(), price) for s in sheets]}

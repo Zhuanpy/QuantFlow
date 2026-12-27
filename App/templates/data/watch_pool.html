@@ -7,9 +7,10 @@
             <h1 class="qf-head-title">📚 长期研究观察池</h1>
             <div class="qf-head-sub" id="sub">加载中…</div>
         </div>
-        <div class="qf-head-actions"><button type="button" class="qf-btn qf-btn-primary" id="addBtn">＋ 添加公司</button></div>
+        <div class="qf-head-actions"><button type="button" class="qf-btn qf-btn-secondary" id="helpBtn">字段说明</button> <button type="button" class="qf-btn qf-btn-secondary" id="pxBtn">更新现价</button> <button type="button" class="qf-btn qf-btn-primary" id="addBtn">＋ 添加公司</button></div>
     </div>
 
+    <div class="px" id="pxMsg" role="status" hidden></div>
     <div class="page-tabs" id="tabs"></div>
 
     <div id="poolView">
@@ -25,11 +26,16 @@
             <span class="count" id="count"></span>
         </div>
         <div class="tw"><table><thead id="ph"></thead><tbody id="pb"></tbody></table></div>
-        <div class="hint">价格、合理价值均为当地货币（美元 / 港元 / 人民币）；现价是「最近更新日期」当天的快照，不是实时行情。点表头排序；点一行展开其余字段，窗口较窄时放不下的列也会收进展开内容里。</div>
+        <div class="hint">价格、合理价值均为当地货币（美元 / 港元 / 人民币）；现价是「最近更新日期」当天的快照，点右上角「更新现价」才会刷新。点表头排序，鼠标停在表头上可看字段说明；点一行展开其余字段，表头颜色区分三类字段：蓝 = 评分，绿 = 估值与价格，黄 = 研究记录；窗口较窄时放不下的列也会收进展开内容里。</div>
     </div>
     <div id="sheetView" hidden></div>
 
     <div id="toast" role="status" hidden></div>
+
+    <dialog id="helpDlg" aria-labelledby="helpTitle">
+        <div class="help-head"><h2 id="helpTitle">字段说明</h2><button type="button" class="qf-btn qf-btn-secondary" id="helpClose">关闭</button></div>
+        <div id="helpBody"></div>
+    </dialog>
 
     <dialog id="addDlg">
         <form id="addForm">
@@ -94,11 +100,26 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #475569; font-size: .76rem; font-weight: 600; border-bottom-color: #cbd5e1; }
 .wp th button { all: unset; cursor: pointer; }
 .wp th button:hover, .wp th button:focus-visible { color: #312e81; text-decoration: underline; }
-.wp .n { text-align: right; font-variant-numeric: tabular-nums; }
+.wp .n { text-align: left; font-variant-numeric: tabular-nums; }
 .wp td.t { white-space: normal; min-width: 210px; max-width: 300px; line-height: 1.5; color: #334155; }
 .wp #sheetView td.t { min-width: 320px; max-width: 520px; }
 .wp td.w { white-space: normal; min-width: 120px; line-height: 1.5; }
-.wp tbody tr:hover td { background: #f8fafc; }
+/* 字段分组配色，分组同「字段说明」：评分=靛蓝，估值与价格=青绿，研究记录=琥珀 */
+.wp td.g-score { background: #fafaff; }
+.wp td.g-val { background: #f6fdfb; }
+.wp td.g-res { background: #fffdf6; }
+.wp th.g-score { background: #e0e7ff; color: #3730a3; box-shadow: inset 0 3px #6366f1; }
+.wp th.g-val { background: #ccfbf1; color: #115e59; box-shadow: inset 0 3px #14b8a6; }
+.wp th.g-res { background: #fef3c7; color: #92400e; box-shadow: inset 0 3px #f59e0b; }
+.wp th.g-score button, .wp th.g-val button, .wp th.g-res button { text-decoration-color: currentColor; }
+.wp .help h3.g-score { color: #4338ca; } .wp .help h3.g-val { color: #0f766e; } .wp .help h3.g-res { color: #b45309; }
+.wp .help h3::before { content: ''; display: inline-block; width: .65rem; height: .65rem; margin-right: .45rem; border-radius: 3px; background: currentColor; }
+.wp .pos { color: #15803d; font-weight: 600; }
+.wp .neg { color: #b91c1c; font-weight: 600; }
+.wp .heat { display: inline-block; min-width: 2.1rem; padding: .05rem .4rem; border-radius: 6px; text-align: center; color: #1e1b4b; }
+.wp .total { font-weight: 700; }
+.wp .mk { font-weight: 600; } .wp .mk.us { color: #1d4ed8; } .wp .mk.hk { color: #a21caf; } .wp .mk.cn { color: #c2410c; }
+.wp tbody tr:hover td { background: #eef2f7; }
 .wp .fix { position: sticky; left: 0; z-index: 1; background: #fff; border-right: 1px solid #e2e8f0; min-width: 150px; white-space: normal; }
 .wp th.fix { z-index: 3; background: #f8fafc; }
 .wp .co { font-weight: 700; color: #0f172a; }
@@ -144,6 +165,17 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp .short { display: flex; flex-wrap: wrap; gap: .5rem 1.6rem; margin-top: .8rem; }
 .wp .detail dt { font-size: .74rem; color: #64748b; }
 .wp .detail dd { color: #1e293b; }
+.wp .px { position: relative; margin-bottom: .9rem; padding: .65rem 2.6rem .65rem .9rem; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; font-size: .84rem; line-height: 1.7; color: #334155; }
+.wp .px.bad { border-color: #fca5a5; }
+.wp .px button { position: absolute; top: .45rem; right: .6rem; border: 0; background: none; color: #64748b; font: inherit; cursor: pointer; }
+.wp #helpDlg { padding-top: 0; }
+.wp .help-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; padding: 1rem 0 .7rem; background: #fff; border-bottom: 1px solid #e2e8f0; }
+.wp .help-head h2 { margin: 0; }
+.wp .help dl { display: grid; grid-template-columns: 8.5rem 1fr; gap: .5rem 1rem; font-size: .85rem; line-height: 1.65; }
+.wp .help dt { font-weight: 600; color: #0f172a; }
+.wp .help dd { color: #334155; white-space: pre-line; }
+.wp th button[title] { text-decoration: underline dotted #94a3b8; text-underline-offset: 3px; }
+@media (max-width: 700px) { .wp .help dl { grid-template-columns: 1fr; gap: .1rem; } .wp .help dd { margin-bottom: .6rem; } }
 .wp .hint, .wp .intro { font-size: .8rem; color: #64748b; line-height: 1.7; margin-top: .6rem; }
 .wp .intro { margin: 0 0 .7rem; }
 .wp .empty { padding: 2rem; text-align: center; color: #64748b; }
@@ -178,6 +210,45 @@ const COLS = [
     ['score_finance', '财务质量<wbr>(20)', 'n'], ['score_brand', '品牌价值<wbr>(15)', 'n'],
     ['research_status', '研究<wbr>状态', 's'], ['notes', '个人研究备注', 't'], ['list_type', '名单<wbr>分类', 'g'], ['price_date', '最近更新<wbr>日期', 's'],
 ];
+// 字段说明：表头悬停提示和「字段说明」窗口共用。规则改动时要和 watch_pool_service._derive / _rank 一起改
+const HELP = [
+    ['评分（只看公司质量，不看价格）', {
+        total_score: '五项评分相加，满分 100。是 AI 的初步定性判断，用来排研究顺序，不是精确测量。缺任何一项就不算总分。',
+        rank_all: '按总分在整个观察池里的名次，同分同名次。',
+        rank_market: '按总分在同一市场（美股 / 港股 / 沪深A股）里的名次，同分同名次。',
+        priority: '由总分决定：\n≥85 核心研究：持续深度研究，等待合理估值\n75–84 重点跟踪：定期更新财务与竞争格局\n65–74 普通观察：跟踪关键经营指标\n<65 降低优先级：暂时不值得投入大量时间\n没有总分则为「待评估」。',
+        score_moat: '满分 25。竞争优势是否难以复制、能否长期维持？看市场份额、转换成本、网络效应、成本优势、ROIC（投入资本回报率）。',
+        score_culture: '满分 20。管理层是否诚信、理性、重视股东？看资本配置、关联交易、薪酬激励、回购和分红纪律。',
+        score_growth: '满分 20。未来 5–10 年增长来自哪里、空间多大？看市场空间、渗透率、海外扩张、新业务贡献。',
+        score_finance: '满分 20。能否持续创造现金和高回报？看收入利润趋势、自由现金流、ROIC、毛利率、净负债。',
+        score_brand: '满分 15。客户是否信任品牌并愿意付溢价？看价格溢价、复购率、忠诚度、渠道议价力。',
+    }],
+    ['估值与价格（当地货币）', {
+        fair_value: '估算的每股合理价值。Excel 里的核心公司 = 2027 年预期每股收益 × 合理 PE（中性情景；伯克希尔用 PB）。假设一变，数字就变；没做估值的公司为空。',
+        price: '「最近更新日期」当天的价格快照，不会自动变。点右上角「更新现价」刷新：从腾讯行情取最新价，取不到时用本地最新收盘价，再不行就保留旧价。',
+        mos: '= 1 − 现价 ÷ 合理价值\n正数：现价比合理价值便宜，越大余地越多\n负数：现价比合理价值贵，没有缓冲\n例：合理价值 100，现价 70 → 30%；现价 110 → −10%。\n正数不等于可以买，还要看是否到了买入价上限。',
+        buy_high: '现价跌到这个价或更低，才算进入买入区。Excel 里 = 合理价值 ×（1 − 最低折扣），越不确定的公司折扣要求越高，每家不同。',
+        buy_low: '更保守的买入价。Excel 里 = 合理价值 ×（1 − 最高折扣）。只作参考，不影响「估值结论」。',
+        verdict: '按顺序判断：\n进入买入区：现价 ≤ 买入价上限\n接近买入区：现价比买入价上限最多高 10%\n合理，等待：现价比合理价值最多高 5%（安全边际不低于 −5%）\n偏贵：比以上都高\n「旧笔记，须先重估」表示估值已过时；没有估值的公司为空。',
+        pe_ttm: '市盈率 = 股价 ÷ 最近 12 个月每股收益。低不一定便宜，高也不一定贵，周期股尤其容易误导；「亏损」表示没有有意义的 PE。\n随「更新现价」一起更新；只能用本地价时按股价涨跌比例估算。Excel 里特意留空的不填。',
+        from_high: '现价相对过去 52 周最高价的跌幅。−16% 表示比高点低 16%，0% 表示就在高点。跌得多不代表便宜。随「更新现价」一起更新。',
+        price_date: '现价对应的交易日（当地日期）。带「盘中」的是当天还没收盘时取的价，收盘后再更新一次才是收盘价。离今天较久时，安全边际和估值结论也要按最新价重新看。',
+    }],
+    ['研究记录', {
+        moat: '公司靠什么长期赚钱、别人为什么难以抢走。',
+        growth_watch: '未来增长主要看哪些业务，跟踪财报时重点核对。',
+        risks: '可能推翻判断的因素，以及还没核实的问题。',
+        research_status: '研究做到哪一步：未开始、资料收集中、初步研究、深度研究、持续跟踪、暂时搁置。',
+        list_type: '优先15家：最先细看的公司，是研究顺序，不是买入排名\n推荐名单：AI 推荐的其余公司\n您指定保留：不在 AI 推荐内，按你的要求保留\n手动添加：在本页面添加的公司',
+        notes: '个人笔记。A+H 两地上市的公司合并为一行、现价用 A 股价格，H 股价格和折溢价写在这里。',
+    }],
+];
+const NOTE = Object.assign({}, ...HELP.map(g => g[1]));
+const GROUPS = ['g-score', 'g-val', 'g-res'];             // 与 HELP 三组一一对应
+const groupOf = k => GROUPS[HELP.findIndex(g => k in g[1])] || '';
+const MAXS = {total_score: 100, score_moat: 25, score_culture: 20, score_growth: 20, score_finance: 20, score_brand: 15};
+const MK = {'美股': 'us', '港股': 'hk', '沪深A股': 'cn'};
+
 // 精简模式：这些字段始终在展开内容里；放不下时再按 DROP 的顺序把列收进去
 const DETAIL = ['moat', 'growth_watch', 'risks', 'notes'];
 const DROP = ['list_type', 'rank_market', 'from_high', 'buy_low', 'industry', 'pe_ttm', 'rank_all', 'price_date', 'fair_value', 'research_status',
@@ -194,6 +265,19 @@ function fmt(v, kind) {
     if (v === null || v === '') return NIL;
     return kind === 'g' ? tag(v) : kind === 'p' ? price(v) : kind === 'c' ? pct(v) : esc(v);
 }
+// 盘中取的价要标出来，别当成收盘价
+function paint(v, k, kind) {
+    const text = fmt(v, kind);
+    if (v === null || v === '') return text;
+    if (k === 'mos') return `<span class="${v < 0 ? 'neg' : 'pos'}">${text}</span>`;       // 便宜绿、偏贵红，与估值结论标签一致
+    if (k === 'market') return `<span class="mk ${MK[v] || ''}">${text}</span>`;
+    if (MAXS[k]) {                                         // 得分占满分的比例越高底色越深（50% 以下不上色）
+        const a = Math.max(0, v / MAXS[k] - .5) * .7;
+        return `<span class="heat ${k === 'total_score' ? 'total' : ''}" style="background:rgba(99,102,241,${a.toFixed(2)})">${text}</span>`;
+    }
+    return text;
+}
+const value = (r, k, kind) => paint(r[k], k, kind) + (k === 'price_date' && r.price_note ? `<span class="code">${esc(r.price_note)}</span>` : '');
 function cell(r, [key, , kind]) {
     const v = r[key];
     if (kind === 'co') {
@@ -205,11 +289,11 @@ function cell(r, [key, , kind]) {
             + (fit ? `<span class="code">${esc(r.stock_code)}</span>` : '') + '</div>'
             + `<button type="button" class="del" data-del="${r.id}" aria-label="删除 ${esc(v)}">删除</button></div></td>`;
     }
-    return `<td class="${NUMERIC.has(kind) ? 'n' : (kind === 't' || kind === 'w' ? kind : '')}">${fmt(v, kind)}</td>`;
+    return `<td class="${groupOf(key)} ${NUMERIC.has(kind) ? 'n' : (kind === 't' || kind === 'w' ? kind : '')}">${value(r, key, kind)}</td>`;
 }
 function detail(r, cols) {
     const rest = COLS.filter(c => c[0] !== 'stock_code' && !cols.includes(c));
-    const dl = list => list.map(([k, label, kind]) => `<dl><dt>${label}</dt><dd>${fmt(r[k], kind)}</dd></dl>`).join('');
+    const dl = list => list.map(([k, label, kind]) => `<dl><dt>${label}</dt><dd>${value(r, k, kind)}</dd></dl>`).join('');
     return `<tr class="detail"><td colspan="${cols.length}"><div class="long">${dl(rest.filter(c => c[2] === 't'))}</div>`
          + `<div class="short">${dl(rest.filter(c => c[2] !== 't'))}</div></td></tr>`;
 }
@@ -256,8 +340,8 @@ function draw(rows) {
     const cols = shown();
     $('ph').innerHTML = '<tr>' + cols.map(([k, label, kind]) => {
         const on = sort && sort.key === k;
-        return `<th class="${kind === 'co' ? 'fix' : ''} ${NUMERIC.has(kind) ? 'n' : ''}" ${on ? `aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>`
-             + `<button type="button" data-k="${k}">${label}${on ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
+        return `<th class="${groupOf(k)} ${kind === 'co' ? 'fix' : ''} ${NUMERIC.has(kind) ? 'n' : ''}" ${on ? `aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>`
+             + `<button type="button" data-k="${k}"${NOTE[k] ? ` title="${esc(NOTE[k])}"` : ''}>${label}${on ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
     }).join('') + '</tr>';
     $('pb').innerHTML = rows.map(r => `<tr class="main" data-id="${r.id}">` + cols.map(c => cell(r, c)).join('') + '</tr>'
         + (mode === 'fit' && open.has(r.id) ? detail(r, cols) : '')).join('')
@@ -287,6 +371,7 @@ function render() {
 const PCT_H = /折扣|安全边际|距买入价/, PRICE_H = /价|价值/;
 function sheetCell(v, h, numeric) {
     if (v === null) return `<td>${NIL}</td>`;
+    if (isNum(v) && numeric && h === '安全边际') return `<td class="n">${paint(v, 'mos', 'c')}</td>`;
     if (isNum(v)) return `<td class="${numeric ? 'n' : ''}">${numeric && PCT_H.test(h) ? pct(v) : numeric && PRICE_H.test(h) && !/PE/.test(h) ? price(v) : plain(v)}</td>`;
     if (h === '变动' || h === '结论') return `<td>${tag(v)}</td>`;
     return `<td class="${v.length > 24 ? 't' : 'w'}">${esc(v)}</td>`;
@@ -420,6 +505,35 @@ $('pb').onclick = async e => {
 $('sheetView').onclick = e => { const b = e.target.closest('[data-restore]'); if (b) { b.disabled = true; restore(b.dataset.restore); } };
 
 $('addBtn').onclick = () => { $('addErr').textContent = ''; if (market) $('addForm').market.value = market; $('addDlg').showModal(); };
+function pxMessage(html, bad) {
+    $('pxMsg').innerHTML = html + '<button type="button" aria-label="关闭">✕</button>';
+    $('pxMsg').classList.toggle('bad', !!bad);
+    $('pxMsg').hidden = false;
+    $('pxMsg').querySelector('button').onclick = () => { $('pxMsg').hidden = true; };
+}
+$('pxBtn').onclick = async () => {
+    const b = $('pxBtn');
+    b.disabled = true; b.textContent = '更新中…';
+    try {
+        const d = (await api('/api/watch_pool/refresh_price', 'POST')).row;
+        await load();
+        const line = (label, list) => list.length ? `<div><b>${label}：</b>${esc(list.join('、'))}</div>` : '';
+        pxMessage(`<div>${d.updated} 家有新价格，${d.same} 家已是最新` + (d.failed.length ? `，${d.failed.length} 家没取到、保留旧价` : '') + '。</div>'
+            + line('估值结论变化', d.verdicts) + line('没取到', d.failed)
+            + line('腾讯行情没取到，改用本地收盘价（PE 为估算）', d.local)
+            + line('盘中价，收盘后请再更新一次', d.intraday)
+            + line('价格变动超过 30%，请核对是否拆股；拆股后合理价值和买入价也要改', d.jumps), d.failed.length);
+    } catch (e) { pxMessage(esc('更新失败：' + e.message), true); }
+    b.disabled = false; b.textContent = '更新现价';
+};
+
+$('helpBody').innerHTML = HELP.map(([title, notes], i) => `<div class="help"><h3 class="${GROUPS[i]}">${title}</h3><dl>` + Object.entries(notes).map(([k, text]) =>
+    `<dt>${COLS.find(c => c[0] === k)[1]}</dt><dd>${esc(text)}</dd>`).join('') + '</dl></div>').join('');
+$('helpBtn').onclick = () => { $('helpDlg').showModal(); $('helpDlg').scrollTop = 0; };
+$('helpClose').onclick = () => $('helpDlg').close();
+$('helpDlg').onclick = e => { if (e.target === $('helpDlg')) {      // 点窗口外面关闭（内边距也算 target，所以按坐标判断）
+    const b = $('helpDlg').getBoundingClientRect();
+    if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) $('helpDlg').close(); } };
 $('addCancel').onclick = () => $('addDlg').close();
 $('addForm').onsubmit = async e => {
     e.preventDefault();

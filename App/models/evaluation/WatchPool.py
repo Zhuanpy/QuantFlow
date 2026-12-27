@@ -8,7 +8,7 @@
   服务层按同一套公式算。排名随增删变化，读取时统一现算，rank_* 两列只是导入时的留底。
 - 删除是打 deleted_at 标记，可恢复；重新导入 Excel 不会让删过的公司回来，也不会冲掉手动添加的。
 
-现价是 price_date 当天的快照，不是实时行情。
+现价是 price_date 当天的快照，不是实时行情；页面「更新现价」按钮手动刷新（services/watch_pool_price.py）。
 """
 import json
 from datetime import datetime
@@ -53,6 +53,7 @@ class WatchPool(db.Model):
     pe_ttm = db.Column(db.String(20), comment='PE(TTM)，亏损公司为文字「亏损」')
     from_high = db.Column(_Double, comment='距52周高点，如 -0.16')
     price_date = db.Column(db.Date, comment='最近更新日期')
+    price_note = db.Column(db.String(20), comment='盘中取的价标「盘中 10:30」，收盘价为 NULL')
     notes = db.Column(db.Text, comment='个人研究备注')
     list_type = db.Column(db.String(20), comment='名单分类')
     source = db.Column(db.String(10), nullable=False, default='excel', server_default='excel',
@@ -62,6 +63,7 @@ class WatchPool(db.Model):
     # 表已存在时靠这里补列（项目没有迁移工具）
     _ADD_COLUMNS = {
         'source': "VARCHAR(10) NOT NULL DEFAULT 'excel' COMMENT '来源 excel / manual'",
+        'price_note': "VARCHAR(20) NULL COMMENT '盘中取的价标「盘中 10:30」，收盘价为 NULL'",
         'deleted_at': "DATETIME NULL COMMENT '删除时间，NULL = 在池中'",
     }
 
@@ -72,7 +74,7 @@ class WatchPool(db.Model):
 
     def to_dict(self):
         d = {k: getattr(self, k) for k in self.FIELDS}
-        d.update(id=self.id, source=self.source,
+        d.update(id=self.id, source=self.source, price_note=self.price_note,
                  deleted_at=self.deleted_at.strftime('%Y-%m-%d %H:%M') if self.deleted_at else None)
         d['price_date'] = self.price_date.isoformat() if self.price_date else None
         return d

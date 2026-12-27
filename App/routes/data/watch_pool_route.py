@@ -39,6 +39,12 @@ def api_watch_pool_add():
     return _run('添加', lambda: add_manual(request.get_json(silent=True) or {}))
 
 
+@watch_pool_bp.route('/api/watch_pool/refresh_price', methods=['POST'])
+def api_watch_pool_refresh_price():
+    from App.services.watch_pool_price import refresh_prices
+    return _run('更新现价', refresh_prices)
+
+
 @watch_pool_bp.route('/api/watch_pool/<int:row_id>', methods=['DELETE'])
 def api_watch_pool_delete(row_id):
     from App.services.watch_pool_service import set_deleted
