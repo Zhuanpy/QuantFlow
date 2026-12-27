@@ -4,7 +4,8 @@
     python scripts/Others/import_watch_pool.py "C:/.../股票分析_96家_20261226.xlsx"
     python scripts/Others/import_watch_pool.py <文件> --dry-run     只检查，不写库
 
-每次导入都会全量替换旧数据；文件格式不对会直接报错，旧数据不动。
+每次导入都会替换掉旧的 Excel 数据；页面上手动添加的保留，删除过的仍保持删除。
+文件格式不对会直接报错，旧数据不动。
 """
 import argparse
 import os
@@ -30,6 +31,10 @@ def main():
         r = import_workbook(args.file)
         print(f'已导入 {r["count"]} 家；工作表 {"、".join(r["sheets"])}')
         print(f'相比上次：新增 {len(r["added"])} {r["added"][:10]}，移出 {len(r["removed"])} {r["removed"][:10]}')
+        for key, label in (('manual_kept', '保留手动添加'), ('manual_replaced', '手动添加的已改用 Excel 数据'),
+                           ('still_deleted', '之前删除过、仍不显示')):
+            if r[key]:
+                print(f'{label}：{"、".join(r[key])}')
 
 
 if __name__ == '__main__':

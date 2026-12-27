@@ -2,8 +2,11 @@
 """长期研究观察池（eval_watch_pool / eval_watch_pool_sheet）—— 美股、港股、A 股一张表。
 
 来源是对话里做的 Excel《股票分析_N家_日期.xlsx》，用 scripts/Others/import_watch_pool.py
-整份导入（全量替换）；页面 /watch_pool 只读。总分、排名、估值结论等公式列存的是
-Excel 算好的结果，不在这里重算 —— 改分请改 Excel 再导入，避免两边口径漂移。
+整份导入；也可以在页面 /watch_pool 手动添加、删除。
+
+- source=excel 的行，总分、估值结论等公式列存 Excel 算好的结果；source=manual 的行在
+  服务层按同一套公式算。排名随增删变化，读取时统一现算，rank_* 两列只是导入时的留底。
+- 删除是打 deleted_at 标记，可恢复；重新导入 Excel 不会让删过的公司回来，也不会冲掉手动添加的。
 
 现价是 price_date 当天的快照，不是实时行情。
 """
@@ -52,6 +55,15 @@ class WatchPool(db.Model):
     price_date = db.Column(db.Date, comment='最近更新日期')
     notes = db.Column(db.Text, comment='个人研究备注')
     list_type = db.Column(db.String(20), comment='名单分类')
+    source = db.Column(db.String(10), nullable=False, default='excel', server_default='excel',
+                       comment='来源 excel / manual')
+    deleted_at = db.Column(db.DateTime, comment='删除时间，NULL = 在池中')
+
+    # 表已存在时靠这里补列（项目没有迁移工具）
+    _ADD_COLUMNS = {
+        'source': "VARCHAR(10) NOT NULL DEFAULT 'excel' COMMENT '来源 excel / manual'",
+        'deleted_at': "DATETIME NULL COMMENT '删除时间，NULL = 在池中'",
+    }
 
     FIELDS = ('market', 'industry', 'company', 'stock_code', 'total_score', 'rank_all', 'rank_market',
               'priority', 'moat', 'growth_watch', 'risks', 'score_moat', 'score_culture', 'score_growth',
@@ -60,6 +72,8 @@ class WatchPool(db.Model):
 
     def to_dict(self):
         d = {k: getattr(self, k) for k in self.FIELDS}
+        d.update(id=self.id, source=self.source,
+                 deleted_at=self.deleted_at.strftime('%Y-%m-%d %H:%M') if self.deleted_at else None)
         d['price_date'] = self.price_date.isoformat() if self.price_date else None
         return d
 
@@ -84,9 +98,14 @@ class WatchPoolSheet(db.Model):
 
 
 def ensure_tables():
-    """惰性建表（项目不做全局 create_all，也没有迁移工具）。"""
+    """惰性建表 + 缺列自动补齐（项目不做全局 create_all，也没有迁移工具）。"""
     eng = db.engines[_BIND]
     insp = db.inspect(eng)
     for m in (WatchPool, WatchPoolSheet):
         if not insp.has_table(m.__tablename__):
             m.__table__.create(bind=eng)
+    have = {c['name'] for c in db.inspect(eng).get_columns(WatchPool.__tablename__)}
+    with eng.begin() as conn:
+        for name, ddl in WatchPool._ADD_COLUMNS.items():
+            if name not in have:
+                conn.execute(db.text(f'ALTER TABLE {WatchPool.__tablename__} ADD COLUMN {name} {ddl}'))
