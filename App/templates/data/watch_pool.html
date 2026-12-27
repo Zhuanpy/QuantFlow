@@ -7,7 +7,7 @@
             <h1 class="qf-head-title">📚 长期研究观察池</h1>
             <div class="qf-head-sub" id="sub">加载中…</div>
         </div>
-        <div class="qf-head-actions"><button type="button" class="qf-btn qf-btn-secondary" id="helpBtn">字段说明</button> <button type="button" class="qf-btn qf-btn-secondary" id="pxBtn">更新现价</button> <button type="button" class="qf-btn qf-btn-primary" id="addBtn">＋ 添加公司</button></div>
+        <div class="qf-head-actions"><button type="button" class="qf-btn qf-btn-secondary" id="helpBtn">字段说明</button> <button type="button" class="qf-btn qf-btn-secondary" id="pxBtn">更新现价</button> <button type="button" class="qf-btn qf-btn-secondary" id="klBtn">K线数据</button> <button type="button" class="qf-btn qf-btn-primary" id="addBtn">＋ 添加公司</button></div>
     </div>
 
     <div class="px" id="pxMsg" role="status" hidden></div>
@@ -19,6 +19,7 @@
             <select id="fPriority" aria-label="研究优先级"></select>
             <select id="fList" aria-label="名单分类"></select>
             <select id="fVerdict" aria-label="估值结论"></select>
+            <select id="fDue" aria-label="估值状态"></select>
             <select id="fIndustry" aria-label="行业/板块"></select>
             <input id="q" type="search" placeholder="搜索公司 / 代码 / 备注" aria-label="搜索">
             <button class="link" id="reset" type="button">清除筛选</button>
@@ -37,14 +38,43 @@
         <div id="helpBody"></div>
     </dialog>
 
+    <dialog id="klDlg" aria-labelledby="klTitle">
+        <div class="help-head"><h2 id="klTitle">K线数据</h2>
+            <div class="kl-act">
+                <button type="button" class="qf-btn qf-btn-secondary" id="klCheck">重新检测</button>
+                <button type="button" class="qf-btn qf-btn-secondary" id="klStop" hidden>停止</button>
+                <button type="button" class="qf-btn qf-btn-primary" id="klRun" disabled>一键更新</button>
+                <button type="button" class="qf-btn qf-btn-secondary" id="klClose">关闭</button>
+            </div></div>
+        <div id="klJob" role="status"></div>
+        <div id="klBody"></div>
+    </dialog>
+
+    <dialog id="chartDlg" aria-labelledby="chartTitle">
+        <div class="help-head"><h2 id="chartTitle"></h2><button type="button" class="qf-btn qf-btn-secondary" id="chartClose">关闭</button></div>
+        <div id="chartNote" class="hint"></div>
+        <div id="chart"></div>
+    </dialog>
+
+    <dialog id="valDlg" aria-labelledby="valTitle">
+        <div class="help-head"><h2 id="valTitle">估值历史</h2>
+            <div class="kl-act">
+                <button type="button" class="qf-btn qf-btn-primary" id="valOk" title="看过新财报，数字不用改：估值日期改成今天">标为已复核</button>
+                <button type="button" class="qf-btn qf-btn-secondary" id="valEdit">修改估值</button>
+                <button type="button" class="qf-btn qf-btn-secondary" id="valClose">关闭</button>
+            </div></div>
+        <div id="valBody"></div>
+    </dialog>
+
     <dialog id="addDlg">
         <form id="addForm">
-            <h2>添加公司</h2>
+            <h2 id="addTitle">添加公司</h2>
             <div class="grid">
                 <label>市场<select name="market"><option>美股</option><option>港股</option><option>沪深A股</option></select></label>
                 <label>股票代码<input name="stock_code" required maxlength="16" autocomplete="off" placeholder="MSFT / 0700 / 600519"></label>
                 <label>公司<input name="company" maxlength="100" placeholder="A 股可留空，自动填"></label>
                 <label>行业/板块<input name="industry" maxlength="50" list="indList"></label>
+                <label>研究状态<select name="research_status"><option>未开始</option><option>资料收集中</option><option>初步研究</option><option>深度研究</option><option>持续跟踪</option><option>暂时搁置</option></select></label>
             </div>
             <datalist id="indList"></datalist>
             <h3>评分（五项都填才算总分）</h3>
@@ -72,6 +102,7 @@
             </div>
             <div class="err" id="addErr" role="alert"></div>
             <div class="foot">
+                <button type="button" class="link danger" id="editDel" hidden>删除这家公司</button>
                 <button type="button" class="qf-btn qf-btn-secondary" id="addCancel">取消</button>
                 <button type="submit" class="qf-btn qf-btn-primary" id="addSave">添加</button>
             </div>
@@ -133,6 +164,8 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp .nil { color: #cbd5e1; }
 .wp td.fix .row { display: flex; justify-content: space-between; align-items: flex-start; gap: .4rem; }
 .wp .del { border: 0; background: none; color: #94a3b8; font: inherit; font-size: .76rem; cursor: pointer; padding: 0 .2rem; white-space: nowrap; }
+.wp .link.danger { margin-right: auto; color: #b91c1c; }
+.wp .del.kl { color: #4f46e5; }
 .wp .del:hover, .wp .del:focus-visible { color: #b91c1c; text-decoration: underline; }
 .wp #toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); z-index: 300; background: #1e293b; color: #fff; padding: .65rem 1.1rem; border-radius: 10px; font-size: .86rem; box-shadow: 0 8px 24px rgba(15, 23, 42, .25); }
 .wp #toast button { border: 0; background: none; color: #a5b4fc; font: inherit; font-weight: 700; cursor: pointer; margin-left: .7rem; }
@@ -144,7 +177,7 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp dialog .five { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
 .wp dialog label { display: block; font-size: .78rem; color: #475569; }
 .wp dialog input, .wp dialog select, .wp dialog textarea { display: block; width: 100%; margin-top: .2rem; padding: .42rem .55rem; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font: inherit; font-size: .85rem; color: #1e293b; }
-.wp dialog textarea { resize: vertical; }
+.wp dialog input:disabled, .wp dialog select:disabled { background: #f1f5f9; color: #64748b; } .wp dialog textarea { resize: vertical; }
 .wp dialog .err { color: #b91c1c; font-size: .84rem; margin-top: .8rem; }
 .wp dialog .err:empty { display: none; }
 .wp dialog .foot { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1rem; }
@@ -168,7 +201,24 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp .px { position: relative; margin-bottom: .9rem; padding: .65rem 2.6rem .65rem .9rem; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; font-size: .84rem; line-height: 1.7; color: #334155; }
 .wp .px.bad { border-color: #fca5a5; }
 .wp .px button { position: absolute; top: .45rem; right: .6rem; border: 0; background: none; color: #64748b; font: inherit; cursor: pointer; }
-.wp #helpDlg { padding-top: 0; }
+.wp #helpDlg, .wp #klDlg, .wp #chartDlg, .wp #valDlg { padding-top: 0; }
+.wp .due { display: inline-block; margin-top: .15rem; padding: .05rem .5rem; border: 0; border-radius: 999px; background: #b45309; color: #fff; font: inherit; font-size: .74rem; cursor: pointer; }
+.wp .due:hover, .wp .due:focus-visible { background: #92400e; }
+.wp .vd { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted #94a3b8; text-underline-offset: 3px; }
+.wp #valBody td.t { min-width: 260px; max-width: none; white-space: pre-line; }
+.wp #valDlg { width: min(1000px, calc(100vw - 2rem)); }
+.wp #klDlg { width: min(900px, calc(100vw - 2rem)); }
+.wp #chartDlg { width: min(1200px, calc(100vw - 2rem)); }
+.wp #chart { height: min(560px, calc(100vh - 14rem)); }
+.wp .help-head { z-index: 4; gap: .6rem; }
+.wp .kl-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.wp .kl-sum { margin: .8rem 0; font-size: .85rem; line-height: 1.8; color: #334155; }
+.wp #klJob:not(:empty) { margin-top: .8rem; padding: .7rem .9rem; border: 1px solid #c7d2fe; border-radius: 10px; background: #f5f7ff; font-size: .85rem; line-height: 1.7; }
+.wp .barbox { height: 8px; margin: .3rem 0; border-radius: 4px; background: #e0e7ff; overflow: hidden; }
+.wp .barbox i { display: block; height: 100%; background: #6366f1; transition: width .4s; }
+.wp .kl-tab { overflow-x: auto; }
+.wp #klBody td.t { min-width: 0; max-width: none; }
+.wp .ops { display: flex; flex-direction: column; align-items: flex-end; gap: .1rem; }
 .wp .help-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; padding: 1rem 0 .7rem; background: #fff; border-bottom: 1px solid #e2e8f0; }
 .wp .help-head h2 { margin: 0; }
 .wp .help dl { display: grid; grid-template-columns: 8.5rem 1fr; gap: .5rem 1rem; font-size: .85rem; line-height: 1.65; }
@@ -179,6 +229,24 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp .hint, .wp .intro { font-size: .8rem; color: #64748b; line-height: 1.7; margin-top: .6rem; }
 .wp .intro { margin: 0 0 .7rem; }
 .wp .empty { padding: 2rem; text-align: center; color: #64748b; }
+/* 整页不滚动，只有表格里的数据滚动：标题、筛选、表头都固定。窗口太小（手机）时仍是整页滚动 */
+@media (min-width: 701px) and (min-height: 600px) {
+    body { height: 100vh; overflow: hidden; }
+    main { min-height: 0; display: flex; padding-top: .7rem; padding-bottom: .4rem; }
+    footer { padding: .1rem 1rem; font-size: .75rem; box-shadow: none; border-top: 1px solid #e5e7eb; }
+    .wp { display: flex; flex-direction: column; min-height: 0; }
+    .wp > .qf-head.qf-head { margin-bottom: .3rem; padding-bottom: .4rem; }
+    .wp > .qf-head .qf-head-sub { margin-top: .1rem; }
+    .wp > .page-tabs { margin-bottom: .5rem; }
+    .wp > .page-tabs .tab-btn { padding-top: .35rem; padding-bottom: .4rem; }
+    .wp > .qf-head, .wp > .page-tabs, .wp > .px { flex: none; }
+    .wp > .px { max-height: 30vh; overflow-y: auto; }
+    .wp #poolView, .wp #sheetView { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .wp #poolView > *, .wp #sheetView > * { flex: none; }
+    .wp #poolView > .tw, .wp #sheetView > .tw { flex: 0 1 auto; min-height: 0; max-height: none; overflow: auto; }
+    .wp .tw.fit { overflow-x: hidden; }
+    .wp .tw.fit th { top: 0; }
+}
 @media (max-width: 700px) { main { padding: .75rem; } .wp .fix { min-width: 110px; } .wp .count { margin-left: 0; } }
 </style>
 
@@ -198,12 +266,12 @@ const TAG = {
 };
 const tag = v => `<span class="tag ${TAG[v] || ''}">${esc(v)}</span>`;
 
-// 28 个字段，与 Excel 主表一致（公司列提前并固定在左侧）。kind: s 文本 / t 长文本 / w 可换行 / g 标签 / n 数字 / p 价格 / c 百分比；<wbr> 是表头允许换行的位置
+// Excel 主表的 28 个字段 + 估值日期（公司列提前并固定在左侧）。kind: s 文本 / t 长文本 / w 可换行 / g 标签 / n 数字 / p 价格 / c 百分比；<wbr> 是表头允许换行的位置
 const COLS = [
     ['company', '公司', 'co'], ['market', '市场', 's'], ['stock_code', '股票代码', 's'], ['industry', '行业/板块', 'w'],
     ['total_score', '总分<wbr>(100)', 'n'], ['rank_all', '总排名', 'n'], ['rank_market', '市场内<wbr>排名', 'n'], ['priority', '研究<wbr>优先级', 'g'],
     ['fair_value', '合理价值<wbr>/股', 'p'], ['price', '现价', 'p'], ['mos', '安全<wbr>边际', 'c'],
-    ['buy_high', '买入价<wbr>上限', 'p'], ['buy_low', '买入价<wbr>下限', 'p'], ['verdict', '估值<wbr>结论', 'g'],
+    ['buy_high', '买入价<wbr>上限', 'p'], ['buy_low', '买入价<wbr>下限', 'p'], ['verdict', '估值<wbr>结论', 'g'], ['val_date', '估值<wbr>日期', 's'],
     ['pe_ttm', 'PE<wbr>(TTM)', 'n'], ['from_high', '距52周<wbr>高点', 'c'],
     ['moat', '核心护城河/竞争优势', 't'], ['growth_watch', '长期增长观察点', 't'], ['risks', '主要研究风险/待验证事项', 't'],
     ['score_moat', '护城河<wbr>(25)', 'n'], ['score_culture', '企业文化<wbr>(20)', 'n'], ['score_growth', '未来增长<wbr>(20)', 'n'],
@@ -230,6 +298,7 @@ const HELP = [
         buy_high: '现价跌到这个价或更低，才算进入买入区。Excel 里 = 合理价值 ×（1 − 最低折扣），越不确定的公司折扣要求越高，每家不同。',
         buy_low: '更保守的买入价。Excel 里 = 合理价值 ×（1 − 最高折扣）。只作参考，不影响「估值结论」。',
         verdict: '按顺序判断：\n进入买入区：现价 ≤ 买入价上限\n接近买入区：现价比买入价上限最多高 10%\n合理，等待：现价比合理价值最多高 5%（安全边际不低于 −5%）\n偏贵：比以上都高\n「旧笔记，须先重估」表示估值已过时；没有估值的公司为空。',
+        val_date: '上次估值或复核是哪天，点日期看估值历史。\n改合理价值或买入价会自动记成今天；看过新财报、觉得不用改，点「标为已复核」。\n「待重估」：估值之后公司又出了财报，或者是还没核对过的旧笔记；查不到财报日期的，超过 100 天（港股 190 天）提醒。\n财报日期每天打开页面时自动查一次：美股、港股优先用富途，OpenD 没开时用东财（可能晚 1–4 周）；A 股用东财。',
         pe_ttm: '市盈率 = 股价 ÷ 最近 12 个月每股收益。低不一定便宜，高也不一定贵，周期股尤其容易误导；「亏损」表示没有有意义的 PE。\n随「更新现价」一起更新；只能用本地价时按股价涨跌比例估算。Excel 里特意留空的不填。',
         from_high: '现价相对过去 52 周最高价的跌幅。−16% 表示比高点低 16%，0% 表示就在高点。跌得多不代表便宜。随「更新现价」一起更新。',
         price_date: '现价对应的交易日（当地日期）。带「盘中」的是当天还没收盘时取的价，收盘后再更新一次才是收盘价。离今天较久时，安全边际和估值结论也要按最新价重新看。',
@@ -251,7 +320,7 @@ const MK = {'美股': 'us', '港股': 'hk', '沪深A股': 'cn'};
 
 // 精简模式：这些字段始终在展开内容里；放不下时再按 DROP 的顺序把列收进去
 const DETAIL = ['moat', 'growth_watch', 'risks', 'notes'];
-const DROP = ['list_type', 'rank_market', 'from_high', 'buy_low', 'industry', 'pe_ttm', 'rank_all', 'price_date', 'fair_value', 'research_status',
+const DROP = ['list_type', 'rank_market', 'from_high', 'buy_low', 'val_date', 'industry', 'pe_ttm', 'rank_all', 'price_date', 'fair_value', 'research_status',
               'score_brand', 'score_finance', 'score_growth', 'score_culture', 'score_moat', 'priority', 'market', 'buy_high', 'mos'];
 let mode = 'fit', dropped = 0;
 try { mode = localStorage.getItem('wp_mode') === 'all' ? 'all' : 'fit'; } catch (e) { /* 隐私模式 */ }
@@ -277,7 +346,9 @@ function paint(v, k, kind) {
     }
     return text;
 }
-const value = (r, k, kind) => paint(r[k], k, kind) + (k === 'price_date' && r.price_note ? `<span class="code">${esc(r.price_note)}</span>` : '');
+const dueTag = r => r.due ? `<br><button type="button" class="due" data-val="${r.id}" title="${esc(r.due)}">待重估</button>` : '';
+const value = (r, k, kind) => k === 'val_date' && r[k] ? `<button type="button" class="vd" data-val="${r.id}" title="看估值历史">${r[k]}</button>`
+    : paint(r[k], k, kind) + (k === 'verdict' ? dueTag(r) : '') + (k === 'price_date' && r.price_note ? `<span class="code">${esc(r.price_note)}</span>` : '');
 function cell(r, [key, , kind]) {
     const v = r[key];
     if (kind === 'co') {
@@ -287,7 +358,8 @@ function cell(r, [key, , kind]) {
             + `<div class="name">` + (r.live_code
                 ? `<a class="co" href="/stock/live?code=${encodeURIComponent(r.live_code)}" title="打开个股页">${esc(v)}</a>` : `<span class="co">${esc(v)}</span>`)
             + (fit ? `<span class="code">${esc(r.stock_code)}</span>` : '') + '</div>'
-            + `<button type="button" class="del" data-del="${r.id}" aria-label="删除 ${esc(v)}">删除</button></div></td>`;
+            + `<div class="ops"><button type="button" class="del" data-edit="${r.id}" aria-label="编辑 ${esc(v)}">编辑</button>`
+            + `<button type="button" class="del kl" data-kl="${r.id}" aria-label="${esc(v)} K线图">K线</button></div></div></td>`;
     }
     return `<td class="${groupOf(key)} ${NUMERIC.has(kind) ? 'n' : (kind === 't' || kind === 'w' ? kind : '')}">${value(r, key, kind)}</td>`;
 }
@@ -299,11 +371,11 @@ function detail(r, cols) {
 }
 
 const FILTERS = [['fPriority', 'priority', '全部优先级'], ['fList', 'list_type', '全部名单'],
-                 ['fVerdict', 'verdict', '全部估值结论'], ['fIndustry', 'industry', '全部行业']];
+                 ['fVerdict', 'verdict', '全部估值结论'], ['fDue', 'val_state', '全部估值状态'], ['fIndustry', 'industry', '全部行业']];
 
 // 筛选 / 搜索 / 排序 / 标签页 ↔ 网址参数：
 // ?market=美股&priority=核心研究&list=优先15家&verdict=偏贵&industry=…&q=…&sort=mos&dir=desc&tab=名单变动
-const PARAM = {fPriority: 'priority', fList: 'list', fVerdict: 'verdict', fIndustry: 'industry'};
+const PARAM = {fPriority: 'priority', fList: 'list', fVerdict: 'verdict', fDue: 'val', fIndustry: 'industry'};
 const tabKey = i => i === DATA.sheets.length ? '已删除' : DATA.sheets[i].name;
 let fromUrl = new URLSearchParams(location.search);      // 首次加载时用，用完置 null
 function syncUrl() {
@@ -444,11 +516,14 @@ async function api(url, method = 'GET', body) {
 async function load() {
     const d = await api('/api/watch_pool');
     DATA = d;
+    d.rows.forEach(r => { r.val_state = r.due ? '待重估' : r.fair_value ? '估值有效' : '未估值'; });
     if (!d.sheets.length) d.sheets = [{name: '观察池', intro: [], rows: []}];
     const dates = d.rows.map(r => r.price_date).filter(Boolean).sort();
     $('sub').textContent = `共 ${d.rows.length} 家`
         + (dates.length ? ` · 现价截至 ${[...new Set([dates[0], dates.at(-1)])].join(' ~ ')}` : '')
         + (d.meta ? ` · 来源 ${d.meta.source_file}（${d.meta.imported_at} 导入）` : ' · 还没有导入 Excel') + ' · 研究用途，不是买入建议';
+    const n = d.rows.filter(r => r.due).length;
+    if (n) $('sub').insertAdjacentHTML('beforeend', ` · <button type="button" class="due" id="dueAll">待重估 ${n} 家</button>`);
     $('tabs').innerHTML = [...d.sheets.map((s, i) => i ? s.name : '观察池'), `已删除（${d.deleted.length}）`]
         .map(n => `<button type="button" class="tab-btn">${esc(n)}</button>`).join('');
     FILTERS.forEach(([id, k, all]) => {
@@ -485,26 +560,95 @@ async function restore(id) {
 }
 
 $('pb').onclick = async e => {
-    const b = e.target.closest('[data-del]');
-    if (!b) {                                          // 点行展开 / 收起；点链接或正在选文字时不动
+    const kl = e.target.closest('[data-kl]');
+    if (kl) { showChart(kl.dataset.kl); return; }
+    const vl = e.target.closest('[data-val]');
+    if (vl) { showVal(+vl.dataset.val); return; }
+    const ed = e.target.closest('[data-edit]');
+    if (ed) { openForm(DATA.rows.find(r => r.id === +ed.dataset.edit)); return; }
+    {                                          // 点行展开 / 收起；点链接或正在选文字时不动
         const tr = e.target.closest('tr.main');
         if (mode !== 'fit' || !tr || e.target.closest('a') || String(getSelection())) return;
         const id = +tr.dataset.id;
         open.has(id) ? open.delete(id) : open.add(id);
         render();
         if (e.target.closest('.exp')) document.querySelector(`[data-exp="${id}"]`).focus({preventScroll: true});
-        return;
     }
-    b.disabled = true;
-    try {
-        const d = await api(`/api/watch_pool/${b.dataset.del}`, 'DELETE');
-        await load();
-        toast(`已删除 ${d.row.company}`, () => restore(d.row.id));
-    } catch (err) { b.disabled = false; toast('删除失败：' + err.message); }
 };
 $('sheetView').onclick = e => { const b = e.target.closest('[data-restore]'); if (b) { b.disabled = true; restore(b.dataset.restore); } };
 
-$('addBtn').onclick = () => { $('addErr').textContent = ''; if (market) $('addForm').market.value = market; $('addDlg').showModal(); };
+// 添加和编辑共用一个表单；editing = 正在编辑的行，null = 添加
+let editing = null;
+function openForm(row) {
+    const f = $('addForm');
+    f.reset();
+    editing = row;
+    $('addTitle').textContent = row ? `编辑 ${row.company}` : '添加公司';
+    $('addSave').textContent = row ? '保存' : '添加';
+    $('editDel').hidden = !row;
+    f.market.disabled = f.stock_code.disabled = !!row;
+    f.stock_code.maxLength = row ? 40 : 16;
+    $('addErr').textContent = '';
+    if (row) [...f.elements].forEach(el => {
+        if (!el.name) return;
+        const v = row[el.name] ?? '';
+        if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === v)) el.add(new Option(v || '未填写', v));
+        el.value = v;
+    });
+    else if (market) f.market.value = market;
+    $('addDlg').showModal();
+    $('addDlg').scrollTop = 0;
+}
+$('addBtn').onclick = () => openForm(null);
+
+// ---------------- 估值历史与复核
+let valId = null;
+async function showVal(id) {
+    valId = id;
+    $('valTitle').textContent = '估值历史'; $('valBody').innerHTML = '<div class="empty">加载中…</div>';
+    $('valOk').disabled = true;
+    if (!$('valDlg').open) $('valDlg').showModal();
+    try {
+        const d = (await api(`/api/watch_pool/${id}/valuation`)).row, p = v => v ? price(v) : NIL;
+        $('valTitle').textContent = `${d.company} 估值历史`;
+        $('valOk').disabled = !d.fair_value;
+        $('valBody').innerHTML = `<div class="kl-sum">` + (d.due ? `<div><span class="neg">待重估</span>：${esc(d.due)}</div>` : '')
+            + `<div>${d.report ? `最近财报：${esc(d.report.label)}，${d.report.date} 公布（来源 ${esc(d.report.source)}，${d.report.ok_at} 查）` : '还没查到财报日期'}</div></div>`
+            + '<div class="kl-tab"><table><thead><tr><th>估值日期</th><th>类型</th><th>合理价值</th><th>买入价区间</th><th>当时现价</th><th>当时的备注</th></tr></thead><tbody>'
+            + d.items.map((v, i) => {
+                const old = d.items[i + 1], chg = old && old.fair_value && v.fair_value ? v.fair_value / old.fair_value - 1 : 0;
+                return `<tr><td>${v.val_date}</td><td>${tag(v.kind)}</td><td>${p(v.fair_value)}${Math.abs(chg) > 1e-6 ? `<span class="code">较上次 ${chg > 0 ? '+' : ''}${pct(chg)}</span>` : ''}</td>`
+                    + `<td>${p(v.buy_low)} ~ ${p(v.buy_high)}</td><td>${p(v.price)}</td><td class="t">${v.notes ? esc(v.notes) : NIL}</td></tr>`;
+            }).join('') + '</tbody></table></div>';
+    } catch (e) { $('valBody').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; }
+}
+$('valClose').onclick = () => $('valDlg').close();
+$('valEdit').onclick = () => { $('valDlg').close(); openForm(DATA.rows.find(r => r.id === valId)); };
+$('valOk').onclick = async () => {
+    const id = valId;
+    $('valOk').disabled = true;
+    try {
+        const d = (await api(`/api/watch_pool/${id}/valuation`, 'POST')).row;
+        $('valDlg').close();
+        await load();
+        toast(`${d.company} 已标为复核过`, async () => {
+            try { await api(`/api/watch_pool/${id}/valuation/${d.history_id}`, 'DELETE'); await load(); toast('已撤销复核'); }
+            catch (e) { toast('撤销失败：' + e.message); }
+        });
+    } catch (e) { $('valOk').disabled = false; $('valBody').insertAdjacentHTML('afterbegin', `<div class="err" role="alert">${esc(e.message)}</div>`); }
+};
+$('sub').onclick = e => { if (e.target.id === 'dueAll') { market = ''; $('q').value = ''; FILTERS.forEach(([id]) => { $(id).value = ''; }); $('fDue').value = '待重估'; show(0); } };
+$('editDel').onclick = async () => {
+    const id = editing.id;
+    $('editDel').disabled = true;
+    try {
+        const d = await api(`/api/watch_pool/${id}`, 'DELETE');
+        $('addDlg').close();
+        await load();
+        toast(`已删除 ${d.row.company}`, () => restore(id));
+    } catch (err) { $('addErr').textContent = '删除失败：' + err.message; }
+    $('editDel').disabled = false;
+};
 function pxMessage(html, bad) {
     $('pxMsg').innerHTML = html + '<button type="button" aria-label="关闭">✕</button>';
     $('pxMsg').classList.toggle('bad', !!bad);
@@ -527,6 +671,107 @@ $('pxBtn').onclick = async () => {
     b.disabled = false; b.textContent = '更新现价';
 };
 
+// ---------------- K线数据：检测 / 一键更新 / 看图
+const ST = {nodata: ['无数据', 'd'], behind: ['落后', 'c'], gap: ['有缺口', 'c'], ok: ['最新', 'b']};
+let klTimer = null;
+function drawJob(j) {
+    $('klStop').hidden = !j.running;
+    $('klRun').disabled = $('klCheck').disabled = !!j.running;
+    if (!j.started) { $('klJob').innerHTML = ''; return; }
+    const list = (label, a) => a && a.length ? `<div><b>${label}：</b>${esc([].concat(a).join('、'))}</div>` : '';
+    $('klJob').innerHTML = (j.running
+        ? `<div>正在更新 <b>${esc(j.phase)}</b>：${j.done} / ${j.total}${j.cur ? '，当前 ' + esc(j.cur) : ''}</div>`
+          + `<div class="barbox"><i style="width:${j.total ? j.done / j.total * 100 : 0}%"></i></div>`
+        : `<div><b>${j.stopped ? '已停止' : '更新结束'}</b>（${esc(j.started)} ~ ${esc(j.finished)}）：处理 ${j.done} / ${j.total} 项，失败 ${j.failed.length} 项</div>`)
+        + list('没更新', j.skipped) + list('失败', j.failed) + list('出错', j.error);
+}
+async function klCheck() {
+    $('klRun').disabled = $('klCheck').disabled = true;
+    $('klBody').innerHTML = '<div class="empty">检测中…</div>';
+    try {
+        const d = (await api('/api/watch_pool/kline')).row, rank = ['nodata', 'behind', 'gap', 'ok'];
+        const n = s => d.rows.filter(r => r.state === s).length, todo = d.rows.filter(r => r.need.length).length;
+        const futu = d.rows.some(r => r.need.length && r.market !== '沪深A股');
+        $('klBody').innerHTML = `<div class="kl-sum"><div>${rank.map(s => `<span class="tag ${ST[s][1]}">${ST[s][0]} ${n(s)}</span>`).join(' ')}</div>`
+            + `<div>最新交易日：美股 ${d.latest['美股']}，港股 ${d.latest['港股']}，沪深A股 ${d.latest['沪深A股']}</div>`
+            + `<div>美股、港股用富途：${d.opend ? '<span class="pos">OpenD 已连接</span>' + (d.quota ? `，额度剩 ${d.quota.remain} / ${d.quota.total}，这次要用 ${d.quota.need} 个` : '')
+                : '<span class="neg">OpenD 没有运行</span>' + (futu ? '，现在更新只会处理 A 股' : '')}；A 股用通达信，不需要富途</div></div>`
+            + '<div class="kl-tab"><table><thead><tr><th>公司</th><th>市场</th><th>代码</th><th>日K最新</th><th>状态</th><th>说明</th></tr></thead><tbody>'
+            + [...d.rows].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map(r =>
+                `<tr><td><b>${esc(r.company)}</b></td><td>${paint(r.market, 'market', 's')}</td><td>${esc(r.code)}</td><td>${r.last || NIL}</td>`
+                + `<td><span class="tag ${r.halted ? '' : ST[r.state][1]}">${r.halted ? '停牌' : ST[r.state][0]}</span></td>`
+                + `<td class="t">${esc(r.detail)}${r.error ? `<div class="neg">上次失败：${esc(r.error)}</div>` : ''}</td></tr>`).join('') + '</tbody></table></div>';
+        drawJob(d.job);
+        $('klRun').textContent = todo ? `一键更新（${todo} 家）` : '全部已是最新';
+        $('klRun').disabled = d.job.running || !todo;
+        if (d.job.running) klPoll();
+    } catch (e) { $('klBody').innerHTML = `<div class="empty">检测失败：${esc(e.message)}</div>`; $('klCheck').disabled = false; }
+}
+function klPoll() {
+    clearTimeout(klTimer);
+    klTimer = setTimeout(async () => {
+        try {
+            const j = (await api('/api/watch_pool/kline/status')).row;
+            drawJob(j);
+            if (!j.running) { if ($('klDlg').open) klCheck(); return; }
+        } catch (e) { /* 临时断线，下一轮再试 */ }
+        if ($('klDlg').open) klPoll();
+    }, 1000);
+}
+$('klBtn').onclick = () => { $('klDlg').showModal(); klCheck(); };
+$('klCheck').onclick = klCheck;
+$('klClose').onclick = () => $('klDlg').close();
+$('klRun').onclick = async () => {
+    $('klRun').disabled = true;
+    try { drawJob((await api('/api/watch_pool/kline/update', 'POST')).row); klPoll(); }
+    catch (e) { $('klJob').textContent = e.message; $('klRun').disabled = false; }
+};
+$('klStop').onclick = async () => { $('klStop').disabled = true; try { await api('/api/watch_pool/kline/stop', 'POST'); } catch (e) { /* 轮询会显示实际状态 */ } $('klStop').disabled = false; };
+
+let chart = null, libReady = null;
+const loadLib = () => libReady ??= new Promise((ok, bad) => {          // 用到才加载，不拖慢页面
+    const s = document.createElement('script');
+    s.src = "{{ url_for('static', filename='js/echarts.js') }}"; s.onload = ok;
+    s.onerror = () => { libReady = null; bad(new Error('图表组件加载失败')); };
+    document.head.appendChild(s);
+});
+async function showChart(id) {
+    $('chartTitle').textContent = '加载中…'; $('chartNote').textContent = '';
+    if (chart) chart.clear();
+    $('chartDlg').showModal();
+    try {
+        const [d] = await Promise.all([api(`/api/watch_pool/${id}/kline`).then(x => x.row), loadLib()]);
+        $('chartTitle').textContent = `${d.company} ${d.code} 日K`;
+        if (!d.bars.length) { $('chartNote').textContent = '本地还没有日K，点「K线数据」→「一键更新」后再看。'; return; }
+        const b = d.bars, days = b.map(x => x[0]), up = x => x[2] >= x[1];
+        $('chartNote').textContent = `${days[0]} ~ ${days.at(-1)}，${b.length} 根，${d.adjust}；红涨绿跌` + (d.fair_value ? '；虚线是合理价值和买入价上限' : '')
+            + (b.some(x => x[3] <= 0) ? '。早期价格出现负数，是前复权扣掉历次分红造成的，不是数据错误' : '');
+        const lines = [['合理价值', d.fair_value, '#6366f1'], ['买入价上限', d.buy_high, '#0d9488']].filter(l => l[1])
+            .map(([name, y, color]) => ({yAxis: y, lineStyle: {color, type: 'dashed'}, label: {formatter: `${name} ${price(y)}`, position: 'insideStartTop', color}}));
+        chart ??= echarts.init($('chart'));
+        chart.resize();
+        const from = Math.max(0, 100 - 250 / b.length * 100);           // 默认看最近一年
+        chart.setOption({
+            animation: false, tooltip: {trigger: 'axis', axisPointer: {type: 'cross'}, formatter: ps => {
+                const x = b[ps[0].dataIndex], p = b[ps[0].dataIndex - 1];
+                return `${x[0]}<br>开 ${price(x[1])}　收 <b>${price(x[2])}</b>${p && p[2] > 0 ? `（${pct(x[2] / p[2] - 1)}）` : ''}<br>高 ${price(x[4])}　低 ${price(x[3])}<br>量 ${Math.round(x[5]).toLocaleString()}`;
+            }},
+            axisPointer: {link: [{xAxisIndex: 'all'}]},
+            grid: [{left: 60, right: 20, top: 15, height: '64%'}, {left: 60, right: 20, top: '76%', height: '13%'}],
+            xAxis: [{type: 'category', data: days}, {type: 'category', data: days, gridIndex: 1, axisLabel: {show: false}}],
+            yAxis: [{scale: true}, {gridIndex: 1, splitNumber: 2, axisLabel: {formatter: v => v >= 1e8 ? v / 1e8 + '亿' : v / 1e4 + '万'}}],
+            dataZoom: [{type: 'inside', xAxisIndex: [0, 1], start: from, end: 100}, {type: 'slider', xAxisIndex: [0, 1], start: from, end: 100, bottom: 0, height: 18}],
+            series: [
+                {type: 'candlestick', data: b.map(x => x.slice(1, 5)), itemStyle: {color: '#dc2626', borderColor: '#dc2626', color0: '#16a34a', borderColor0: '#16a34a'},
+                 markLine: {symbol: 'none', silent: true, data: lines}},
+                {type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: b.map(x => ({value: x[5], itemStyle: {color: up(x) ? '#fca5a5' : '#86efac'}}))},
+            ],
+        }, true);
+    } catch (e) { $('chartTitle').textContent = 'K线图'; $('chartNote').textContent = '加载失败：' + e.message; }
+}
+$('chartClose').onclick = () => $('chartDlg').close();
+addEventListener('resize', () => { if (chart && $('chartDlg').open) chart.resize(); });
+
 $('helpBody').innerHTML = HELP.map(([title, notes], i) => `<div class="help"><h3 class="${GROUPS[i]}">${title}</h3><dl>` + Object.entries(notes).map(([k, text]) =>
     `<dt>${COLS.find(c => c[0] === k)[1]}</dt><dd>${esc(text)}</dd>`).join('') + '</dl></div>').join('');
 $('helpBtn').onclick = () => { $('helpDlg').showModal(); $('helpDlg').scrollTop = 0; };
@@ -539,17 +784,31 @@ $('addForm').onsubmit = async e => {
     e.preventDefault();
     $('addErr').textContent = ''; $('addSave').disabled = true;
     try {
-        const d = await api('/api/watch_pool', 'POST', Object.fromEntries(new FormData($('addForm'))));
+        const form = Object.fromEntries(new FormData($('addForm')));
+        if (editing) {                                 // 只提交改过的，免得把别处刚更新的现价盖回去
+            const changed = Object.fromEntries(Object.entries(form).filter(([k, v]) => v.replace(/\r\n/g, '\n') !== String(editing[k] ?? '').replace(/\r\n/g, '\n')));
+            if (Object.keys(changed).length) {
+                const d = await api(`/api/watch_pool/${editing.id}`, 'PATCH', changed);
+                await load();
+                toast(`已保存 ${d.row.company}`);
+            }
+            $('addDlg').close();
+            $('addSave').disabled = false;
+            return;
+        }
+        const d = await api('/api/watch_pool', 'POST', form);
         $('addDlg').close(); $('addForm').reset();
         tab = 0; resetFilters(); await load();
-        const el = document.querySelector(`[data-del="${d.row.id}"]`);
-        if (el) el.closest('tr').scrollIntoView({block: 'center'});
+        const el = document.querySelector(`tr[data-id="${d.row.id}"]`);
+        if (el) el.scrollIntoView({block: 'center'});
         toast(`已添加 ${d.row.company}`);
     } catch (err) { $('addErr').textContent = err.message; }
     $('addSave').disabled = false;
 };
 
-load().catch(e => { $('sub').textContent = '加载失败：' + e.message; });
+load().then(async () => {                              // 每天第一次打开时在后台查财报日期，有变化再重画
+    try { if ((await api('/api/watch_pool/check_reports', 'POST')).row.changed) await load(); } catch (e) { /* 查不到不影响看表 */ }
+}).catch(e => { $('sub').textContent = '加载失败：' + e.message; });
 })();
 </script>
 {% endblock %}

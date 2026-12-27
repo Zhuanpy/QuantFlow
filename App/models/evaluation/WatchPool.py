@@ -58,12 +58,14 @@ class WatchPool(db.Model):
     list_type = db.Column(db.String(20), comment='名单分类')
     source = db.Column(db.String(10), nullable=False, default='excel', server_default='excel',
                        comment='来源 excel / manual')
+    edits = db.Column(db.Text, comment='页面改过的字段 JSON {字段: 改之前的 Excel 值}，重新导入时靠它决定保留谁')
     deleted_at = db.Column(db.DateTime, comment='删除时间，NULL = 在池中')
 
     # 表已存在时靠这里补列（项目没有迁移工具）
     _ADD_COLUMNS = {
         'source': "VARCHAR(10) NOT NULL DEFAULT 'excel' COMMENT '来源 excel / manual'",
         'price_note': "VARCHAR(20) NULL COMMENT '盘中取的价标「盘中 10:30」，收盘价为 NULL'",
+        'edits': "TEXT NULL COMMENT '页面改过的字段 JSON {字段: 改之前的 Excel 值}'",
         'deleted_at': "DATETIME NULL COMMENT '删除时间，NULL = 在池中'",
     }
 
@@ -99,11 +101,54 @@ class WatchPoolSheet(db.Model):
                 'rows': json.loads(self.rows_json or '[]')}
 
 
+class WatchPoolValuation(db.Model):
+    """估值历史：只追加。code 是第一个代码（A+H 取 A 股），重新导入 Excel 后仍对得上。"""
+    __bind_key__ = _BIND
+    __tablename__ = 'eval_watch_pool_valuation'
+    __table_args__ = {'comment': '观察池估值历史'}
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    code = db.Column(db.String(20), nullable=False, index=True)
+    kind = db.Column(db.String(10), nullable=False, comment='估值 / 复核 / 导入')
+    val_date = db.Column(db.Date, nullable=False, comment='估值日期')
+    fair_value = db.Column(_Double)
+    buy_high = db.Column(_Double)
+    buy_low = db.Column(_Double)
+    price = db.Column(_Double, comment='当时的现价')
+    notes = db.Column(db.Text, comment='当时的备注（估值假设）')
+    report_date = db.Column(db.Date, comment='当时已知的最近财报公布日')
+    report_label = db.Column(db.String(30))
+    old_verdict = db.Column(db.String(50), comment='复核前人工写的结论，撤销复核时还原')
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    def to_dict(self):
+        d = {k: getattr(self, k) for k in ('id', 'kind', 'fair_value', 'buy_high', 'buy_low', 'price', 'notes', 'report_label')}
+        d['val_date'] = self.val_date.isoformat()
+        return d
+
+
+class WatchPoolReport(db.Model):
+    """每家公司最近一次财报的公布日，用来判断估值是否过期。"""
+    __bind_key__ = _BIND
+    __tablename__ = 'eval_watch_pool_report'
+    __table_args__ = {'comment': '观察池最近财报公布日'}
+
+    code = db.Column(db.String(20), primary_key=True)
+    release_date = db.Column(db.Date, comment='公布日')
+    label = db.Column(db.String(30), comment='哪一期')
+    source = db.Column(db.String(10), comment='富途 / 东财')
+    ok_at = db.Column(db.DateTime, nullable=False, comment='最近一次查成功的时间')
+
+    def to_dict(self):
+        return {'date': self.release_date and self.release_date.isoformat(), 'label': self.label,
+                'source': self.source, 'ok_at': self.ok_at.strftime('%Y-%m-%d %H:%M')}
+
+
 def ensure_tables():
     """惰性建表 + 缺列自动补齐（项目不做全局 create_all，也没有迁移工具）。"""
     eng = db.engines[_BIND]
     insp = db.inspect(eng)
-    for m in (WatchPool, WatchPoolSheet):
+    for m in (WatchPool, WatchPoolSheet, WatchPoolValuation, WatchPoolReport):
         if not insp.has_table(m.__tablename__):
             m.__table__.create(bind=eng)
     have = {c['name'] for c in db.inspect(eng).get_columns(WatchPool.__tablename__)}

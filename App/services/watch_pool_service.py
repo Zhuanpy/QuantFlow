@@ -103,7 +103,9 @@ def import_workbook(path) -> dict:
 
     手动添加的保留（新 Excel 里已有同一只则以 Excel 为准）；删除过的仍保持删除。
     页面上更新过的现价如果比 Excel 里的日期新，保留新的，不会被旧价盖回去。
+    页面上改过的字段：Excel 里这一格没变就保留页面的，Excel 也改了则以新 Excel 为准。
     """
+    from App.services import watch_pool_review as review
     pool, sheets = parse_workbook(path)
     ensure_tables()
     fname, now = os.path.basename(path), datetime.now()
@@ -118,7 +120,18 @@ def import_workbook(path) -> dict:
     replaced = [r for r in manual if _codes(r.stock_code) & in_excel]
     kept = [r for r in manual if r not in replaced]
     replaced_names = [r.company for r in replaced if not r.deleted_at]
-    still_deleted, price_kept = [], []
+    still_deleted, price_kept, edit_kept, edit_replaced = [], [], [], []
+    edited = {r.stock_code: ({f: getattr(r, f) for f in json.loads(r.edits)}, json.loads(r.edits))
+              for r in rows if r.source == 'excel' and r.edits}
+    for r in pool:
+        mine, before = edited.get(r['stock_code'], ({}, {}))
+        keep = {f: v for f, v in mine.items() if _same(r[f], before[f])}
+        if set(mine) - set(keep):
+            edit_replaced.append(r['company'])
+        if keep:
+            edit_kept.append(r['company'])
+            r.update(keep, edits=json.dumps({f: before[f] for f in keep}, ensure_ascii=False))
+            _recalc(r, set(keep))
     prices = {r.stock_code: {k: getattr(r, k) for k in ('price', 'price_date', 'price_note', 'pe_ttm', 'from_high')}
               for r in rows if r.price and r.price_date}
     for r in pool:
@@ -133,11 +146,13 @@ def import_workbook(path) -> dict:
                 db.session.delete(r)
         db.session.flush()                         # 先删后插，避免撞 stock_code 唯一键
         WatchPoolSheet.query.delete()
+        new_rows = []
         for i, r in enumerate(pool):
             gone = next((deleted[c] for c in sorted(_codes(r['stock_code'])) if c in deleted), None)
             if gone:
                 still_deleted.append(r['company'])
-            db.session.add(WatchPool(seq=i, source='excel', deleted_at=gone, **r))
+            new_rows.append(WatchPool(seq=i, source='excel', deleted_at=gone, **r))
+            db.session.add(new_rows[-1])
         for i, r in enumerate(kept):
             r.seq = len(pool) + i
         for i, s in enumerate(sheets):
@@ -145,6 +160,7 @@ def import_workbook(path) -> dict:
                 seq=i, name=s['name'], source_file=fname, imported_at=now,
                 intro=json.dumps(s['intro'], ensure_ascii=False, default=_json_default),
                 rows_json=json.dumps(s['rows'], ensure_ascii=False, default=_json_default)))
+        revalued = review.record_changed(new_rows, now.date())
         db.session.commit()
     except Exception:
         db.session.rollback()
@@ -154,7 +170,7 @@ def import_workbook(path) -> dict:
             'added': sorted(new - old), 'removed': sorted(old - new),
             'manual_kept': [r.company for r in kept if not r.deleted_at],
             'manual_replaced': replaced_names, 'still_deleted': still_deleted,
-            'price_kept': price_kept}
+            'price_kept': price_kept, 'edit_kept': edit_kept, 'edit_replaced': edit_replaced, 'revalued': revalued}
 
 
 # ---------------------------------------------------------------- 手动添加 / 删除 / 恢复
@@ -239,6 +255,24 @@ def _derive(r: dict):
     r['mos'], r['verdict'] = valuation(r['fair_value'], r['price'], r['buy_high'])
 
 
+def _same(a, b) -> bool:
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) < 1e-6
+    return (a or None) == (b or None) if not isinstance(a, (int, float)) and not isinstance(b, (int, float)) else False
+
+
+def _recalc(r: dict, changed: set):
+    """改了哪些字段就重算哪些公式列；没动估值时，人工写的估值结论保留。"""
+    mos, verdict = r['mos'], r['verdict']
+    if changed & set(_SCORES):
+        _derive(r)
+        r['mos'], r['verdict'] = mos, verdict
+    if changed & {'fair_value', 'buy_high'}:
+        r['mos'], r['verdict'] = valuation(r['fair_value'], r['price'], r['buy_high'])
+    elif 'price' in changed:
+        revalue(r)
+
+
 def valuation(fair, price, buy, high=None):
     """→ (安全边际, 估值结论)。high = 乐观价值，只有核心估值附表用，超过即「高估」。"""
     mos = 1 - price / fair if fair and price else None
@@ -257,6 +291,70 @@ def revalue(r: dict):
         r['verdict'] = verdict
 
 
+EDITABLE = (*_TEXT_MAX, *_LONG_TEXT, *_SCORES, 'fair_value', 'price', 'buy_high', 'buy_low')
+
+
+def _parse(data, k):
+    if k in _TEXT_MAX or k in _LONG_TEXT:
+        v = str(data.get(k) or '').strip() or None
+        if v and len(v) > _TEXT_MAX.get(k, 2000):
+            raise ValueError(f'内容太长（最多 {_TEXT_MAX.get(k, 2000)} 字）：{v[:20]}…')
+        return v
+    label = next(h for h, f in HEADERS.items() if f == k)
+    return _number(data, k, label, 0, _SCORE_MAX[k]) if k in _SCORE_MAX else _number(data, k, label, 1e-6)
+
+
+def _check_buy(r):
+    if r['buy_high'] and r['buy_low'] and r['buy_low'] > r['buy_high']:
+        raise ValueError('买入价下限不能高于上限')
+    if r['fair_value'] and r['buy_high'] and r['buy_high'] > r['fair_value']:
+        raise ValueError('买入价上限不能高于合理价值')
+
+
+def update_row(row_id: int, data: dict) -> dict:
+    """修改一家公司，只处理 data 里带的字段。市场和代码不能改（删掉重新添加）。"""
+    ensure_tables()
+    row = db.session.get(WatchPool, row_id)
+    if row is None or row.deleted_at:
+        raise ValueError('这条记录已不存在或已删除，请刷新页面')
+    bad = set(data) - set(EDITABLE)
+    if bad:
+        raise ValueError(f'不能修改：{"、".join(sorted(bad))}')
+    new = {k: _parse(data, k) for k in data}
+    new = {k: v for k, v in new.items() if not _same(v, getattr(row, k))}
+    if not new:
+        return row.to_dict()
+    if 'company' in new and not new['company']:
+        raise ValueError('公司名不能为空')
+    if 'price' in new and not new['price']:
+        raise ValueError('现价不能清空')
+    r = {k: getattr(row, k) for k in WatchPool.FIELDS}
+    r.update(new)
+    if set(new) & {'fair_value', 'buy_high', 'buy_low'}:
+        _check_buy(r)
+    if 'price' in new:
+        r['price_date'], row.price_note = date.today(), None
+    _recalc(r, set(new))
+    if row.source == 'excel':                      # 现价 / PE 按日期决定谁新，不记在这里
+        before = json.loads(row.edits or '{}')
+        for k in set(new) - {'price', 'pe_ttm'}:
+            before.setdefault(k, getattr(row, k))
+            if _same(new[k], before[k]):           # 又改回 Excel 的值，不算改过
+                del before[k]
+        row.edits = json.dumps(before, ensure_ascii=False) if before else None
+    for k, v in r.items():
+        setattr(row, k, v)
+    if set(new) & {'fair_value', 'buy_high', 'buy_low'} and row.fair_value:
+        from App.services.watch_pool_review import record
+        record(row, '估值')
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return row.to_dict()
+
+
 def add_manual(data: dict) -> dict:
     ensure_tables()
     market = data.get('market')
@@ -273,18 +371,8 @@ def add_manual(data: dict) -> dict:
 
     r = {k: None for k in WatchPool.FIELDS}
     r.update(market=market, stock_code=code, list_type='手动添加')
-    for k in (*_TEXT_MAX, *_LONG_TEXT):
-        v = str(data.get(k) or '').strip() or None
-        if v and len(v) > _TEXT_MAX.get(k, 2000):
-            raise ValueError(f'内容太长（最多 {_TEXT_MAX.get(k, 2000)} 字）：{v[:20]}…')
-        r[k] = v
-    label = {f: h for h, f in HEADERS.items()}
-    for k, hi in _SCORE_MAX.items():
-        r[k] = _number(data, k, label[k], 0, hi)
-    for k in ('fair_value', 'price', 'buy_high', 'buy_low'):
-        r[k] = _number(data, k, label[k], 1e-6)
-    if r['buy_high'] and r['buy_low'] and r['buy_low'] > r['buy_high']:
-        raise ValueError('买入价下限不能高于上限')
+    r.update({k: _parse(data, k) for k in EDITABLE})
+    _check_buy(r)
     r['price_date'] = date.today() if r['price'] else None
     if not r['company'] or not r['price']:
         name, close, day = _local_quote(market, code)
@@ -304,6 +392,9 @@ def add_manual(data: dict) -> dict:
     row.source, row.deleted_at = 'manual', None
     with db.session.no_autoflush:
         row.seq = (db.session.query(db.func.max(WatchPool.seq)).scalar() or 0) + 1
+    if row.fair_value:
+        from App.services.watch_pool_review import record
+        record(row, '估值')
     try:
         db.session.commit()
     except Exception:
@@ -366,8 +457,10 @@ def load_page() -> dict:
     from App.models.data.UsStock import UsStock
     UsStock.ensure_table()
     us_active = {s for (s,) in db.session.query(UsStock.symbol).filter(UsStock.is_active.is_(True)).all()}
-    rows = [dict(r.to_dict(), live_code=_live_code(r, us_active))
-            for r in WatchPool.query.order_by(WatchPool.seq, WatchPool.id).all()]
+    from App.services.watch_pool_review import annotate
+    recs = WatchPool.query.order_by(WatchPool.seq, WatchPool.id).all()
+    extra = annotate(recs)
+    rows = [dict(r.to_dict(), live_code=_live_code(r, us_active), **extra[r.id]) for r in recs]
     price = {r['stock_code']: r['price'] for r in rows}
     deleted = [r for r in rows if r['deleted_at']]
     rows = [r for r in rows if not r['deleted_at']]
