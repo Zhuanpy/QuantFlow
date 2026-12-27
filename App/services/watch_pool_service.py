@@ -55,12 +55,16 @@ def _json_default(v):
     raise TypeError(f'无法序列化 {type(v)}')
 
 
-def parse_workbook(path):
-    """→ (主表行 list[dict], 附表 list[dict])。格式不对直接抛 ValueError，不导入半份。"""
+EXPORT_MARK = '估值日期'              # 只有本页下载的文件主表里有这一列
+HISTORY_SHEET = '估值历史'            # 下载时附带，上传时忽略
+
+
+def parse_workbook(path, with_kind=False):
+    """→ (主表行 list[dict], 附表 list[dict][, 是否本页下载的文件])。格式不对直接抛 ValueError，不导入半份。"""
     from openpyxl import load_workbook
     wb = load_workbook(path, data_only=True)
 
-    pool, pool_name, sheets = None, None, []
+    pool, pool_name, sheets, exported = None, None, [], False
     for ws in wb.worksheets:
         intro, rows = _split_intro(_grid(ws))
         if pool is None and rows and {'市场', '股票代码', '总分(100)'} <= set(rows[0]):
@@ -69,10 +73,12 @@ def parse_workbook(path):
                 raise ValueError(f'工作表「{ws.title}」缺列：{"、".join(missing)}')
             idx = {f: rows[0].index(h) for h, f in HEADERS.items()}
             pool = [{f: r[i] for f, i in idx.items()} for r in rows[1:]]
-            pool_name = ws.title
+            pool_name, exported = ws.title, EXPORT_MARK in rows[0]
             sheets.append({'name': ws.title, 'intro': intro, 'rows': [], 'main': True})
         else:
             sheets.append({'name': ws.title, 'intro': intro, 'rows': rows, 'main': False})
+    if exported:
+        sheets = [s for s in sheets if s['name'] != HISTORY_SHEET]
     if not pool:
         raise ValueError('没找到观察池主表（表头需含 市场 / 股票代码 / 总分(100)）')
 
@@ -81,96 +87,151 @@ def parse_workbook(path):
         who = r['company'] or r['stock_code'] or '?'
         if not (r['market'] and r['company'] and r['stock_code']):
             raise ValueError(f'「{pool_name}」{who}：市场/公司/股票代码不能为空')
-        r['stock_code'] = str(r['stock_code'])
+        for k in ('company', 'stock_code', 'industry', 'research_status', *_LONG_TEXT):
+            r[k] = None if r[k] is None else str(r[k])
+        if r['market'] not in MARKETS:
+            raise ValueError(f'{who}：市场只能是 {"、".join(MARKETS)}')
+        if '/' not in r['stock_code']:             # A+H 写成「A / H」，原样保留
+            try:
+                r['stock_code'] = normalize_code(r['market'], r['stock_code'])
+            except ValueError as e:
+                raise ValueError(f'{who}：{e}')
         if r['stock_code'] in seen:
             raise ValueError(f'股票代码重复：{r["stock_code"]}')
         seen.add(r['stock_code'])
         for k in _NUMERIC:
             if r[k] is not None and not isinstance(r[k], (int, float)):
                 raise ValueError(f'{who} 的 {k} 不是数字：{r[k]!r}')
-        # 公式列靠 Excel 存下的计算结果；用程序改过又没在 Excel 里重新保存时会是空的
-        if r['total_score'] is None and all(r[k] is not None for k in _SCORES):
-            raise ValueError(f'{who} 五项评分齐全但总分为空：公式没有计算结果，请用 Excel 打开保存一次再导入')
         r['pe_ttm'] = None if r['pe_ttm'] is None else str(r['pe_ttm'])
         if isinstance(r['price_date'], datetime):
             r['price_date'] = r['price_date'].date()
+        elif isinstance(r['price_date'], str):
+            try:
+                r['price_date'] = date.fromisoformat(r['price_date'].replace('/', '-'))
+            except ValueError:
+                raise ValueError(f'{who} 的最近更新日期看不懂：{r["price_date"]}（应写成 2026-12-24）')
+        if r['price'] and not r['price_date']:
+            r['price_date'] = date.today()
+        try:
+            for h, f in HEADERS.items():
+                if f in _SCORE_MAX:
+                    _number(r, f, h, 0, _SCORE_MAX[f])
+                elif f in ('fair_value', 'price', 'buy_high', 'buy_low'):
+                    _number(r, f, h, 1e-6)
+                elif f in _TEXT_MAX or f in _LONG_TEXT:
+                    if len(r[f] or '') > _TEXT_MAX.get(f, 2000):
+                        raise ValueError(f'{h}太长（最多 {_TEXT_MAX.get(f, 2000)} 字）')
+            _check_buy(r)
+        except ValueError as e:
+            raise ValueError(f'{who}：{e}')
     sheets.sort(key=lambda s: not s['main'])     # 主表放第一个，其余保持原顺序
-    return pool, sheets
+    return (pool, sheets, exported) if with_kind else (pool, sheets)
 
 
-def import_workbook(path) -> dict:
-    """用新 Excel 替换旧的 Excel 数据（同一事务，失败则保留旧数据）。
+def import_workbook(path, name=None, dry_run=False) -> dict:
+    """导入 Excel（同一事务，失败则保留旧数据）。path 可以是文件对象，这时用 name 作文件名。
 
-    手动添加的保留（新 Excel 里已有同一只则以 Excel 为准）；删除过的仍保持删除。
-    页面上更新过的现价如果比 Excel 里的日期新，保留新的，不会被旧价盖回去。
-    页面上改过的字段：Excel 里这一格没变就保留页面的，Excel 也改了则以新 Excel 为准。
+    - 文件里没有的 Excel 公司移到「已删除」，可恢复；手动添加的始终保留；删除过的仍保持删除。
+    - 页面上更新过的现价如果比文件里的日期新，保留新的，不会被旧价盖回去。
+    - 新版 Excel：页面上改过的字段，文件里这一格没变就保留页面的，文件也改了则以文件为准。
+    - 本页下载的文件（带「估值日期」列）：里面已经是页面上的值，一律以文件为准，等于批量编辑。
+    - dry_run：跑完整个流程再回滚，只返回会改什么。
     """
     from App.services import watch_pool_review as review
-    pool, sheets = parse_workbook(path)
+    pool, sheets, exported = parse_workbook(path, with_kind=True)
     ensure_tables()
-    fname, now = os.path.basename(path), datetime.now()
+    fname, now = (name or os.path.basename(path))[-200:], datetime.now()
     rows = WatchPool.query.order_by(WatchPool.seq).all()
-    old = {r.stock_code for r in rows if r.source == 'excel'}
-    deleted = {}                                   # 单个代码 → 删除时间
-    for r in rows:
-        if r.source == 'excel' and r.deleted_at:
-            deleted.update((c, r.deleted_at) for c in _codes(r.stock_code))
-    in_excel = {c for r in pool for c in _codes(r['stock_code'])}
-    manual = [r for r in rows if r.source == 'manual']
-    replaced = [r for r in manual if _codes(r.stock_code) & in_excel]
-    kept = [r for r in manual if r not in replaced]
-    replaced_names = [r.company for r in replaced if not r.deleted_at]
-    still_deleted, price_kept, edit_kept, edit_replaced = [], [], [], []
-    edited = {r.stock_code: ({f: getattr(r, f) for f in json.loads(r.edits)}, json.loads(r.edits))
-              for r in rows if r.source == 'excel' and r.edits}
-    for r in pool:
-        mine, before = edited.get(r['stock_code'], ({}, {}))
-        keep = {f: v for f, v in mine.items() if _same(r[f], before[f])}
-        if set(mine) - set(keep):
-            edit_replaced.append(r['company'])
-        if keep:
-            edit_kept.append(r['company'])
-            r.update(keep, edits=json.dumps({f: before[f] for f in keep}, ensure_ascii=False))
-            _recalc(r, set(keep))
-    prices = {r.stock_code: {k: getattr(r, k) for k in ('price', 'price_date', 'price_note', 'pe_ttm', 'from_high')}
-              for r in rows if r.price and r.price_date}
-    for r in pool:
-        p = prices.get(r['stock_code'])
-        if p and r['price_date'] and p['price_date'] > r['price_date']:
-            r.update(p, pe_ttm=p['pe_ttm'] if r['pe_ttm'] else None)     # Excel 特意留空的 PE 仍留空
-            revalue(r)
-            price_kept.append(r['company'])
+    in_file = {c for r in pool for c in _codes(r['stock_code'])}
+    matched = [r for r in rows if _codes(r.stock_code) & in_file]
+    missing = [r for r in rows if r.source == 'excel' and r not in matched]
+    removed = [r.company for r in missing if not r.deleted_at]
+    kept = [r for r in rows if r.source == 'manual' and r not in matched]
+    old = {c: r for r in matched for c in _codes(r.stock_code)}
+    res = {k: [] for k in ('added', 'manual_replaced', 'still_deleted', 'price_kept', 'edit_kept', 'edit_replaced', 'changes')}
+
+    new_rows = []
+    for i, r in enumerate(pool):
+        was = next((old[c] for c in sorted(_codes(r['stock_code'])) if c in old), None)
+        before = json.loads(was.edits or '{}') if was and was.source == 'excel' else {}
+        source, edits = 'excel', {}
+        if exported:
+            source = was.source if was else 'manual'
+            if source == 'excel':                   # 与页面编辑同一套记法：{字段: 最初 Excel 的值}
+                for f in EDITABLE:
+                    if f not in ('price', 'pe_ttm'):
+                        orig = before.get(f, getattr(was, f))
+                        if not _same(r[f], orig):
+                            edits[f] = orig
+        elif before:
+            edits = {f: v for f, v in before.items() if _same(r[f], v)}
+            if any(not _same(r[f], getattr(was, f)) for f in set(before) - set(edits)):
+                res['edit_replaced'].append(r['company'])
+            if edits:
+                res['edit_kept'].append(r['company'])
+                r.update({f: getattr(was, f) for f in edits})
+        r['price_note'] = None
+        if was and was.price and was.price_date and r['price_date']:
+            if was.price_date > r['price_date']:
+                r.update({k: getattr(was, k) for k in ('price', 'price_date', 'price_note', 'from_high')},
+                         pe_ttm=was.pe_ttm if r['pe_ttm'] else None)     # Excel 特意留空的 PE 仍留空
+                res['price_kept'].append(r['company'])
+            elif was.price_date == r['price_date'] and _same(was.price, r['price']):
+                r['price_note'] = was.price_note
+        # 公式列重新算：在 Excel 里改了数字也不用管旁边的公式
+        # 人工写的结论（旧笔记，须先重估）：估值没变就看页面，复核过的不会又变回去；估值变了看新 Excel
+        verdict = r['verdict']
+        _derive(r)
+        if was and _same(was.fair_value, r['fair_value']) and _same(was.buy_high, r['buy_high']):
+            verdict = was.verdict
+        elif was and exported:
+            verdict = None                          # 下载的文件里改了估值，就是重估过了
+        if verdict and verdict not in _AUTO_VERDICTS:
+            r['verdict'] = verdict
+
+        if was is None:
+            res['added'].append(r['company'])
+        else:
+            if was.deleted_at:
+                res['still_deleted'].append(r['company'])
+            elif was.source == 'manual' and source == 'excel':
+                res['manual_replaced'].append(was.company)
+            diff = [{'label': h, 'old': _text(getattr(was, f)), 'new': _text(r[f])} for h, f in HEADERS.items()
+                    if f not in ('total_score', 'rank_all', 'rank_market', 'priority', 'mos') and not _same(getattr(was, f), r[f])]
+            if diff and not was.deleted_at:
+                res['changes'].append({'company': r['company'], 'diff': diff})
+        new_rows.append(WatchPool(seq=i, source=source, deleted_at=was.deleted_at if was else None,
+                                  edits=json.dumps(edits, ensure_ascii=False) if edits else None, **r))
+    manual_kept = [r.company for r in kept if not r.deleted_at]
     try:
-        for r in rows:
-            if r.source == 'excel' or r in replaced:
-                db.session.delete(r)
+        for r in matched:
+            db.session.delete(r)
         db.session.flush()                         # 先删后插，避免撞 stock_code 唯一键
-        WatchPoolSheet.query.delete()
-        new_rows = []
-        for i, r in enumerate(pool):
-            gone = next((deleted[c] for c in sorted(_codes(r['stock_code'])) if c in deleted), None)
-            if gone:
-                still_deleted.append(r['company'])
-            new_rows.append(WatchPool(seq=i, source='excel', deleted_at=gone, **r))
-            db.session.add(new_rows[-1])
-        for i, r in enumerate(kept):
+        db.session.add_all(new_rows)
+        for i, r in enumerate([*kept, *missing]):
             r.seq = len(pool) + i
+        for r in missing:
+            r.deleted_at = r.deleted_at or now
+        WatchPoolSheet.query.delete()
         for i, s in enumerate(sheets):
             db.session.add(WatchPoolSheet(
                 seq=i, name=s['name'], source_file=fname, imported_at=now,
                 intro=json.dumps(s['intro'], ensure_ascii=False, default=_json_default),
                 rows_json=json.dumps(s['rows'], ensure_ascii=False, default=_json_default)))
         revalued = review.record_changed(new_rows, now.date())
-        db.session.commit()
+        db.session.flush()
+        db.session.rollback() if dry_run else db.session.commit()
     except Exception:
         db.session.rollback()
         raise
-    new = {r['stock_code'] for r in pool}
-    return {'count': len(pool), 'sheets': [s['name'] for s in sheets],
-            'added': sorted(new - old), 'removed': sorted(old - new),
-            'manual_kept': [r.company for r in kept if not r.deleted_at],
-            'manual_replaced': replaced_names, 'still_deleted': still_deleted,
-            'price_kept': price_kept, 'edit_kept': edit_kept, 'edit_replaced': edit_replaced, 'revalued': revalued}
+    return {'count': len(pool), 'sheets': [s['name'] for s in sheets], 'removed': removed,
+            'manual_kept': manual_kept, 'revalued': revalued, **res}
+
+
+def _text(v):
+    if isinstance(v, date):
+        return v.isoformat()
+    return f'{v:.10g}' if isinstance(v, float) else v
 
 
 # ---------------------------------------------------------------- 手动添加 / 删除 / 恢复
@@ -256,6 +317,8 @@ def _derive(r: dict):
 
 
 def _same(a, b) -> bool:
+    if isinstance(a, str) and isinstance(b, str):      # Excel 会把换行统一成 \n
+        return a.replace('\r\n', '\n') == b.replace('\r\n', '\n')
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
         return abs(a - b) < 1e-6
     return (a or None) == (b or None) if not isinstance(a, (int, float)) and not isinstance(b, (int, float)) else False
@@ -283,11 +346,14 @@ def valuation(fair, price, buy, high=None):
                  else '偏贵' if high is None or price <= high else '高估')
 
 
+_AUTO_VERDICTS = ('进入买入区', '接近买入区', '合理，等待', '偏贵')
+
+
 def revalue(r: dict):
     """现价变了以后重算；「旧笔记，须先重估」这类人工写的结论保留。"""
     mos, verdict = valuation(r['fair_value'], r['price'], r['buy_high'])
     r['mos'] = mos
-    if r['verdict'] in (None, '进入买入区', '接近买入区', '合理，等待', '偏贵'):
+    if r['verdict'] is None or r['verdict'] in _AUTO_VERDICTS:
         r['verdict'] = verdict
 
 

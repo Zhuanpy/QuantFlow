@@ -64,7 +64,7 @@ def record_changed(rows, imported: date = None) -> list:
         if v and all(abs((getattr(v, k) or 0) - (getattr(r, k) or 0)) < 1e-6 for k in _NUMS):
             continue
         day = imported or date.today()
-        record(r, '导入', min(day, r.price_date) if r.price_date else day)
+        record(r, '导入', min(day, r.price_date) if r.price_date and v is None else day)
         out.append(r.company)
     return out
 

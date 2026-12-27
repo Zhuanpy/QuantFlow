@@ -7,7 +7,7 @@
             <h1 class="qf-head-title">📚 长期研究观察池</h1>
             <div class="qf-head-sub" id="sub">加载中…</div>
         </div>
-        <div class="qf-head-actions"><button type="button" class="qf-btn qf-btn-secondary" id="helpBtn">字段说明</button> <button type="button" class="qf-btn qf-btn-secondary" id="pxBtn">更新现价</button> <button type="button" class="qf-btn qf-btn-secondary" id="klBtn">K线数据</button> <button type="button" class="qf-btn qf-btn-primary" id="addBtn">＋ 添加公司</button></div>
+        <div class="qf-head-actions"><button type="button" class="qf-btn qf-btn-secondary" id="helpBtn">字段说明</button> <button type="button" class="qf-btn qf-btn-secondary" id="pxBtn">更新现价</button> <button type="button" class="qf-btn qf-btn-secondary" id="klBtn">K线数据</button> <button type="button" class="qf-btn qf-btn-secondary" id="upBtn">上传</button> <a class="qf-btn qf-btn-secondary" id="downBtn" href="/api/watch_pool/export" title="下载全部公司的 Excel，改完可以再上传">下载</a> <button type="button" class="qf-btn qf-btn-primary" id="addBtn">＋ 添加公司</button></div>
     </div>
 
     <div class="px" id="pxMsg" role="status" hidden></div>
@@ -54,6 +54,17 @@
         <div class="help-head"><h2 id="chartTitle"></h2><button type="button" class="qf-btn qf-btn-secondary" id="chartClose">关闭</button></div>
         <div id="chartNote" class="hint"></div>
         <div id="chart"></div>
+    </dialog>
+
+    <dialog id="upDlg" aria-labelledby="upTitle">
+        <div class="help-head"><h2 id="upTitle">上传 Excel</h2>
+            <div class="kl-act">
+                <button type="button" class="qf-btn qf-btn-primary" id="upOk" disabled>确认导入</button>
+                <button type="button" class="qf-btn qf-btn-secondary" id="upClose">关闭</button>
+            </div></div>
+        <div class="kl-sum">先点「下载」拿到 Excel，改完在这里上传；也可以上传新版的「股票分析」Excel。选好文件后先显示会改什么，点「确认导入」才写入。
+            <div><input type="file" id="upFile" accept=".xlsx" aria-label="选择 Excel 文件"></div></div>
+        <div id="upBody" role="status"></div>
     </dialog>
 
     <dialog id="valDlg" aria-labelledby="valTitle">
@@ -118,7 +129,8 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp .tab-btn { white-space: nowrap; }
 .wp .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .7rem; }
 .wp .bar select, .wp .bar input { height: 2.1rem; padding: 0 .55rem; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font: inherit; font-size: .84rem; color: #1e293b; }
-.wp .bar input { width: 200px; }
+.wp .bar input { width: 165px; }
+.wp .bar select { max-width: 9.2rem; }
 .wp .seg { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #fff; }
 .wp .seg button { height: 2rem; padding: 0 .8rem; border: 0; background: none; font: inherit; font-size: .84rem; color: #475569; cursor: pointer; }
 .wp .seg button + button { border-left: 1px solid #e2e8f0; }
@@ -201,11 +213,16 @@ main { padding: 1.25rem 1.5rem; }          /* 数据表页：铺满整个窗口�
 .wp .px { position: relative; margin-bottom: .9rem; padding: .65rem 2.6rem .65rem .9rem; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; font-size: .84rem; line-height: 1.7; color: #334155; }
 .wp .px.bad { border-color: #fca5a5; }
 .wp .px button { position: absolute; top: .45rem; right: .6rem; border: 0; background: none; color: #64748b; font: inherit; cursor: pointer; }
-.wp #helpDlg, .wp #klDlg, .wp #chartDlg, .wp #valDlg { padding-top: 0; }
+.wp #helpDlg, .wp #klDlg, .wp #chartDlg, .wp #valDlg, .wp #upDlg { padding-top: 0; }
 .wp .due { display: inline-block; margin-top: .15rem; padding: .05rem .5rem; border: 0; border-radius: 999px; background: #b45309; color: #fff; font: inherit; font-size: .74rem; cursor: pointer; }
 .wp .due:hover, .wp .due:focus-visible { background: #92400e; }
 .wp .vd { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted #94a3b8; text-underline-offset: 3px; }
 .wp #valBody td.t { min-width: 260px; max-width: none; white-space: pre-line; }
+.wp #upDlg { width: min(900px, calc(100vw - 2rem)); }
+.wp #upBody { font-size: .85rem; line-height: 1.8; color: #334155; }
+.wp #upBody td.t { min-width: 260px; max-width: none; }
+.wp #upFile { margin-top: .6rem; font: inherit; }
+.wp a.qf-btn { text-decoration: none; }
 .wp #valDlg { width: min(1000px, calc(100vw - 2rem)); }
 .wp #klDlg { width: min(900px, calc(100vw - 2rem)); }
 .wp #chartDlg { width: min(1200px, calc(100vw - 2rem)); }
@@ -521,7 +538,8 @@ async function load() {
     const dates = d.rows.map(r => r.price_date).filter(Boolean).sort();
     $('sub').textContent = `共 ${d.rows.length} 家`
         + (dates.length ? ` · 现价截至 ${[...new Set([dates[0], dates.at(-1)])].join(' ~ ')}` : '')
-        + (d.meta ? ` · 来源 ${d.meta.source_file}（${d.meta.imported_at} 导入）` : ' · 还没有导入 Excel') + ' · 研究用途，不是买入建议';
+        + (d.meta ? '' : ' · 还没有导入 Excel') + ' · 研究用途，不是买入建议';
+    $('sub').title = d.meta ? `数据保存在本地 MySQL，最近一次导入：${d.meta.source_file}（${d.meta.imported_at}）` : '';
     const n = d.rows.filter(r => r.due).length;
     if (n) $('sub').insertAdjacentHTML('beforeend', ` · <button type="button" class="due" id="dueAll">待重估 ${n} 家</button>`);
     $('tabs').innerHTML = [...d.sheets.map((s, i) => i ? s.name : '观察池'), `已删除（${d.deleted.length}）`]
@@ -600,6 +618,51 @@ function openForm(row) {
     $('addDlg').scrollTop = 0;
 }
 $('addBtn').onclick = () => openForm(null);
+
+// ---------------- 上传：选文件 → 预览 → 确认
+async function sendFile(confirm) {
+    const f = new FormData();
+    f.append('file', $('upFile').files[0]);
+    if (confirm) f.append('confirm', '1');
+    const d = await (await fetch('/api/watch_pool/import', {method: 'POST', body: f})).json();
+    if (!d.success) throw new Error(d.message);
+    return d.row;
+}
+$('upBtn').onclick = () => { $('upFile').value = ''; $('upBody').innerHTML = ''; $('upOk').disabled = true; $('upDlg').showModal(); };
+$('upClose').onclick = () => $('upDlg').close();
+$('upFile').onchange = async () => {
+    const file = $('upFile').files[0];
+    $('upOk').disabled = true;
+    if (!file) { $('upBody').innerHTML = ''; return; }
+    $('upBody').innerHTML = '<div class="empty">检查中…</div>';
+    try {
+        const d = await sendFile(false);
+        if ($('upFile').files[0] !== file) return;                 // 检查期间又换了文件
+        const line = (label, a, bad) => a.length ? `<div><b class="${bad ? 'neg' : ''}">${label} ${a.length} 家：</b>${esc(a.join('、'))}</div>` : '';
+        const short = v => v === null || v === '' ? '空' : String(v).length > 60 ? String(v).slice(0, 60) + '…' : String(v);
+        $('upBody').innerHTML = `<div>文件里有 ${d.count} 家。${d.changes.length || d.added.length || d.removed.length ? '' : '<b>和现在的数据相同，没有要改的。</b>'}</div>`
+            + line('文件里没有，会移到「已删除」（可恢复）', d.removed, true) + line('新增', d.added)
+            + line('之前删除过，仍不显示', d.still_deleted) + line('手动添加的，保留不动', d.manual_kept)
+            + line('手动添加的改为 Excel 数据', d.manual_replaced)
+            + line('页面现价更新，保留页面的', d.price_kept) + line('保留页面上改过的内容', d.edit_kept)
+            + line('页面改过、但文件里也改了，以文件为准', d.edit_replaced, true)
+            + (d.changes.length ? `<div><b>内容有变化 ${d.changes.length} 家：</b></div><div class="kl-tab"><table><thead><tr><th>公司</th><th>字段</th><th>现在</th><th>改成</th></tr></thead><tbody>`
+                + d.changes.map(c => c.diff.map((x, i) => `<tr><td>${i ? '' : `<b>${esc(c.company)}</b>`}</td><td>${esc(x.label)}</td>`
+                    + `<td class="t" title="${esc(x.old)}">${esc(short(x.old))}</td><td class="t" title="${esc(x.new)}">${esc(short(x.new))}</td></tr>`).join('')).join('') + '</tbody></table></div>' : '');
+        $('upOk').disabled = false;
+    } catch (e) { $('upBody').innerHTML = `<div class="neg">不能导入：${esc(e.message)}</div>`; }
+};
+$('upOk').onclick = async () => {
+    $('upOk').disabled = $('upFile').disabled = true;
+    try {
+        const d = await sendFile(true);
+        $('upDlg').close();
+        await load();
+        pxMessage(`<div>已导入 ${esc(d.file)}：${d.changes.length} 家有变化，新增 ${d.added.length} 家，移到已删除 ${d.removed.length} 家。`
+            + (d.backup ? `导入前的数据已备份到 data/watch_pool_backup/${esc(d.backup)}，改错了可以上传它改回来；移到「已删除」的公司在那里恢复。` : '') + '</div>');
+    } catch (e) { $('upBody').innerHTML = `<div class="neg">导入失败，数据没有改动：${esc(e.message)}</div>`; }
+    $('upFile').disabled = false;
+};
 
 // ---------------- 估值历史与复核
 let valId = null;

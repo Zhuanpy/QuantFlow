@@ -2,7 +2,7 @@
 """长期研究观察池页。数据由 scripts/Others/import_watch_pool.py 从 Excel 导入，也可在页面增删。"""
 import logging
 
-from flask import Blueprint, current_app, jsonify, render_template, request
+from flask import Blueprint, current_app, jsonify, render_template, request, send_file
 
 watch_pool_bp = Blueprint('watch_pool', __name__)
 
@@ -74,6 +74,25 @@ def api_watch_pool_kline_stop():
 def api_watch_pool_kline_bars(row_id):
     from App.services.watch_pool_kline import bars
     return _run('读取K线', lambda: bars(row_id))
+
+
+@watch_pool_bp.route('/api/watch_pool/export')
+def api_watch_pool_export():
+    import io
+    from datetime import datetime
+    from App.services.watch_pool_excel import build
+    try:
+        data = build()
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 200
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=f'观察池_{datetime.now():%Y%m%d_%H%M}.xlsx',
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+@watch_pool_bp.route('/api/watch_pool/import', methods=['POST'])
+def api_watch_pool_import():
+    from App.services.watch_pool_excel import upload
+    return _run('导入', lambda: upload(request.files.get('file'), request.form.get('confirm') == '1'))
 
 
 @watch_pool_bp.route('/api/watch_pool/check_reports', methods=['POST'])

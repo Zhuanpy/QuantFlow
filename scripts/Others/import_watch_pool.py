@@ -4,7 +4,7 @@
     python scripts/Others/import_watch_pool.py "C:/.../股票分析_96家_20261226.xlsx"
     python scripts/Others/import_watch_pool.py <文件> --dry-run     只检查，不写库
 
-每次导入都会替换掉旧的 Excel 数据；页面上手动添加的保留，删除过的仍保持删除；
+用新 Excel 替换旧的 Excel 数据，新文件里没有的公司移到「已删除」；页面上手动添加的保留，删除过的仍保持删除；
 页面上更新过的现价比 Excel 新时保留新的。
 文件格式不对会直接报错，旧数据不动。
 """
@@ -31,7 +31,7 @@ def main():
             return
         r = import_workbook(args.file)
         print(f'已导入 {r["count"]} 家；工作表 {"、".join(r["sheets"])}')
-        print(f'相比上次：新增 {len(r["added"])} {r["added"][:10]}，移出 {len(r["removed"])} {r["removed"][:10]}')
+        print(f'相比上次：新增 {len(r["added"])} {r["added"][:10]}，移到已删除 {len(r["removed"])} {r["removed"][:10]}')
         for key, label in (('manual_kept', '保留手动添加'), ('manual_replaced', '手动添加的已改用 Excel 数据'),
                            ('still_deleted', '之前删除过、仍不显示'),
                            ('price_kept', '现价比 Excel 新、已保留'),
